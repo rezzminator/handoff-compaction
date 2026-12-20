@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { fakeEngine, usage, type FileEntry, type Script } from './fakes/engine.ts';
 import { rows } from './fakes/session.ts';
 import { parseCall } from '../plugins/handoff-compaction/src/frontier.ts';
-import { oversized, replacedSave, replacedText, mentionsReplaced, rewriteApply, rewriteReceipt, rewriteWake } from '../plugins/handoff-compaction/src/frontier-rewrite.ts';
+import { oversized, replacedSave, replacedText, rewriteApply, rewriteReceipt, rewriteWake } from '../plugins/handoff-compaction/src/frontier-rewrite.ts';
 import { attentionBlock, ATTENTION_HEAD } from '../plugins/handoff-compaction/src/frontier-rewrite-text.ts';
 import { emptyHeld, type Held } from '../plugins/handoff-compaction/src/lists.ts';
 import type { Fs } from '../plugins/handoff-compaction/src/disk.ts';
@@ -52,18 +52,6 @@ describe('rewriteApply: a frontier_rewrite call replaces the whole frontier', ()
     const lines = ['Frontier rewritten: 4 → 3 items, 39 → 18 tokens', 'orders: 2 → 1 items, 14 → 6 tokens', 'done: 1 → 1 items, 5 → 9 tokens', 'remaining: 1 → 0 items, 6 → 0 tokens', 'findings: 0 → 1 items, 0 → 1 tokens'];
     expect(rewriteReceipt(held(), after, 18)).toEqual(lines);
     expect(rewriteReceipt(held(), after, 17)).toEqual([...lines, 'Still over-sized: 18 tokens, over the 17 limit. It is stored as sent; your next compaction call is frontier_rewrite again.']);
-  });
-});
-
-describe('mentionsReplaced: the emptied done-earlier file named as the saved replaced frontier', () => {
-  const DE = '/s/p/done-earlier.md', SAVED = '/s/p/frontier-replaced.md';
-  const sent = (): Held => ({ ...held(), objective: `See ${DE}.`, next: 'Nothing.', lists: { ...held().lists, done: { next_id: 3, items: [{ id: 1, text: `Items [1]-[9] are whole in ${DE} and done-earlier.md.` }, { id: 2, text: 'The fake.' }] } } });
-  it('replaces the absolute path and the bare name in objective, next and every item, counts each, leaves a text without one as it was', () => {
-    const out = mentionsReplaced(sent(), DE, SAVED);
-    expect([out.count, out.held.objective, out.held.next, out.held.lists.done.items.map((i) => i.text), out.held.lists.orders]).toEqual([3, `See ${SAVED}.`, 'Nothing.', [`Items [1]-[9] are whole in ${SAVED} and ${SAVED}.`, 'The fake.'], held().lists.orders]);
-    expect(mentionsReplaced(held(), DE, SAVED)).toEqual({ held: held(), count: 0 });
-    const other = { ...held(), next: 'Read /s/agents/a1/done-earlier.md and ../done-earlier.md.' };
-    expect(mentionsReplaced(other, DE, SAVED)).toEqual({ held: other, count: 0 });
   });
 });
 
@@ -153,10 +141,6 @@ describe('the over-sized frontier through the adapter', () => {
     const wake = await install(f, 'tu-r2');
     expect(wake).toContain(`=== frontier ===\n## Objective\nShip.\n\n## Done\n[3] The fake.\n\n## Next\nGo.\n=== end of frontier ===\n\nThe frontier your frontier_rewrite call replaced is saved whole, every list numbered as it was, in ${root(f)}/frontier-replaced.2.md; the frontier each earlier rewrite replaced is beside it, as frontier-replaced*.md.`);
     expect(wake.includes('ATTENTION')).toBe(false);
-    await step(f, 30_000);
-    const third = ((await call(f, REWRITE, 'tu-r3', { objective: 'Ship.', next: `Read ${root(f)}/done-earlier.md.`, done: ['Items [1]-[3] are whole in done-earlier.md.'], keep_skills: [] })).result as string).split('\n');
-    expect(third.filter((l) => l.startsWith('done-earlier'))).toEqual([`done-earlier.md is emptied by this rewrite: the 2 mentions of it in your frontier now name ${root(f)}/frontier-replaced.3.md.`]);
-    expect(await stored(f)).toEqual([[false, true], [true, true], [true, false], [true, true]]);
   });
 
   it('a limit of 0 turns the flow off: no state however large the frontier, and frontier_rewrite is never registered', async () => {

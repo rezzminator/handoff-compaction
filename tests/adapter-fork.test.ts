@@ -40,7 +40,7 @@ async function begin(script: Script = {}): Promise<Fake> {
 }
 const step = (f: Fake, tokens: number) => f.dispatch('turn.step', { turnId: 't1', index: 0, model: 'claude-sonnet-4-5', messageCount: 4 }, async () => ({ turnId: 't1', index: 0, answer: '', toolUses: [], stopReason: 'tool_use', usage: { input_tokens: 0, cache_read_input_tokens: tokens, cache_creation_input_tokens: 0, output_tokens: 0 } }));
 const read = async (f: Fake, id: string): Promise<string[]> => (await f.dispatch('tool.call', { tool: 'Read', tool_use_id: id, file_path: '/x' }, async () => ({ result: 'file' }))).context ?? [];
-const call = (f: Fake) => f.dispatch('tool.call', { tool: FORWARD, tool_use_id: 'tu-h', ...SECTIONS }, async () => ({ result: 'not ours' }));
+const call = (f: Fake, sections: Record<string, unknown> = SECTIONS) => f.dispatch('tool.call', { tool: FORWARD, tool_use_id: 'tu-h', ...sections }, async () => ({ result: 'not ours' }));
 const compact = (f: Fake, messages: unknown[] = END, instructions?: string) => f.dispatch('session.compact', { trigger: 'manual', messages, ...(instructions !== undefined ? { instructions } : {}) }, async () => ({ skip: 'native ran' }));
 const answer = (f: Fake) => f.dispatch('turn.complete', { reason: 'answer', answer: 'done', durationMs: 1, isAborted: false, turnId: 't1' }, async () => ({ text: 'done' }));
 const picked = (all: Record<string, unknown>[], event: string, keys: string[]) => all.filter((r) => r.event === event).map((r) => Object.fromEntries(keys.map((key) => [key, r[key]])));
@@ -49,16 +49,18 @@ describe('a /compact typed in an idle main chat', () => {
   it('forks with the stored lists and the typed text, stores the reply as a call and installs it, the stored frontier kept', async () => {
     const f = await begin({ fork: () => ANSWER });
     await step(f, 51_000);
-    await call(f);
+    const [longer, longest] = ['b', 'c'].map((letter) => letter.repeat(6_500)); // a done list over 12,000 characters: the prompt and the wake show every item
+    await call(f, { ...SECTIONS, done: { add: ['The fake.', longer!, longest!] } });
     const out = await compact(f, END, 'keep the parser');
     expect(f.forkCalls.map((c) => c.effort)).toEqual(['low']);
     const prompt = f.forkCalls[0]!.prompt.split('\n\n');
     expect(prompt[2]).toBe('The user typed this with /compact: keep the parser');
     expect(prompt).toContain('### remaining\n[1] The adapter.');
+    expect(prompt).toContain(`### done\n[1] The fake.\n[2] ${longer}\n[3] ${longest}`);
     expect(out.messages.at(-1)).toEqual(END[1]);
     const head = out.messages.at(-2).text as string;
     expect(head.startsWith(`[handoff-compaction: frontier] Below is your frontier, brought up to date by handoff-compaction from the conversation at this compaction: continue from its ## Next. ${CHANGES}`)).toBe(true);
-    expect(head).toContain(`=== frontier ===\n${FRONTIER}\n=== end of frontier ===`);
+    expect(head).toContain(`=== frontier ===\n${FRONTIER.replace('[1] The fake.', `[1] The fake.\n[2] ${longer}\n[3] ${longest}`)}\n=== end of frontier ===`);
     const all = await rows(f);
     expect(picked(all, 'stored', ['writer', 'compacts'])).toEqual([{ writer: undefined, compacts: true }, { writer: 'fork', compacts: true }]);
     expect(picked(all, 'fork', ['trigger', 'outcome', 'effort', 'usage', 'trailing'])).toEqual([{ trigger: 'manual', outcome: 'applied', effort: 'low', usage: { input: 3, cacheRead: 50_000, cacheWritten: 0, output: 400 }, trailing: 1 }]);

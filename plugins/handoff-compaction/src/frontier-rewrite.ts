@@ -2,7 +2,7 @@
 // a frontier_rewrite call read as the change that replaces the whole frontier, the text the replaced frontier is saved
 // as, and the rewrite's receipt. The wording is frontier-rewrite-text.ts's; nothing here blocks, trims or splits.
 
-import { DONE_EARLIER_FILE, freeName, writeWhole, type Fs } from './disk';
+import { freeName, writeWhole, type Fs } from './disk';
 import { applyCall, type Applied, type ParsedCall } from './frontier';
 import { REPLACED_EMPTY, rewriteLines, type RewriteSize } from './frontier-rewrite-text';
 import { tokensOf } from './kept';
@@ -58,17 +58,6 @@ export function rewriteApply(held: Held, call: ParsedCall, now?: number): Applie
     if (old !== undefined && old !== applied.held[name]) applied.changed = [...applied.changed.filter((c) => c.key !== name), { key: name, left: [old] }];
   }
   return applied;
-}
-
-/** `held`'s objective, next and every item with each mention of the party's done-earlier file (its absolute path `from`, tried before the bare name so a path is never replaced twice) named `to`, and the mentions replaced; a rewrite empties that file, its items living on in the saved replaced frontier. */
-export function mentionsReplaced(held: Held, from: string, to: string): { held: Held; count: number } {
-  let count = 0;
-  const escaped = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), mention = new RegExp(`${escaped(from)}|(?<![\\w./~-])${escaped(DONE_EARLIER_FILE)}`, 'g'); // the bare name only where no path leads to it: another folder's file is not this party's
-  const swap = (text: string): string => text.replace(mention, () => (count++, to));
-  const out: Held = { ...held, lists: { ...held.lists } };
-  for (const name of TEXTS) if (held[name] !== undefined) out[name] = swap(held[name]!);
-  for (const name of LISTS) out.lists[name] = { ...held.lists[name], items: held.lists[name].items.map((item) => ({ ...item, text: swap(item.text) })) };
-  return { held: out, count };
 }
 
 /** The replaced frontier as its saved file holds it: orders, then every section as the wake shows it, each list numbered as it was, no rounds tag. */

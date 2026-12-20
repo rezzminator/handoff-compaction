@@ -46,9 +46,6 @@ export const wakeHead = (messages: readonly unknown[]): string | undefined => wa
 /** The frontier as both wakes carry it, between its two marker lines. */
 export const frontierBlock = (frontier: string): string => `=== frontier ===\n${frontier}\n=== end of frontier ===`;
 
-/** Whether a transcript holds a wake rendered with `frontier`: one of its wake messages carries that frontier whole between its markers. The party has then read it; an empty frontier is held by none. */
-export const wakeHeld = (messages: readonly unknown[], frontier: string): boolean => frontier !== '' && wakeHeads(messages).some((text) => text.includes(frontierBlock(frontier)));
-
 /**
  * What an install's card draws, kept for the session by its row's key (`rowKey`): the readings before it and after it
  * (`after` once a request after it measured it, `estimate` until then), the party's window the bar is scaled to (unknown: the larger reading),

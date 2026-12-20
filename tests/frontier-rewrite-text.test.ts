@@ -10,7 +10,7 @@ describe('the over-sized frontier wording', () => {
         'Get your shit together: lose no data when you compact the items, sort everything, keep the frontier efficient and clean.',
         'Your storage files stay as they are. Move most of what you do not need now into a storage file named in the frontier, and sort and tidy your storage files too.',
           'What stays in front of you stays whole: the objective, every order, every remaining step and every question on hold keep each condition, name, number and path they carry. The objective and the next step change only where the work since this wake changed them, never because the latest messages were about something else. Orders are copied, never rewritten: each order you hold goes in word for word, and only one the user lifted is left out. The goal is a frontier clearly under the limit, not the smallest one: finished work and findings are where the size goes, and only they move out.',
-          'The call saves the frontier it replaces whole, every item under the number it has now, the earlier done items included; its result and your next wake name that file. It is the safety net, not the filing: what you will need again goes into the frontier or a storage file.',
+          'The call saves the frontier it replaces whole, every item under the number it has now; its result and your next wake name that file. It is the safety net, not the filing: what you will need again goes into the frontier or a storage file.',
         '=====',
       ].join('\n'),
     );

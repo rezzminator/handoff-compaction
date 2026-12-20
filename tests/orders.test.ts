@@ -194,62 +194,19 @@ describe('the standing orders and the other lists, through the hooks and their f
     expect(JSON.parse(files[`${root}/frontier.json`]?.content ?? 'null').done).toEqual({ next_id: 3, items: [{ id: 1, text: 'round 1', added: ADDED }, { id: 2, text: 'round 2', added: ADDED }] });
   });
 
-  it('splits done past its cap: the newest items in the wake, the earlier ones whole in done-earlier.md named there and in the result, each edited or removed by number, none leaving the file before the party has read a wake that shows it, and every added time on disk alone', async () => {
+  it('shows every done item in the wake however long the done list is', async () => {
     const files: Record<string, FileEntry> = {};
-    const f = await begin({ files, env: { HANDOFF_COMPACTION_DONE_MAX_CHARS: '20' } });
-    const root = join(f.home, '.local/state/handoff-compaction', basename(f.home), 'session-1'), path = `${root}/done-earlier.md`, record = `${root}/done-earlier.json`;
-    const rest = 'finished work like the items below, edited or removed by number like them. Read the file when a step or the final report may rest on one.';
-    f.advance(90_000); // the items' time, apart from the session's start a wake's facts name
-    const at = '2026-10-27T14:54:30.000Z';
-    const first = await call(f, 'tu-a', { ...FIRST, done: { add: ['round 1 merged', 'round 2 merged', 'round 3 merged'] } });
-    expect(first.slice(0, -2)).toEqual(['objective set', 'Added to done: [1], [2], [3]', 'Added to remaining: [1]', 'next set', 'Frontier: 83 characters in 4 items (done 3, remaining 1)', `Done: 1 newest item stays in your wake, 2 earlier in ${path}`, 'Storage: none']);
-    expect(files[path]?.content).toBe('[1] round 1 merged\n[2] round 2 merged\n');
+    const f = await begin({ files });
+    const root = join(f.home, '.local/state/handoff-compaction', basename(f.home), 'session-1');
+    const [a, b, c] = ['a', 'b', 'c'].map((letter) => letter.repeat(5_000));
+    const first = await call(f, 'tu-a', { ...FIRST, done: { add: [a!, b!, c!] } });
+    expect(first.slice(0, 3)).toEqual(['objective set', 'Added to done: [1], [2], [3]', 'Added to remaining: [1]']);
     const wake = await ask(f, transcript('tu-a'));
-    const done = sectionOf(wake.messages[1].text, '## Done');
-    expect(done).toBe(`## Done\n2 earlier done items, [1] to [2], are in ${path}, each whole under its number: ${rest}\n[3] round 3 merged`);
-    const ids = (text: string): number[] => [...text.matchAll(/^\[(\d+)\] /gm)].map((m) => Number(m[1]));
-    expect([...ids(files[path]!.content), ...ids(done!)]).toEqual(JSON.parse(files[`${root}/frontier.json`]!.content).done.items.map((item: { id: number }) => item.id));
-
-    await grown(f);
-    const second = await call(f, 'tu-b', { done: { edit: [{ id: 1, text: 'round 1 merged and tagged' }], remove: [2] } });
-    expect([second.slice(0, 2), second.find((line) => line.startsWith('Done: '))]).toEqual([['Removed from done: [2] round 2 merged', 'Edited in done: [1], was: round 1 merged'], `Done: 1 newest item stays in your wake, 1 earlier in ${path}`]);
-    expect(files[path]?.content).toBe('[1] round 1 merged and tagged\n');
-    const later = await ask(f, transcript('tu-b'));
-    expect(sectionOf(later.messages[1].text, '## Done')).toBe(`## Done\n1 earlier done item, [1], is in ${path}, whole under its number: ${rest}\n[3] round 3 merged [1 round unchanged]`);
-
-    await grown(f);
-    const third = await call(f, 'tu-c', { done: { remove: [3] } }); // [1] is now the newest, which the next wake shows: the wake the party has read names it and does not show it, so it stays in the file
-    expect([third[0], third.find((line) => line.startsWith('Done: ')) ?? null, files[path]?.content, files[record]?.content]).toEqual(['Removed from done: [3] round 3 merged', null, '[1] round 1 merged and tagged\n', '{\n  "through": 1\n}\n']);
-    const whole = await ask(f, [...later.messages, ...transcript('tu-c')]);
-    expect([sectionOf(whole.messages[1].text, '## Done'), files[path]?.content]).toEqual(['## Done\n[1] round 1 merged and tagged [1 round unchanged]', '[1] round 1 merged and tagged\n']); // rendered, not yet read
-    await ask(f, whole.messages); // a later ask's transcript holds that wake: the party has read [1]
-    await grown(f);
-    const fourth = await call(f, 'tu-d', { next: 'merge round 4' });
-    expect([files[path]?.content, files[record]?.content]).toEqual(['No earlier done items: every live done item is in the wake.\n', '{\n  "through": 0\n}\n']);
-
-    expect([JSON.parse(files[`${root}/frontier.json`]!.content).done, files[`${root}/history/done.jsonl`]?.content]).toEqual([
-      { next_id: 4, items: [{ id: 1, text: 'round 1 merged and tagged', round: 1, added: at }] },
-      `{"id":1,"text":"round 1 merged","left":"edited","added":"${at}"}\n{"id":2,"text":"round 2 merged","left":"removed","added":"${at}"}\n{"id":3,"text":"round 3 merged","left":"removed","added":"${at}"}\n`,
-    ]);
-    const shown = [...first, ...second, ...third, ...fourth, ...[wake, later, whole].flatMap((w) => w.messages.map((m: { text: string }) => m.text)), files[path]!.content, ...f.texts()];
-    expect(shown.filter((text) => text.includes(at) || text.includes('added'))).toEqual([]);
-    expect((await rows(f)).filter((row) => row.event === 'stored').map((row) => row.done)).toEqual([{ shown: 1, shownChars: 14, earlier: 2, earlierChars: 28 }, { shown: 1, shownChars: 14, earlier: 1, earlierChars: 25 }, ...Array(2).fill({ shown: 1, shownChars: 25, earlier: 0, earlierChars: 0 })]);
-  });
-
-  it('shows the whole done list, says nothing to the model and logs the failure when done-earlier.md cannot be written, and writes it at the next call', async () => {
-    let failing = true;
-    const files: Record<string, FileEntry> = {};
-    const f = await begin({ files, env: { HANDOFF_COMPACTION_DONE_MAX_CHARS: '20' }, writeError: (path) => (failing && path.endsWith('/done-earlier.md') ? `ENOSPC: no space left on device, open '${path}'` : undefined) });
-    const root = join(f.home, '.local/state/handoff-compaction', basename(f.home), 'session-1'), path = `${root}/done-earlier.md`;
-    const first = await call(f, 'tu-a', { ...FIRST, done: { add: ['round 1 merged', 'round 2 merged', 'round 3 merged'] } });
-    expect(first.slice(0, -2)).toEqual(['objective set', 'Added to done: [1], [2], [3]', 'Added to remaining: [1]', 'next set', 'Frontier: 83 characters in 4 items (done 3, remaining 1)', 'Storage: none']);
-    expect(sectionOf((await ask(f, transcript('tu-a'))).messages[1].text, '## Done')).toBe('## Done\n[1] round 1 merged\n[2] round 2 merged\n[3] round 3 merged');
-    expect([files[path], f.texts()]).toEqual([undefined, Array(3).fill(`writing ${path} failed: ENOSPC: no space left on device, open '${path}'; the change is held in memory and written again at the next call`)]); // at the call, and at the ask before the wake and after its install
-    failing = false;
-    await grown(f);
-    expect((await call(f, 'tu-b', { next: 'merge round 4' })).find((line) => line.startsWith('Done: '))).toBe(`Done: 1 newest item stays in your wake, 2 earlier in ${path}`);
-    expect(files[path]?.content).toBe('[1] round 1 merged\n[2] round 2 merged\n');
-    expect((await rows(f)).filter((row) => row.event === 'stored').map((row) => [row.done, row.writeFailed ?? null])).toEqual([[{ shown: 3, shownChars: 42, earlier: 0, earlierChars: 0 }, ['done-earlier.md']], [{ shown: 1, shownChars: 14, earlier: 2, earlierChars: 28 }, null]]);
+    expect(sectionOf(wake.messages[1].text, '## Done')).toBe(`## Done
+[1] ${a}
+[2] ${b}
+[3] ${c}`);
+    expect(JSON.parse(files[`${root}/frontier.json`]!.content).done.items.map((item: { id: number }) => item.id)).toEqual([1, 2, 3]);
   });
 
   it("loads the frontier from its files and applies the call though the session state cannot be read", async () => {

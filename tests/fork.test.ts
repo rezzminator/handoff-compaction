@@ -80,8 +80,8 @@ describe('forkPrompt (golden)', () => {
   held.lists.remaining.items = [{ id: 3, text: 'Write the docs.' }];
   const schema = { properties: { next: { description: 'The next step.' } } };
 
-  it('a typed /compact: the turn-end stand, the frontier numbered, done split, storage listed, the fields from the schema', () => {
-    const { text, sizes } = forkPrompt({ held, done: { shown: [held.lists.done.items[1]!], earlier: [held.lists.done.items[0]!], path: '/state/done-earlier.md' }, storage: [{ name: 'plan.md', description: 'the plan' }], tool: 'handoff_compaction', schema });
+  it('a typed /compact: the turn-end stand, the frontier numbered, storage listed, the fields from the schema', () => {
+    const { text, sizes } = forkPrompt({ held, storage: [{ name: 'plan.md', description: 'the plan' }], tool: 'handoff_compaction', schema });
     expect(text).toBe(`[handoff-compaction: write the frontier]
 
 This conversation is about to be compacted. Everything above this message is dropped except its last assistant message; the work continues from the frontier alone, beside the user's own messages and standing orders, which the plugin carries verbatim. The turn has ended: that last message was sent to the user as it stands, and the next thing to arrive is the user's next message. Bring the frontier below up to this moment, so the work continues with nothing lost.
@@ -103,7 +103,7 @@ Ship the parser.
 (empty)
 
 ### done
-1 earlier done item, [1], is in /state/done-earlier.md, whole under its number: finished work like the items below, edited or removed by number like them. Read the file when a step or the final report may rest on one.
+[1] Old step.
 [2] Tests pass.
 
 ### remaining
@@ -124,7 +124,7 @@ Ship the parser.
 - \`next\`: The next step.
 
 ${HOW}`);
-    expect(sizes).toEqual({ chars: 2464, frontier: 421, storage: 19, typed: 0, fields: 24 });
+    expect(sizes).toEqual({ chars: 2260, frontier: 217, storage: 19, typed: 0, fields: 24 });
   });
 
   it.each([

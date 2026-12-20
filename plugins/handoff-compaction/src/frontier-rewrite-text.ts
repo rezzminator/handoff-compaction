@@ -15,7 +15,7 @@ export const attentionBlock = (limit: string): string =>
     'Get your shit together: lose no data when you compact the items, sort everything, keep the frontier efficient and clean.',
     'Your storage files stay as they are. Move most of what you do not need now into a storage file named in the frontier, and sort and tidy your storage files too.',
     'What stays in front of you stays whole: the objective, every order, every remaining step and every question on hold keep each condition, name, number and path they carry. The objective and the next step change only where the work since this wake changed them, never because the latest messages were about something else. Orders are copied, never rewritten: each order you hold goes in word for word, and only one the user lifted is left out. The goal is a frontier clearly under the limit, not the smallest one: finished work and findings are where the size goes, and only they move out.',
-    'The call saves the frontier it replaces whole, every item under the number it has now, the earlier done items included; its result and your next wake name that file. It is the safety net, not the filing: what you will need again goes into the frontier or a storage file.',
+    'The call saves the frontier it replaces whole, every item under the number it has now; its result and your next wake name that file. It is the safety net, not the filing: what you will need again goes into the frontier or a storage file.',
     '=====',
   ].join('\n');
 
@@ -48,8 +48,6 @@ export function rewriteLines(total: { before: RewriteSize; after: RewriteSize },
 /** The result's line naming the file the replaced frontier was saved to. */
 export const replacedSavedLine = (path: string): string => `The frontier you replaced is saved whole in ${path}.`;
 
-export const doneEarlierEmptiedLine = (count: number, path: string): string => `done-earlier.md is emptied by this rewrite: the ${count} ${count === 1 ? 'mention' : 'mentions'} of it in your frontier now ${count === 1 ? 'names' : 'name'} ${path}.`;
-
 /** The result's line when the replaced frontier could not be saved; each replaced item is still in the party's history files. */
 export const replacedUnsavedLine = (error: string, history: string): string => `Saving the frontier you replaced failed (${error}); each item it held is in ${history}.`;
 
@@ -60,7 +58,7 @@ export const REPLACED_EMPTY = 'The replaced frontier held nothing.';
 export const REWRITE_NOTICE_ARGS = 'with your whole frontier rewritten from scratch: objective, next and every list as plain arrays of texts, nothing that is still needed left out';
 
 export const REWRITE_TOOL_DESCRIPTION =
-  'Only when a notice says your frontier is over-sized: rewrites your whole frontier from scratch, as that compaction\'s call in place of handoff_compaction. It compacts, stores and ends your turn exactly as handoff_compaction does (reply, load_files, keep_skills, model, cache_1h and storage work the same). objective, next and each list are sent whole: they replace what the frontier held, and a list you leave out or send empty is empty afterwards. Lose no item still needed: merge duplicates, drop what is lifted or wrong, sort each list. Texts carry no item number: the plugin numbers them. The frontier you replace is saved whole, every item under its old number, earlier done items included, in a file the result and the next wake name.';
+  'Only when a notice says your frontier is over-sized: rewrites your whole frontier from scratch, as that compaction\'s call in place of handoff_compaction. It compacts, stores and ends your turn exactly as handoff_compaction does (reply, load_files, keep_skills, model, cache_1h and storage work the same). objective, next and each list are sent whole: they replace what the frontier held, and a list you leave out or send empty is empty afterwards. Lose no item still needed: merge duplicates, drop what is lifted or wrong, sort each list. Texts carry no item number: the plugin numbers them. The frontier you replace is saved whole, every item under its old number, in a file the result and the next wake name.';
 
 /** What each list holds, sent whole: one field description each. */
 export const REWRITE_LIST_DESCRIPTION: Record<ListName, string> = {

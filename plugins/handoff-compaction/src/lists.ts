@@ -203,56 +203,11 @@ export const SECTIONS: readonly { key: TextName | Exclude<ListName, 'orders'>; h
 /** A list's live items as the wake shows them, each ending with the rounds it has passed unchanged of the party's `rounds` (`unchangedTag`). */
 export const itemLines = (list: List, rounds = 0): string[] => list.items.map((item) => `[${item.id}] ${item.text}${unchangedTag(rounds - (item.round ?? 0))}`);
 
-/**
- * A done list split for a wake: walking from the newest item (highest number) to the oldest, an item is shown while
- * the shown items' texts sum to at most `maxChars`, the newest always, even alone over it; every older item is earlier.
- * Shown keeps the list's order, earlier is oldest first. Nothing moves in the store: the split is made at each rendering.
- */
-export function doneSplit(items: readonly Item[], maxChars: number): { shown: Item[]; earlier: Item[] } {
-  const newest = [...items].sort((a, b) => b.id - a.id), shown = new Set<number>();
-  let chars = 0;
-  for (const item of newest) {
-    if (shown.size > 0 && chars + item.text.length > maxChars) break;
-    chars += item.text.length, shown.add(item.id);
-  }
-  return { shown: items.filter((item) => shown.has(item.id)), earlier: newest.filter((item) => !shown.has(item.id)).reverse() };
-}
-
-/**
- * The done items done-earlier.md holds, oldest first: the earlier ones at `maxChars` (`doneSplit`) and every live item
- * numbered up to `through`, the highest number the file already held (Infinity: every one). A rewrite so drops no live
- * item the file held: one the party's wake did not show stays readable there until a wake that shows it has reached the
- * party (disk.ts `doneReached`). One number says it all: the split is by number, so the file's items are always the lowest.
- */
-export function doneFiled(items: readonly Item[], maxChars: number, through: number): Item[] {
-  const top = Math.max(through, doneSplit(items, maxChars).earlier.at(-1)?.id ?? 0);
-  return items.filter((item) => item.id <= top).sort((a, b) => a.id - b.id);
-}
-
-/** A wake's done list with earlier items (`doneSplit`) and the file that holds them whole (disk.ts `DONE_EARLIER_FILE`), its absolute path. */
-export type DoneWake = { shown: Item[]; earlier: Item[]; path: string };
-
-/** The line a wake shows under done, before its shown items, naming the file the earlier ones are in. */
-export function doneEarlierLine(earlier: readonly Item[], path: string): string {
-  const ids = earlier.map((item) => item.id), rest = 'finished work like the items below, edited or removed by number like them. Read the file when a step or the final report may rest on one.';
-  return ids.length === 1 ? `1 earlier done item, [${ids[0]}], is in ${path}, whole under its number: ${rest}` : `${ids.length} earlier done items, [${Math.min(...ids)}] to [${Math.max(...ids)}], are in ${path}, each whole under its number: ${rest}`;
-}
-
-/** The result's line for a done list with earlier items: how many stay in the wake and where the rest are; none without. */
-export const doneLines = (done: DoneWake | undefined): string[] => (done === undefined || done.earlier.length === 0 ? [] : [`Done: ${done.shown.length} newest ${done.shown.length === 1 ? 'item stays' : 'items stay'} in your wake, ${done.earlier.length} earlier in ${done.path}`]);
-
-/** The done items a wake shows and those in the file, each counted with its characters: the whole list shown when there is no split. */
-export function doneSizes(done: List, split: DoneWake | undefined): { shown: number; shownChars: number; earlier: number; earlierChars: number } {
-  const chars = (items: readonly Item[]): number => items.reduce((sum, item) => sum + item.text.length, 0), shown = split?.shown ?? done.items, earlier = split?.earlier ?? [];
-  return { shown: shown.length, shownChars: chars(shown), earlier: earlier.length, earlierChars: chars(earlier) };
-}
-
-/** The frontier rendered from what is held: each section with content under its heading, an empty one left out; '' when nothing is held. With `done` holding earlier items, done shows its file's line and then only its shown items. */
-export function renderFrontier(held: Held, done?: DoneWake): string {
+/** The frontier rendered from what is held: each section with content under its heading, an empty one left out; '' when nothing is held. */
+export function renderFrontier(held: Held): string {
   return SECTIONS.flatMap(({ key, heading }) => {
     if (key === 'objective' || key === 'next') return held[key] === undefined ? [] : [`## ${heading}\n${held[key]}`];
     const list = held.lists[key];
-    if (key === 'done' && done !== undefined && done.earlier.length > 0) return [`## ${heading}\n${[doneEarlierLine(done.earlier, done.path), ...itemLines({ ...list, items: done.shown }, held.rounds)].join('\n')}`];
     return list.items.length === 0 ? [] : [`## ${heading}\n${itemLines(list, held.rounds).join('\n')}`];
   }).join('\n\n');
 }

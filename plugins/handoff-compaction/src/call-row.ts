@@ -24,13 +24,12 @@ export type ListChange = { added: number[]; edited: number[]; removed: number[] 
 /** A call's `model` or `cache_1h` as its result's line says it (model-switch.ts `switchAsk`, cache-ttl.ts `cacheAsk`): `changes` at the compaction the call feeds; `waits` for main's next one (a result written before a changing call compacted at any size); `same`, already so; `refused`, a name not taken or a forced 5-minute cache; `ignored`. `value`: the model name or the length; `note`: when, or why not. */
 export type CallSetting = { state: 'changes' | 'waits' | 'same' | 'refused' | 'ignored'; value?: string; note?: string };
 
-/** What a call's result says it did and holds. `model`, `cache`: the call's model and cache_1h, absent when it sent none. `when`: the receipt's own words for the install; `sizes`: the result's size line, `held` each list's items by it (a list it leaves out holds none); `storage.held`: the listed files by the result's storage line, absent when it has none; `done`: the result's done line (lists.ts `doneLines`), absent when no done item is earlier. */
+/** What a call's result says it did and holds. `model`, `cache`: the call's model and cache_1h, absent when it sent none. `when`: the receipt's own words for the install; `sizes`: the result's size line, `held` each list's items by it (a list it leaves out holds none); `storage.held`: the listed files by the result's storage line, absent when it has none. */
 export type CallStats = {
   compacts: boolean; when?: string; files: number; without?: string;
   lists: Partial<Record<ListName, ListChange>>; texts: Partial<Record<TextName, 'set' | 'replaced'>>;
   storage: { stored: string[]; described: string[]; unlisted: string[]; held?: string[] };
   sizes?: { chars: string; items: string }; held?: Record<ListName, number>;
-  done?: { shown: number; earlier: number; file: string };
   model?: CallSetting; cache?: CallSetting;
 };
 
@@ -58,7 +57,7 @@ function settingOf(line: string): { key: 'model' | 'cache'; setting: CallSetting
 }
 
 /**
- * Reads a call's result (frontier.ts `receipt` after lists.ts `listApply`, `textApply`, `sizeLines`, `doneLines` and storage.ts
+ * Reads a call's result (frontier.ts `receipt` after lists.ts `listApply`, `textApply`, `sizeLines` and storage.ts
  * `storageApply`, `storageHeld`) back into what it did; undefined for a text that is no stored or updated frontier (a failed call).
  */
 export function callStats(result: string): CallStats | undefined {
@@ -69,11 +68,10 @@ export function callStats(result: string): CallStats | undefined {
   const change = (name: string): ListChange | undefined => (isList(name) ? (stats.lists[name] ??= { added: [], edited: [], removed: [] }) : undefined);
   for (const line of lines) {
     const setting = settingOf(line); if (setting !== undefined) { stats[setting.key] = setting.setting; continue; }
-    const list = /^(Added to|Edited in|Removed from) (\w+): (.*)$/.exec(line), text = /^(\w+) (set|replaced)$/.exec(line), size = /^Frontier: ([\d,]+) characters in (\d+) items(?: \((.+)\))?$/.exec(line), store = /^Storage: (?:none|\d+ files? \((.*)\))$/.exec(line), done = /^Done: (\d+) newest items? stays? in your wake, (\d+) earlier in (.+)$/.exec(line);
+    const list = /^(Added to|Edited in|Removed from) (\w+): (.*)$/.exec(line), text = /^(\w+) (set|replaced)$/.exec(line), size = /^Frontier: ([\d,]+) characters in (\d+) items(?: \((.+)\))?$/.exec(line), store = /^Storage: (?:none|\d+ files? \((.*)\))$/.exec(line);
     if (list !== null) change(list[2]!)?.[list[1] === 'Added to' ? 'added' : list[1] === 'Edited in' ? 'edited' : 'removed'].push(...(list[1] === 'Added to' ? ids(list[3]!) : ids(list[3]!).slice(0, 1)));
     else if (text !== null && (TEXTS as readonly string[]).includes(text[1]!)) stats.texts[text[1] as TextName] = text[2] as 'set' | 'replaced';
     else if (size !== null) (stats.sizes = { chars: size[1]!, items: size[2]! }), (stats.held = Object.fromEntries(LISTS.map((name) => [name, Number(new RegExp(`\\b${name} (\\d+)`).exec(size[3] ?? '')?.[1] ?? 0)])) as Record<ListName, number>);
-    else if (done !== null) stats.done = { shown: Number(done[1]), earlier: Number(done[2]), file: done[3]!.split('/').at(-1)! };
     else if (store !== null) stats.storage.held = store[1] === undefined ? [] : store[1].split(', ');
     else if (line.startsWith('Stored ')) stats.storage.stored.push(line.slice(7).split(' ')[0]!);
     else if (line.startsWith('Described ')) stats.storage.described.push(line.slice(10));
@@ -97,7 +95,7 @@ const holds = (count: number | undefined, changes: (RowNode | undefined)[]): Row
 /**
  * The lines under a call's row, every one on every call: each list with what it holds and its changes, each text
  * (set, replaced, unchanged or missing), the storage's listed files and its changes, the load files, the reply's length when the call passed one (its text is never drawn here: it is delivered as the party's final message below), the model and the prompt-cache length (`unchanged` when the call sent none), the skills its wake drops and carries, then what the
- * call wrote, the frontier's size, the done split when an item is earlier, and the context. A result with no storage line (a build before it) reads `not reported`.
+ * call wrote, the frontier's size, and the context. A result with no storage line (a build before it) reads `not reported`.
  */
 function statLines(stats: CallStats, input: unknown, measure: CallMeasure | undefined): RowNode[] {
   const lacks = stats.without?.split(' and ') ?? [], held = stats.storage.held, sent = typeof input === 'object' && input !== null ? (input as Record<string, unknown>).reply : undefined, reply = typeof sent === 'string' && sent.trim() !== '' ? sent : undefined;
@@ -112,7 +110,6 @@ function statLines(stats: CallStats, input: unknown, measure: CallMeasure | unde
     skillsLine(measure?.skills),
     line('wrote', text(`${num((JSON.stringify(input) ?? '').length)} chars of arguments${measure?.output === undefined ? '' : ` · its request wrote ${num(measure.output)} tokens`}`)),
     ...(stats.sizes === undefined ? [] : [line('frontier', text(`${stats.sizes.chars} chars · ${stats.sizes.items} ${stats.sizes.items === '1' ? 'item' : 'items'}`))]),
-    ...(stats.done === undefined ? [] : [line('done split', text(`${stats.done.shown} newest in the wake · ${stats.done.earlier} earlier in ${stats.done.file}`))]),
     ...(measure?.context === undefined ? [] : [line('context', text(`${k(measure.context)} at the call`))]),
   ];
 }

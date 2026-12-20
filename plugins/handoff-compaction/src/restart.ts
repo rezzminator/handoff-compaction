@@ -45,7 +45,7 @@ export async function restartKeep(fs: Fs, input: KeepInput): Promise<FileProblem
     if (files === undefined || held === undefined || !input.ready(key)) continue;
     files.keep('party', input.parties.kept(key, input.rowKey));
     if (key === 'main') files.keep('session', { ...input.session, installedSince: [...input.installedSince] });
-    if (files.dirty.has('kept')) problems.push(...(await files.flush(fs, held, undefined, STATE_FILE))); // the frontier's own writes are the call's and the install's, said there
+    if (files.dirty.has('kept')) problems.push(...(await files.flush(fs, held, STATE_FILE))); // the frontier's own writes are the call's and the install's, said there
   }
   return problems;
 }

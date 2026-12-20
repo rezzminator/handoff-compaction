@@ -3,7 +3,7 @@
 // call, and the rows and lines that record it. Pure: the adapter awaits the fork and hands its reply in.
 import { FORWARD_INPUT_SCHEMA } from './frontier-schema';
 import { repairJson } from './repair';
-import { doneEarlierLine, itemLines, LISTS, num, type DoneWake, type Held, type StorageEntry } from './lists';
+import { itemLines, LISTS, num, type Held, type StorageEntry } from './lists';
 import type { WakeMessage } from './kept';
 
 /**
@@ -105,15 +105,11 @@ export function forkFields(schema: SchemaNode = FORWARD_INPUT_SCHEMA as SchemaNo
   return Object.entries(properties).filter(([name]) => depth > 0 || name !== 'reply').flatMap(([name, node]) => [...(node.description === undefined ? [] : [`${'  '.repeat(depth)}- \`${name}\`: ${node.description}`]), ...forkFields(node, depth + 1)]);
 }
 
-/** The frontier as stored, every text and list under its name, items numbered as a wake shows them, `done` split as the wake splits it. */
-function storedFrontier(held: Held, done: DoneWake | undefined): string {
+/** The frontier as stored, every text and list under its name, items numbered as a wake shows them. */
+function storedFrontier(held: Held): string {
   const block = (name: string, lines: readonly string[]): string => `### ${name}\n${lines.length === 0 ? '(empty)' : lines.join('\n')}`;
   const texts = (['objective', 'next'] as const).map((name) => block(name, held[name] === undefined ? [] : [held[name]!]));
-  const lists = LISTS.map((name) => {
-    const list = held.lists[name];
-    if (name !== 'done' || done === undefined || done.earlier.length === 0) return block(name, itemLines(list));
-    return block(name, [doneEarlierLine(done.earlier, done.path), ...itemLines({ ...list, items: done.shown })]);
-  });
+  const lists = LISTS.map((name) => block(name, itemLines(held.lists[name])));
   return [...texts, ...lists].join('\n\n');
 }
 
@@ -121,11 +117,11 @@ function storedFrontier(held: Held, done: DoneWake | undefined): string {
 const FORK_STAND = "The turn has ended: that last message was sent to the user as it stands, and the next thing to arrive is the user's next message.";
 
 /** `schema`: the tool's input schema the fields section is generated from, the registered tool's own by default; `instructions`: the text the user typed after /compact. */
-export type ForkPromptInput = { held: Held; done?: DoneWake; storage: readonly StorageEntry[]; tool: string; schema?: SchemaNode; instructions?: string };
+export type ForkPromptInput = { held: Held; storage: readonly StorageEntry[]; tool: string; schema?: SchemaNode; instructions?: string };
 
 /** The prompt `$.model.fork` is sent, and each section's characters for the debug row. */
-export function forkPrompt({ held, done, storage, tool, schema, instructions }: ForkPromptInput): { text: string; sizes: Record<string, number> } {
-  const frontier = storedFrontier(held, done);
+export function forkPrompt({ held, storage, tool, schema, instructions }: ForkPromptInput): { text: string; sizes: Record<string, number> } {
+  const frontier = storedFrontier(held);
   const files = storage.length === 0 ? 'none' : storage.map((entry) => `- ${entry.name}: ${entry.description}`).join('\n');
   const typed = instructions?.trim() ?? '';
   const fields = forkFields(schema).join('\n');
