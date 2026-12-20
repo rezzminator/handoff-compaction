@@ -85,6 +85,21 @@ describe("wakeRow: a wake's card, at most four rows of at most 80 columns", () =
       rowOf(T('  frontier 22 items · 6,358 chars · 14 facts · 1 storage file', DIM)),
       rowOf(T('  skills carried: plugin-0:skill-0, plugin-1:skill-1, plugin-2:skill-2, +9 more', DIM)),
     )],
+    ['one open goal among the items is named first, singular', row(FRONTIER), { ...FULL, goals: 1, skills: [] }, card(
+      rowOf(T('handoff-compaction installed the frontier', { color: 'success' }), T(' · ctrl+o shows it in full', DIM)),
+      bar(1, 8, 21, ' 312k → 41k of 1M context'),
+      rowOf(T('  frontier 1 goal · 22 items · 6,358 chars · 14 facts · 1 storage file', DIM)),
+    )],
+    ['three open goals are counted in the plural, and none leaves the goals out', row(FRONTIER), { ...FULL, goals: 3, skills: [] }, card(
+      rowOf(T('handoff-compaction installed the frontier', { color: 'success' }), T(' · ctrl+o shows it in full', DIM)),
+      bar(1, 8, 21, ' 312k → 41k of 1M context'),
+      rowOf(T('  frontier 3 goals · 22 items · 6,358 chars · 14 facts · 1 storage file', DIM)),
+    )],
+    ['zero open goals draw no goals count', row(FRONTIER), { ...FULL, goals: 0, skills: [] }, card(
+      rowOf(T('handoff-compaction installed the frontier', { color: 'success' }), T(' · ctrl+o shows it in full', DIM)),
+      bar(1, 8, 21, ' 312k → 41k of 1M context'),
+      rowOf(T('  frontier 22 items · 6,358 chars · 14 facts · 1 storage file', DIM)),
+    )],
     ['a context past its window fills the bar and never overflows it', row(FRONTIER), { ...FULL, before: 1_200_000, after: 300_000, skills: [] }, card(
       rowOf(T('handoff-compaction installed the frontier', { color: 'success' }), T(' · ctrl+o shows it in full', DIM)),
       bar(9, 21, 0, ' 1.2M → 300k of 1M context'),

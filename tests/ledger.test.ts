@@ -236,6 +236,23 @@ describe('promptsAfter', () => {
   });
 });
 
+describe('promptsAfter: the notice and the call result share the prompts', () => {
+  const ledger = build(user('before the frontier call', 10), user('shown by the notice one', 21), user('shown by the notice two', 22));
+
+  it('a prompt the notice showed is not shown again by the next result, and one arriving after the notice is', () => {
+    const frontierAt = 20, notice = promptsAfter(ledger, frontierAt);
+    expect(notice.map((p) => p.text)).toEqual(['shown by the notice one', 'shown by the notice two']);
+    const promptsShownAt = notice.at(-1)!.at;
+    expect(promptsAfter(ledger, Math.max(frontierAt, promptsShownAt)).map((p) => p.text)).toEqual([]);
+    const later = build(user('before the frontier call', 10), user('shown by the notice one', 21), user('shown by the notice two', 22), user('arrived after the notice', 23));
+    expect(promptsAfter(later, Math.max(frontierAt, promptsShownAt))).toEqual([{ text: 'arrived after the notice', at: 23 }]);
+  });
+
+  it('with no notice shown, the result shows every prompt since the frontier call', () => {
+    expect(promptsAfter(ledger, Math.max(20, 0)).map((p) => p.text)).toEqual(['shown by the notice one', 'shown by the notice two']);
+  });
+});
+
 describe('factsFor', () => {
   it('leaves out a user message already in the kept tail, exactly or contained (R9)', () => {
     const ledger = build(user('fix the parser'), user('also add tests'));

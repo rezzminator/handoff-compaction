@@ -25,6 +25,8 @@ const STORED = [
   `Frontier stored with 2 files to load. It installs at the end of this turn, or at Claude Code's next compaction ask if one comes first. ${BEHIND}, so finish the step in hand; you need not stop.`,
   END,
 ].join('\n');
+/** A call that closed two goals, one whose text holds a bracketed number. */
+const CLOSED = ['next unchanged', 'Closed goal [4]: ship [9] — merged. Remove or edit every item only it needed, and each order given only for it.', 'Closed goal [12]: docs — dropped. Remove or edit every item only it needed, and each order given only for it.', 'Frontier: 40 characters in 1 items (done 1)', 'Storage: none', `Frontier stored. It installs at the end of this turn, or at Claude Code's next compaction ask if one comes first. ${BEHIND}, so finish the step in hand; you need not stop.`, END].join('\n');
 /** A call below its notice point that changed nothing but `next`, which it sent as it was held. */
 const UPDATED = ['next unchanged', 'Frontier: 40 characters in 1 items (done 1)', 'Storage: none', 'Frontier updated. Nothing compacts: your context is still too small for a compaction to pay, and stays as it is. Carry on; a handoff-compaction notice asks for the call once it has grown enough.', END].join('\n');
 /** Results carrying the call's model and cache_1h lines: both changing at the compaction the call makes; a result written before such a call compacted, with a forced 5-minute cache; a name not taken, with the length already set; a sub-agent's, its length the main chat's. */
@@ -96,6 +98,12 @@ describe('callRow: what a handoff_compaction call draws in place of its argument
       line('next', SAME), line('storage', NONE), line('load_files', NONE), ...SETTINGS, line('skills', T('carries 2: god-speed, ultimate (keep_skills)')),
       line('wrote', T('12 chars of arguments')),
       line('frontier', T('63,704 chars · 57 items')),
+    ])],
+    ['each closed goal line draws its number as a removed goal, the text after it never read as one', call({ output: CLOSED }), undefined, drawn([...DONE, T('  frontier stored', { color: 'success' }), T(' · compacts at the end of this turn', DIM)], [
+      line('orders', EMPTY), line('goals', T('0  ', DIM), T('-2 [4] [12]', { color: 'error' })), line('decisions', EMPTY), line('done', T('1')), line('remaining', EMPTY), line('blocked', EMPTY), line('findings', EMPTY),
+      line('next', SAME), line('storage', NONE), line('load_files', NONE), ...SETTINGS, UNKNOWN_SKILLS,
+      line('wrote', T('12 chars of arguments')),
+      line('frontier', T('40 chars · 1 item')),
     ])],
     ['a call still running draws its name alone', call({ isRunning: true }), undefined, drawn([T('● ', DIM), T('handoff_compaction', { bold: true }), T('  writing the frontier', DIM)])],
     ['a failed call stays whole', call({ output: FAILED }), undefined, undefined],

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { callCompacts, finishText, k, lastNudge, noticeFor, nudgeLevel, nudgeStart, nudgeText, withPrompts } from '../plugins/handoff-compaction/src/nudge.ts';
+import { callCompacts, finishText, k, lastNudge, noticeFor, nudgeLevel, nudgeStart, nudgeText, resultPrompts, withPrompts } from '../plugins/handoff-compaction/src/nudge.ts';
 import { Parties } from '../plugins/handoff-compaction/src/parties.ts';
 import { emptyHeld } from '../plugins/handoff-compaction/src/lists.ts';
 
@@ -138,6 +138,29 @@ describe('withPrompts', () => {
 
   it.each<[string, number, string]>([['299 characters', 299, 'x'.repeat(299)], ['300 characters', 300, 'x'.repeat(300)], ['301 characters', 301, `${'x'.repeat(299)}…`], ['900 characters', 900, `${'x'.repeat(299)}…`]])('shows a prompt of %s as %#', (_name, n, shown) => {
     expect(withPrompts(NOTICE, ['x'.repeat(n)]).split('\n')[3]).toBe(`- "${shown}"`);
+  });
+});
+
+describe('resultPrompts', () => {
+  const CLOSING = "Is each one's outcome in the frontier you just sent? One that is missing goes in your next frontier call.";
+  const numbered = (n: number): string[] => Array.from({ length: n }, (_, i) => `prompt ${i + 1}`);
+  const lines = (from: number, to: number) => numbered(13).slice(from, to).map((p) => `- "${p}"`);
+
+  it('is no line at all when no message is due', () => {
+    expect(resultPrompts([])).toEqual([]);
+  });
+
+  it('ends the result with a blank line, the heading with its count, one line a message oldest first, and the closing line', () => {
+    expect(resultPrompts(['fix the parser', 'then the docs'])).toEqual(['', "The user's messages since your previous frontier call (2):", '- "fix the parser"', '- "then the docs"', CLOSING]);
+  });
+
+  it('lists the 12 newest of 13 and says one older is not shown, but all 12 of 12 without that line', () => {
+    expect(resultPrompts(numbered(13))).toEqual(['', "The user's messages since your previous frontier call (13):", '(1 older not shown)', ...lines(1, 13), CLOSING]);
+    expect(resultPrompts(numbered(12))).toEqual(['', "The user's messages since your previous frontier call (12):", ...lines(0, 12), CLOSING]);
+  });
+
+  it.each<[string, number, string]>([['300 characters', 300, 'x'.repeat(300)], ['301 characters', 301, `${'x'.repeat(299)}…`]])('shows a message of %s as %#', (_name, n, shown) => {
+    expect(resultPrompts(['x'.repeat(n)])[2]).toBe(`- "${shown}"`);
   });
 });
 
