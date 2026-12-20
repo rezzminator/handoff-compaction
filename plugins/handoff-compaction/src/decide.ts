@@ -60,7 +60,7 @@ export type Action =
   | { action: 'fork'; decision: 'fork'; why: 'manual' }
   | { action: 'skip'; decision: 'skip'; why: 'precompute' | 'waiting' | 'no-reading' | 'ignored-model' | 'unfinished'; reason: string }
   | { action: 'install'; decision: 'install'; why: 'stored' }
-  | { action: 'mechanical'; decision: 'mechanical'; why: 'ceiling' | 'reactive' };
+  | { action: 'mechanical'; decision: 'mechanical'; why: 'ceiling' | 'reactive' | 'fork-failed' };
 
 /**
  * One `session.compact` ask (rows C1-C10 of the decision table). A manual ask runs Claude Code's own summary and

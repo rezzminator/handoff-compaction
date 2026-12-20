@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { forkEndLine, forkFields, forkIdle, forkPrompt, forkReply, forkRow, forkStartLine, forkTrailing } from '../plugins/handoff-compaction/src/fork.ts';
+import { forkEndLine, forkFields, forkIdle, forkPrompt, forkReply, forkRow, forkStartLine, forkTrailing, forkTranscript, completeFits, completePrompt, COMPLETE_MAX_TOKENS } from '../plugins/handoff-compaction/src/fork.ts';
 import { emptyHeld, type Held } from '../plugins/handoff-compaction/src/lists.ts';
 import { assistant, results, user, type Msg } from './fakes/messages.ts';
 import { forkWake, type WakeFacts } from '../plugins/handoff-compaction/src/wake.ts';
@@ -144,15 +144,23 @@ ${HOW}`);
 describe('forkRow and its lines', () => {
   it("keeps the reply's usage whole and the failure's status and error", () => {
     expect(forkRow({ outcome: 'applied', ms: 4200, effort: 'low', usage: { input_tokens: 3, output_tokens: 900, cache_read_input_tokens: 64_000, cache_creation_input_tokens: 12 }, promptChars: 5000, replyChars: 1800, trailing: 3, notes: ['fenced'] }))
-      .toEqual({ event: 'fork', party: 'main', trigger: 'manual', outcome: 'applied', ms: 4200, effort: 'low', usage: { input: 3, cacheRead: 64_000, cacheWritten: 12, output: 900 }, promptChars: 5000, replyChars: 1800, trailing: 3, notes: ['fenced'] });
+      .toEqual({ event: 'fork', party: 'main', trigger: 'manual', route: 'fork', outcome: 'applied', ms: 4200, effort: 'low', usage: { input: 3, cacheRead: 64_000, cacheWritten: 12, output: 900 }, promptChars: 5000, replyChars: 1800, trailing: 3, notes: ['fenced'] });
     expect(forkRow({ outcome: 'api-error', ms: 10, promptChars: 5000, trailing: 1, status: null, error: 'invalid_request' }))
-      .toEqual({ event: 'fork', party: 'main', trigger: 'manual', outcome: 'api-error', ms: 10, effort: null, usage: null, promptChars: 5000, replyChars: null, trailing: 1, status: null, error: 'invalid_request' });
+      .toEqual({ event: 'fork', party: 'main', trigger: 'manual', route: 'fork', outcome: 'api-error', ms: 10, effort: null, usage: null, promptChars: 5000, replyChars: null, trailing: 1, status: null, error: 'invalid_request' });
+  });
+  it('keeps the route and the refusal of the own request', () => {
+    expect(forkRow({ route: 'complete', refused: 'no-fork', outcome: 'too-large', ms: 0, promptChars: 9, trailing: 1, error: 'x' }))
+      .toEqual({ event: 'fork', party: 'main', trigger: 'manual', route: 'complete', refused: 'no-fork', outcome: 'too-large', ms: 0, effort: null, usage: null, promptChars: 9, replyChars: null, trailing: 1, error: 'x' });
   });
   it('says when the fork starts and how it ended, naming /compact', () => {
     expect(forkStartLine(64_000)).toBe("handoff-compaction: /compact at 64,000 tokens: a fork is writing main's frontier.");
     expect(forkStartLine(undefined)).toBe("handoff-compaction: /compact: a fork is writing main's frontier.");
     expect(forkEndLine('applied', 4200)).toBe("handoff-compaction: /compact: the fork wrote main's frontier in 4.2 s; it installs now.");
     expect(forkEndLine('no-json', 900)).toBe("handoff-compaction: /compact: the fork wrote no frontier (no-json, 0.9 s); Claude Code's own compaction ran instead.");
+    expect(forkStartLine(64_000, 'nothing-to-fork')).toBe("handoff-compaction: /compact at 64,000 tokens: Claude Code refused the fork (nothing-to-fork); the plugin's own request is writing main's frontier.");
+    expect(forkEndLine('applied', 4200, false, { refused: 'no-fork', woke: false })).toBe("handoff-compaction: /compact: the plugin's own request (the fork was refused: no-fork) wrote main's frontier in 4.2 s; it installs now.");
+    expect(forkEndLine('api-error', 1500, true, { refused: 'no-fork', woke: true })).toBe("handoff-compaction: /compact: the fork was refused (no-fork) and the plugin's own request wrote no frontier (api-error, 1.5 s); main woke on its last stored frontier.");
+    expect(forkEndLine('api-error', 1500, true, { refused: 'no-fork', woke: false })).toBe("handoff-compaction: /compact: the fork was refused (no-fork) and the plugin's own request wrote no frontier (api-error, 1.5 s); Claude Code's own compaction ran instead and main's stored frontier was dropped.");
     expect(forkEndLine('api-error', 1500, true)).toBe("handoff-compaction: /compact: the fork wrote no frontier (api-error, 1.5 s); Claude Code's own compaction ran instead and main's stored frontier was dropped.");
   });
 });
@@ -188,5 +196,21 @@ describe('forkWake: the frontier a fork wrote', () => {
   it('names a missing objective or next and asks for it in the next call', () => {
     const h = forkWake({ ...mainInput([user('a')]), charsPerToken: undefined, frontier, trailing: 0, missing: ['objective'] }).messages[1] as BuiltMessage;
     expect(h.text).toContain("Your frontier has no objective: re-establish it from the user's messages and the messages below, and send it in your next handoff_compaction call.\n\n");
+  });
+});
+
+describe("the transcript as text for the plugin's own request", () => {
+  const messages = [
+    { role: 'user' as const, text: 'go', toolUses: [] },
+    { role: 'assistant' as const, text: '', toolUses: [{ tool_use_id: 'a', tool: 'Bash', input: { command: 'ls' } }, { tool_use_id: 'b', text: 'raw' }] },
+    { role: 'user' as const, text: '', toolUses: [], toolResults: [{ tool_use_id: 'a', text: 'x' }, { tool_use_id: 'b' }] },
+  ];
+  it('labels each message by role and keeps tool calls and results whole', () => {
+    expect(forkTranscript(messages)).toBe('[handoff-compaction: the conversation so far, as text]\n\n[user]\ngo\n\n[assistant tool call a Bash]\n{"command":"ls"}\n\n[assistant tool call b]\nraw\n\n[user tool result a]\nx\n\n[user tool result b]\n\n\n[end of the conversation]');
+    expect(completePrompt([], 'P')).toBe('[handoff-compaction: the conversation so far, as text]\n\n\n\n[end of the conversation]\n\nP');
+  });
+  it('fits a window by the prompt and the reply cap, a step either side, and an unknown window never refuses', () => {
+    const edge = 3 * (100_000 - COMPLETE_MAX_TOKENS);
+    expect([completeFits(edge - 1, 100_000), completeFits(edge, 100_000), completeFits(edge + 1, 100_000), completeFits(10 ** 9, undefined)]).toEqual([true, true, false, true]);
   });
 });

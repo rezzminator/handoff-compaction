@@ -90,15 +90,11 @@ describe('a /compact typed in an idle main chat', () => {
   });
 
   const failures: [string, Script['fork'], string, number][] = [
-    ['nothing to fork', () => ({ isAnswered: false, reason: 'nothing-to-fork' }), 'nothing-to-fork', 1],
     ['aborted', () => ({ isAnswered: false, reason: 'aborted' }), 'aborted', 1],
     ['an API error', () => ({ isAnswered: false, reason: 'api-error', status: null, error: 'invalid_request', usage: null }), 'api-error', 1],
     ['an empty reply', () => ({ isAnswered: false, reason: 'empty-reply', status: 200, usage: USAGE }), 'empty-reply', 1],
     ['a reply holding no JSON object', () => ({ ...ANSWER, text: 'I cannot do that.' }), 'no-json', 1],
     ['a rejected call', () => { throw new Error('socket hang up'); }, 'threw', 1],
-    ['a Claude Code without $.model.fork', null, 'no-fork', 0],
-    ['a Claude Code without $.model', () => { throw new TypeError("Cannot read properties of undefined (reading 'fork')"); }, 'no-fork', 1],
-    ['a Claude Code without $.model, as Bun says it', () => { throw new TypeError("undefined is not an object (evaluating '$.model.fork')"); }, 'no-fork', 1],
   ];
   it.each(failures)("%s: Claude Code's own summary runs and the stored frontier is dropped", async (_name, fork, outcome, calls) => {
     const f = await begin({ fork });
@@ -139,6 +135,101 @@ describe('a /compact typed in an idle main chat', () => {
     expect(await compact(f)).toEqual({ skip: 'native ran' });
     expect(f.forkCalls).toEqual([]);
     expect(picked(await rows(f), 'compact', ['decision', 'why'])).toEqual([{ decision: 'native', why: 'manual' }]);
+  });
+});
+
+const TOOLS = [
+  { role: 'user', text: 'go', toolUses: [], handle: 'h0' },
+  { role: 'assistant', text: 'reading the parser', toolUses: [{ tool_use_id: 'r1', tool: 'Read', input: { file_path: '/x' } }], handle: 'h1' },
+  { role: 'user', text: '', toolUses: [], toolResults: [{ tool_use_id: 'r1', text: 'file body' }], handle: 'h2' },
+  { role: 'assistant', text: 'all done', toolUses: [], handle: 'h3' },
+];
+const TRANSCRIPT = '[handoff-compaction: the conversation so far, as text]\n\n[user]\ngo\n\n[assistant]\nreading the parser\n\n[assistant tool call r1 Read]\n{"file_path":"/x"}\n\n[user tool result r1]\nfile body\n\n[assistant]\nall done\n\n[end of the conversation]\n\n[handoff-compaction: write the frontier]';
+const refusals: [string, Script['fork'], string][] = [
+  ['Claude Code finds nothing to fork', () => ({ isAnswered: false, reason: 'nothing-to-fork' }), 'nothing-to-fork'],
+  ['a Claude Code without $.model.fork', null, 'no-fork'],
+  ['a Claude Code without $.model', () => { throw new TypeError("Cannot read properties of undefined (reading 'fork')"); }, 'no-fork'],
+  ['a Claude Code without $.model, as Bun says it', () => { throw new TypeError("undefined is not an object (evaluating '$.model.fork')"); }, 'no-fork'],
+];
+const FAILED = { isAnswered: false, reason: 'api-error', status: 529, error: 'overloaded', usage: null };
+
+describe('a /compact whose fork Claude Code refuses', () => {
+  it.each(refusals)('%s: the plugin asks for the frontier itself and installs the reply as a fork reply', async (_name, fork, refused) => {
+    const f = await begin({ fork, complete: () => ANSWER });
+    await step(f, 51_000);
+    await call(f);
+    const out = await compact(f, TOOLS, 'keep the parser');
+    expect(f.completeCalls.map((c) => [c.model, c.maxTokens, c.effort])).toEqual([['claude-sonnet-4-5', 32_000, 'low']]);
+    expect((f.completeCalls[0]!.prompt as string).slice(0, TRANSCRIPT.length)).toBe(TRANSCRIPT);
+    expect(f.completeCalls[0]!.prompt as string).toContain('\n\nThe user typed this with /compact: keep the parser\n\n');
+    expect(out.messages.at(-1)).toEqual(TOOLS[3]);
+    expect(out.messages.at(-2).text).toContain(`=== frontier ===\n${FRONTIER}\n=== end of frontier ===`);
+    const all = await rows(f);
+    expect(picked(all, 'stored', ['writer', 'compacts'])).toEqual([{ writer: undefined, compacts: true }, { writer: 'fork', compacts: true }]);
+    expect(picked(all, 'fork', ['route', 'refused', 'outcome', 'usage', 'trailing'])).toEqual([{ route: 'complete', refused, outcome: 'applied', usage: { input: 3, cacheRead: 50_000, cacheWritten: 0, output: 400 }, trailing: 1 }]);
+    expect(picked(all, 'compact', ['decision', 'why'])).toEqual([{ decision: 'install', why: 'fork' }]);
+    expect(await logged(f, 'info', 'fork')).toEqual([`/compact: the plugin's own request (the fork was refused: ${refused}) wrote main's frontier in 0.0 s; it installs now.`]);
+  });
+
+  const failures: [string, (request: unknown) => unknown, string][] = [
+    ['an API error', () => FAILED, 'api-error'],
+    ['an empty reply', () => ({ isAnswered: false, reason: 'empty-reply', status: 200, usage: USAGE }), 'empty-reply'],
+    ['a reply holding no JSON object', () => ({ ...ANSWER, text: 'I cannot do that.' }), 'no-json'],
+    ['a rejected request', () => { throw new Error('socket hang up'); }, 'threw'],
+  ];
+  it.each(failures)('%s: main wakes on its stored frontier, mechanically, and keeps it', async (_name, complete, outcome) => {
+    const f = await begin({ fork: () => ({ isAnswered: false, reason: 'nothing-to-fork' }), complete });
+    await step(f, 51_000);
+    await call(f);
+    const out = await compact(f, TOOLS);
+    expect(f.completeCalls.length).toBe(1);
+    const head = out.messages.at(-1).text as string;
+    expect(head).toContain('=== frontier ===\n## Objective\nShip U5.\n\n## Done\n[1] The fake.\n\n## Remaining\n[1] The adapter.\n\n## Next\nWire session.compact.\n=== end of frontier ===');
+    expect(head).toContain(', at a /compact whose fork Claude Code refused and whose own frontier request failed, before a handoff_compaction call compacted it, so the plugin compacted it mechanically');
+    const all = await rows(f);
+    expect(picked(all, 'compact', ['decision', 'why', 'fork', 'route'])).toEqual([{ decision: 'mechanical', why: 'fork-failed', fork: outcome, route: 'complete' }]);
+    expect(picked(all, 'fork', ['route', 'refused', 'outcome'])).toEqual([{ route: 'complete', refused: 'nothing-to-fork', outcome }]);
+    expect(picked(all, 'dropped', ['why'])).toEqual([]);
+    expect(await logged(f, 'errors', 'fork')).toEqual([`/compact: the fork was refused (nothing-to-fork) and the plugin's own request wrote no frontier (${outcome}, 0.0 s); main woke on its last stored frontier.`]);
+  });
+
+  it("with no frontier stored, a failed own request: Claude Code's own summary, the lines saying so", async () => {
+    const f = await begin({ fork: () => ({ isAnswered: false, reason: 'nothing-to-fork' }), complete: () => FAILED });
+    await step(f, 20_000);
+    expect(await compact(f, TOOLS)).toEqual({ skip: 'native ran' });
+    const all = await rows(f);
+    expect([picked(all, 'compact', ['decision', 'why', 'fork', 'route']), picked(all, 'dropped', ['why'])]).toEqual([[{ decision: 'native', why: 'manual', fork: 'api-error', route: 'complete' }], []]);
+    expect(await logged(f, 'errors', 'fork')).toEqual(["/compact: the fork was refused (nothing-to-fork) and the plugin's own request wrote no frontier (api-error, 0.0 s); Claude Code's own compaction ran instead."]);
+  });
+
+  it("an abort during the own request cuts it and ends as an aborted fork: Claude Code's own summary, no wake", async () => {
+    const stop = new AbortController();
+    let cut: AbortSignal | undefined;
+    const f = await begin({ fork: () => ({ isAnswered: false, reason: 'nothing-to-fork' }), complete: (_request, options) => new Promise((resolve) => { cut = options?.signal; cut?.addEventListener('abort', () => resolve({ isAnswered: false, reason: 'aborted', usage: null })); stop.abort(); }) });
+    await step(f, 51_000);
+    await call(f);
+    const out = await f.dispatch('session.compact', { trigger: 'manual', messages: TOOLS }, async () => ({ skip: 'native ran' }), stop.signal);
+    expect([cut?.aborted, out]).toEqual([true, { skip: 'native ran' }]);
+    const all = await rows(f);
+    expect(picked(all, 'fork', ['route', 'refused', 'outcome'])).toEqual([{ route: 'complete', refused: 'nothing-to-fork', outcome: 'aborted' }]);
+    expect(picked(all, 'compact', ['decision', 'why', 'fork', 'route'])).toEqual([{ decision: 'native', why: 'manual', fork: 'aborted', route: 'complete' }]);
+  });
+
+  it.each([[9_999, 'too-large', 0], [32_000 + 8, 'too-large', 0], [200_000, 'applied', 1]])('a window of %i tokens: %s, %i request(s) sent', async (window, outcome, sent) => {
+    const f = await begin({ env: { HANDOFF_COMPACTION_MAIN_MAX_CONTEXT: String(window) }, fork: () => ({ isAnswered: false, reason: 'nothing-to-fork' }), complete: () => ANSWER });
+    await step(f, 20_000);
+    await compact(f, TOOLS);
+    expect(f.completeCalls.length).toBe(sent);
+    expect(picked(await rows(f), 'fork', ['route', 'outcome'])).toEqual([{ route: 'complete', outcome }]);
+  });
+
+  it('a fork that was made and failed never reaches the own request', async () => {
+    const f = await begin({ fork: () => FAILED });
+    await step(f, 51_000);
+    await call(f);
+    expect(await compact(f, TOOLS)).toEqual({ skip: 'native ran' });
+    expect(f.completeCalls).toEqual([]);
+    expect(picked(await rows(f), 'fork', ['route', 'outcome'])).toEqual([{ route: 'fork', outcome: 'api-error' }]);
   });
 });
 

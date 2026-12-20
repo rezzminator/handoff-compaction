@@ -12,7 +12,7 @@ export type ScreenCall = { text: string; opts?: unknown };
 export type FileEntry = { content: string; kind?: 'file' | 'dir' | 'other'; mtimeMs?: number };
 
 /** A `$.model.complete` request as the plugin sends it. */
-type TrialRequest = { model: string; prompt: unknown; maxTokens?: number; timeoutMs?: number };
+type TrialRequest = { model: string; prompt: unknown; maxTokens?: number; timeoutMs?: number; effort?: string };
 
 export type Script = {
   env?: Record<string, string>;
@@ -54,7 +54,7 @@ export type Script = {
   /** What `$.model.fork` answers each request (a ModelForkResult), or throws; null, a Claude Code without `$.model.fork`; unscripted, a call fails the test. */
   fork?: ((request: { prompt: string; effort?: string }) => unknown) | null;
   /** What `$.model.complete` answers each request (a ModelCompleteResult), or throws, as Claude Code rejects a request it refuses to send; unscripted, a call fails the test. */
-  complete?: (request: TrialRequest) => unknown;
+  complete?: (request: TrialRequest, options?: { signal?: AbortSignal }) => unknown;
   /** The `/config` rows `$.config.list()` answers (none by default); null, a Claude Code without `$.config`. */
   configRows?: Record<string, unknown>[] | null;
   /** What `$.config.set` answers (`{ value }` by default), or throws. */
@@ -208,10 +208,10 @@ export function fakeEngine(script: Script = {}) {
         if (script.fork == null) { unscripted.push('model.fork'); throw new Error('unscripted $ call model.fork'); }
         return script.fork(request);
       },
-      complete: async (request: TrialRequest) => {
+      complete: async (request: TrialRequest, options?: { signal?: AbortSignal }) => {
         completeCalls.push(request);
         if (script.complete === undefined) { unscripted.push('model.complete'); throw new Error('unscripted $ call model.complete'); }
-        return script.complete(request);
+        return script.complete(request, options);
       },
     },
     tool: { register: (spec: { name: string }) => (hangs('tool.register') ? never : registerFailure() !== undefined ? Promise.reject(new Error(registerFailure())) : Promise.resolve({ tool: `mcp__handoff-compaction__${spec.name}` })) },

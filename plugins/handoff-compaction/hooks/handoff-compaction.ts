@@ -18,7 +18,7 @@ import { callKey, callResultRow, callRow, type CallMeasure } from '../src/call-r
 import { planFrom, planRead, PLAN_ROWS, type WakePlan } from '../src/plan';
 import { askAborted, forwardAborted, IGNORED_CALL, ignoredCall, callWaits, decide, replyStep, installWarnings, turnEndDoor, readingTokens, knownTrigger } from '../src/decide';
 import { callCompacts, DEFAULT_TOOL, k, noticeFor, nudgeLevel, nudgeStart } from '../src/nudge'; import { frontierTokens, oversized, replacedSave, rewriteApply, rewriteReceipt, rewriteWake, mentionsReplaced } from '../src/frontier-rewrite'; import { doneEarlierEmptiedLine, oversizedLine, replacedSavedLine, replacedUnsavedLine } from '../src/frontier-rewrite-text';
-import { forkEndLine, forkIdle, forkPrompt, forkReply, forkRow, forkStartLine, forkTrailing, type ForkFailure, type ForkRowInput } from '../src/fork';
+import { completeRequest, forkEndLine, forkIdle, forkPrompt, forkReply, forkRow, forkStartLine, forkTrailing, type ForkFailure, type ForkRowInput } from '../src/fork';
 import { heldShown, Parties, type Judging } from '../src/parties';
 import { afterEstimate, askPointOf, charsPerToken, ignoredMarks, partyMarks, startWarnings, apiChars, type AskPoint, type Marks, type UsageBreakdown } from '../src/window';
 import { unseenCompaction } from '../src/unseen';
@@ -610,32 +610,32 @@ async function nudged(st: State, $: EngineInterface, key: PartyKey, result: Tool
   }
 }
 
-/** Main's frontier written by a fork at a /compact the user typed in an idle main chat (fork.ts): the stored lists and the text typed after /compact asked of `$.model.fork`, its reply stored through the handoff_compaction door (`answerForward`), one `fork` row; a failure is said on screen and in errors.jsonl. */
-async function forkFrontier(st: State, $: EngineInterface, e: SessionCompactInput, tokens: number | undefined, signal?: AbortSignal): Promise<{ outcome: 'applied'; trailing: number } | { outcome: ForkFailure }> {
+/** Main's frontier written by a fork at a /compact the user typed in an idle main chat (fork.ts): the stored lists and the text typed after /compact asked of `$.model.fork`, its reply stored through the handoff_compaction door (`answerForward`), one `fork` row; a fork Claude Code refuses (`nothing-to-fork`, `no-fork`) is asked of the plugin's own `$.model.complete` instead, the transcript as text before the same prompt, its reply through the same door (`route: 'complete'`); a failure is said on screen and in errors.jsonl, `own.wake` telling that main holds a frontier its mechanical wake can carry. */
+async function forkFrontier(st: State, $: EngineInterface, e: SessionCompactInput, tokens: number | undefined, signal?: AbortSignal): Promise<{ outcome: 'applied'; trailing: number } | { outcome: ForkFailure; own?: { wake: boolean } }> {
   const party = st.parties.get('main'); await untilAborted(party.calling ?? Promise.resolve(), signal, "main's handoff_compaction call"); // a call another hook is applying: this ask's abort ends the wait
   const held = party.held ?? emptyHeld(), done = party.files?.doneWake(held, st.config.doneMaxChars), trailing = forkTrailing(e.messages), effort = st.config.mainForkEffort;
   const prompt = forkPrompt({ held, ...(done !== undefined ? { done } : {}), storage: held.storage, tool: st.toolNames.handoff_compaction ?? DEFAULT_TOOL, ...(e.instructions !== undefined ? { instructions: e.instructions } : {}) });
   dbg(st, $, 'fork-prompt', { party: 'main', sizes: prompt.sizes, trailing });
   say(st, $, forkStartLine(tokens), 'info', { event: 'fork-start', where: 'forkFrontier', party: 'main', tokens: tokens ?? null });
-  const at = await $.clock.now(), base = { promptChars: prompt.text.length, trailing, ...(effort !== undefined ? { effort } : {}) };
-  const ended = async (row: Omit<ForkRowInput, 'ms' | keyof typeof base>): Promise<{ outcome: ForkFailure }> => {
-    const ms = (await $.clock.now()) - at;
-    say(st, $, forkEndLine(row.outcome, ms, party.stored?.compacts === true), 'error', { ...forkRow({ ...base, ...row, ms }), where: 'forkFrontier' });
-    return { outcome: row.outcome as ForkFailure };
+  const at = await $.clock.now(), size = frontierSize(held), keeps = size.items > 0 || held.objective !== undefined; // a frontier main holds for its mechanical wake to carry
+  let own: ForkFailure | undefined, base = { promptChars: prompt.text.length, trailing, ...(effort !== undefined ? { effort } : {}) }; // `own`: why Claude Code refused the fork, once the plugin's own request stands in for it
+  const ended = async (row: Omit<ForkRowInput, 'ms' | keyof typeof base>): Promise<{ outcome: ForkFailure; own?: { wake: boolean } }> => {
+    const ms = (await $.clock.now()) - at, wake = own !== undefined && row.outcome !== 'aborted' && keeps;
+    say(st, $, forkEndLine(row.outcome, ms, party.stored?.compacts === true, own === undefined ? undefined : { refused: own, woke: wake }), 'error', { ...forkRow({ ...base, ...row, ms }), where: 'forkFrontier' });
+    return { outcome: row.outcome as ForkFailure, ...(own !== undefined ? { own: { wake } } : {}) };
   };
-  let reply: Awaited<ReturnType<EngineInterface['model']['fork']>>;
-  try {
-    reply = await $.model.fork({ prompt: prompt.text, ...(effort !== undefined ? { effort } : {}) });
-  } catch (error) { // a Claude Code without `$.model.fork` (or `$.model`) throws a TypeError: `typeof $.model.fork` reads $.model as a value, which the plugin loader refuses
-    return ended({ outcome: error instanceof TypeError && /is not a function|reading 'fork'|evaluating '[^']*\.fork'/.test(error.message) ? 'no-fork' : 'threw', error: message(error) });
+  type Reply = Awaited<ReturnType<EngineInterface['model']['fork']>> | { isAnswered: false; reason: 'no-fork' | 'threw' | 'too-large'; error: string };
+  const asked = (request: () => Promise<Reply>, fork: boolean): Promise<Reply> => Promise.resolve().then(request).catch((error: unknown) => ({ isAnswered: false, reason: hookAborted(error) ? 'aborted' : fork && error instanceof TypeError && /is not a function|reading 'fork'|evaluating '[^']*\.fork'/.test(error.message) ? 'no-fork' : 'threw', error: message(error) }) as Reply); // a Claude Code without `$.model.fork` (or `$.model`) throws a TypeError: `typeof $.model.fork` reads $.model as a value, which the plugin loader refuses
+  const ownAsked = async (request: unknown): Promise<Reply> => { const stop = new AbortController(), cut = (): void => stop.abort(); signal?.addEventListener('abort', cut, { once: true }); try { return await asked(() => untilAborted(() => $.model.complete(request as never, { signal: stop.signal }) as Promise<Reply>, signal, "main's frontier request"), false); } finally { signal?.removeEventListener('abort', cut); } }; // the hook's abort cuts the own request through a signal of the plugin's own (`$.model.complete` takes no other), never left running detached nor sent once aborted
+  let reply = await asked(() => $.model.fork({ prompt: prompt.text, ...(effort !== undefined ? { effort } : {}) }), true);
+  if (!reply.isAnswered && (reply.reason === 'nothing-to-fork' || reply.reason === 'no-fork')) { // no fork request was made, nothing was spent: the plugin makes the request itself
+    say(st, $, forkStartLine(tokens, (own = reply.reason)), 'info', { event: 'fork-start', where: 'forkFrontier', party: 'main', tokens: tokens ?? null, refused: own });
+    const asking = completeRequest({ model: st.mainModel, messages: e.messages, prompt: prompt.text, window: st.config.main.maxContext ?? st.mainWindow, ...(effort !== undefined ? { effort } : {}) }); base = { ...base, promptChars: 'request' in asking ? asking.request.prompt.length : base.promptChars, route: 'complete', refused: own } as typeof base; reply = 'failure' in asking ? { isAnswered: false, reason: asking.failure, error: asking.error } : await ownAsked(asking.request);
   }
   if (!reply.isAnswered) return ended({ outcome: reply.reason, ...('usage' in reply ? { usage: reply.usage } : {}), ...('status' in reply ? { status: reply.status ?? null } : {}), ...('error' in reply && reply.error !== undefined ? { error: String(reply.error) } : {}) });
-  const read = forkReply(reply.text), answer = { usage: reply.usage, replyChars: reply.text.length };
-  if (!read.ok) return ended({ outcome: 'no-json', ...answer, error: read.error });
-  const before = party.stored, receipt = await answerForward(st, $, { input: read.args }, 'fork');
-  if (party.stored === undefined || party.stored === before) return ended({ outcome: 'store-failed', ...answer, error: receipt.split('\n', 1)[0]! });
-  const ms = (await $.clock.now()) - at;
-  say(st, $, forkEndLine('applied', ms), 'info', { ...forkRow({ ...base, ...answer, outcome: 'applied', ms, notes: read.notes }), where: 'forkFrontier' });
+  const read = forkReply(reply.text), answer = { usage: reply.usage, replyChars: reply.text.length }; if (!read.ok) return ended({ outcome: 'no-json', ...answer, error: read.error });
+  const before = party.stored, receipt = await answerForward(st, $, { input: read.args }, 'fork'); if (party.stored === undefined || party.stored === before) return ended({ outcome: 'store-failed', ...answer, error: receipt.split('\n', 1)[0]! });
+  const ms = (await $.clock.now()) - at; say(st, $, forkEndLine('applied', ms, false, own === undefined ? undefined : { refused: own, woke: false }), 'info', { ...forkRow({ ...base, ...answer, outcome: 'applied', ms, notes: read.notes }), where: 'forkFrontier' });
   return { outcome: 'applied', trailing };
 }
 
@@ -701,7 +701,7 @@ async function compactAsk(st: State, $: EngineInterface, e: SessionCompactInput,
   let action = decide({ trigger, party: kind, mainFork: kind === 'main' && st.config.mainFork, idle: trigger === 'manual' && forkIdle(e.messages), stored: held?.compacts === true, waits: held?.waits === true, tokens, ceiling: m?.ceiling, reactive: st.parties.reactive(key), ceilingNative: st.config.ceilingNative, label, ignored: matched !== undefined, windowUnknown: st.parties.windowUnknown(key, judging(st).mainKnown) });
   const row: Row = { event: 'compact', party: key, trigger, decision: action.decision, why: action.why, tokens: tokens ?? null, ceiling: m?.ceiling ?? null, askPoint: m?.askPoint ?? null, ...(matched !== undefined ? { matched } : {}) };
   const fork = action.action === 'fork' ? await forkFrontier(st, $, e, tokens, signal) : undefined, forked = fork?.outcome === 'applied' ? fork : undefined;
-  if (fork !== undefined && forked === undefined) (action = decide({ trigger, party: kind, label }), row.decision = action.decision, row.why = action.why, row.fork = fork.outcome); // a failed fork never holds the user's /compact: Claude Code's own summary runs, the stored frontier dropped as with the option off
+  if (fork !== undefined && forked === undefined) (action = 'own' in fork && fork.own?.wake ? ({ action: 'mechanical', decision: 'mechanical', why: 'fork-failed' } as const) : decide({ trigger, party: kind, label }), row.decision = action.decision, row.why = action.why, row.fork = fork.outcome, 'own' in fork && (row.route = 'complete')); // a failed fork never holds the user's /compact: where the plugin's own request ended too and main holds a frontier, its mechanical wake carries that frontier, never dropped; else Claude Code's own summary runs, the stored frontier dropped as with the option off
   if ('dropStored' in action && action.dropStored && held !== undefined) (st.parties.takeStored(key), held.compacts && say(st, $, `handoff-compaction: /compact ran Claude Code's own summary; ${label}'s stored frontier was dropped.`, fork === undefined ? 'error' : 'warning', { event: 'dropped', where: 'compactAsk', party: key, why: action.why })); // a call that compacts nothing had no install to lose; after a failed fork its end line says the drop, the one screen line
   if (action.action === 'next') {
     if (kind === 'foreign') st.parties.forget(key);
@@ -725,7 +725,7 @@ async function compactAsk(st: State, $: EngineInterface, e: SessionCompactInput,
     ? forkWake({ ...shared, briefFiles: briefDocs, frontier: shared.frontier, files: await readLoadFiles(fsOf($).read, stored!.loadFiles), missing, trailing: forked.trailing })
     : action.action === 'install'
     ? buildWake({ ...shared, briefFiles: briefDocs, toolUseId: held!.toolUseId, frontier: shared.frontier, files: await readLoadFiles(fsOf($).read, held!.loadFiles), missing })
-    : mechanicalWake({ ...shared, briefFiles: briefDocs, recent: await readLoadFiles(fsOf($).read, recentFiles(own.work.files).filter((path) => !named.includes(path)).map((path) => ({ path })), LOAD_FILE_MAX_CHARS), reason: action.why === 'ceiling' ? { kind: 'ceiling', ceiling: m!.ceiling } : { kind: 'reactive' } });
+    : mechanicalWake({ ...shared, briefFiles: briefDocs, recent: await readLoadFiles(fsOf($).read, recentFiles(own.work.files).filter((path) => !named.includes(path)).map((path) => ({ path })), LOAD_FILE_MAX_CHARS), reason: action.why === 'ceiling' ? { kind: 'ceiling', ceiling: m!.ceiling } : action.why === 'fork-failed' ? { kind: 'fork-failed' } : { kind: 'reactive' } });
   dbg(st, $, 'wake', { party: key, kind: forked !== undefined ? 'fork' : action.action, ratio: shared.charsPerToken ?? null, askPoint: shared.askPoint, sizes: wake.sizes, headChars: wake.headChars, briefFiles: named, carried: wake.carried, notCarried: wake.notCarried, start: wake.start, kept: wake.kept, dropped: wake.dropped, skills: wake.skills, storage: wake.storage });
   installed(st, $, key, install ? { kind: 'frontier', label, before: tokens, row: wakeHead(wake.messages), chars: shared.frontier.length, facts: wake.facts, kept: wake.kept, dropped: wake.dropped } : { kind: 'mechanical', label, before: tokens, row: wakeHead(wake.messages), tokens, ceiling: m?.ceiling ?? 0, held: shared.frontier !== '' }, signal); await writeDue(st, $, key, 'compactAsk'); // the round count the install moved
   { const head = wakeHead(wake.messages), estimate = afterEstimate({ party: shared.party, turnStart: trigger !== 'auto' || party.reply !== undefined, breakdown: st.breakdown, first: party.first, messages: wake.messages, ratio: party.firstRatio }); if (head !== undefined) st.cards.set(rowKey(head), { party: key, ...(tokens !== undefined ? { before: tokens } : {}), ...(estimate !== undefined ? { estimate } : {}), ...(m !== undefined ? { window: m.maxContext } : {}), ...(install || shared.frontier !== '' ? { items: size.items, chars: size.chars } : {}), facts: wake.facts, storage: wake.storage, skills: wake.skillNames }); } // the install's card (wake-row.ts `WakeCard`), its after estimated now and set at the first reading after it

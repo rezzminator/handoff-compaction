@@ -979,15 +979,34 @@ the option off, and sub-agents and ignored models never fork.
   (`forkTrailing`) and every one after it kept verbatim, fitted as the
   messages after a call are, the fork's `load_files` read in, and the same
   closing instruction.
-- A failure never holds the `/compact`: nothing to fork, an abort, an API
-  error, an empty reply, a reply holding no JSON object, a call that threw, a
-  reply the store did not take, or a Claude Code without `$.model.fork` (its
-  `TypeError`, outcome `no-fork`) each end in Claude Code's own summary with
-  the stored frontier dropped; the `compact` row carries `fork:` with the
-  outcome, and one screen line says the fork failed and Claude Code's own
-  compaction ran, and that the stored frontier was dropped when one that
-  compacts was (its `dropped` row a warning).
-- Each fork writes a `fork` row: trigger `manual`, the outcome (`applied` or
+- Claude Code refuses a fork when it holds no snapshot of main's thread (a
+  reopened chat, until one turn has run): outcome `nothing-to-fork`, or
+  `no-fork` for a Claude Code without `$.model.fork` (its `TypeError`). No
+  fork request was made, so the plugin makes the request itself with
+  `$.model.complete`: main's current model, `maxTokens` 32000, the effort
+  `HANDOFF_COMPACTION_MAIN_FORK_EFFORT` names when set, and as the prompt the
+  `session.compact` input's messages rendered as text (`forkTranscript`, each
+  message under its role, tool calls and tool results whole) followed by the
+  same fork prompt. A transcript and prompt that cannot fit main's window with
+  that reply (`completeFits`, three characters a token), or a main whose model
+  is not known, skip the request. Its reply goes through `forkReply`, the
+  same store door and the same fork wake; the `fork` row has `route:
+  "complete"` and `refused:` the refusal, a fork's `route: "fork"`, and the
+  screen lines say the frontier came from the plugin's own request.
+- A failure never holds the `/compact`: an abort, an API error, an empty
+  reply, a reply holding no JSON object, a call that threw, a reply the store
+  did not take, or a transcript too large for the own request (`too-large`)
+  each end in Claude Code's own summary with the stored frontier dropped; the
+  `compact` row carries `fork:` with the outcome, and one screen line says the
+  fork or the own request failed and Claude Code's own compaction ran, and
+  that the stored frontier was dropped when one that compacts was (its
+  `dropped` row a warning). When the fork was refused, the own request
+  failed (not an abort) and main holds a frontier (an objective or an item), no
+  summary runs: main gets its mechanical wake carrying that frontier, held as
+  it is; the `compact` row has decision `mechanical`, why `fork-failed` and
+  `fork:` the outcome, and one screen line says the fork was refused, the own
+  request failed and why, and that main woke on its last stored frontier.
+- Each fork writes a `fork` row: trigger `manual`, the route, the outcome (`applied` or
   the failure), its wall time, the effort sent, the reply's usage whole
   (input, cache read, cache written, output), the prompt's and the reply's
   characters; a failure is an error row, its start and an applied fork info
