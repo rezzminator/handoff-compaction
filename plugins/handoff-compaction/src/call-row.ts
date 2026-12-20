@@ -69,6 +69,7 @@ export function callStats(result: string): CallStats | undefined {
   for (const line of lines) {
     const setting = settingOf(line); if (setting !== undefined) { stats[setting.key] = setting.setting; continue; }
     const list = /^(Added to|Edited in|Removed from) (\w+): (.*)$/.exec(line), text = /^(\w+) (set|replaced)$/.exec(line), size = /^Frontier: ([\d,]+) characters in (\d+) items(?: \((.+)\))?$/.exec(line), store = /^Storage: (?:none|\d+ files? \((.*)\))$/.exec(line);
+    const closed = /^Closed goal \[(\d+)\]/.exec(line); if (closed !== null) { change('goals')?.removed.push(Number(closed[1])); continue; }
     if (list !== null) change(list[2]!)?.[list[1] === 'Added to' ? 'added' : list[1] === 'Edited in' ? 'edited' : 'removed'].push(...(list[1] === 'Added to' ? ids(list[3]!) : ids(list[3]!).slice(0, 1)));
     else if (text !== null && (TEXTS as readonly string[]).includes(text[1]!)) stats.texts[text[1] as TextName] = text[2] as 'set' | 'replaced';
     else if (size !== null) (stats.sizes = { chars: size[1]!, items: size[2]! }), (stats.held = Object.fromEntries(LISTS.map((name) => [name, Number(new RegExp(`\\b${name} (\\d+)`).exec(size[3] ?? '')?.[1] ?? 0)])) as Record<ListName, number>);
@@ -101,7 +102,7 @@ function statLines(stats: CallStats, input: unknown, measure: CallMeasure | unde
   const lacks = stats.without?.split(' and ') ?? [], held = stats.storage.held, sent = typeof input === 'object' && input !== null ? (input as Record<string, unknown>).reply : undefined, reply = typeof sent === 'string' && sent.trim() !== '' ? sent : undefined;
   const stored = [named('+', stats.storage.stored, 'success'), named('~', stats.storage.described, 'warning'), named('-', stats.storage.unlisted, 'error')];
   return [
-    ...LISTS.map((name) => { const c = stats.lists[name], cells = c === undefined ? [] : [marked('+', c.added, 'success'), marked('~', c.edited, 'warning'), marked('-', c.removed, 'error')]; return line(name, holds(stats.held?.[name], cells), ...cells); }),
+    ...LISTS.map((name) => { const c = stats.lists[name], cells = c === undefined ? [] : [marked('+', c.added, 'success'), marked('~', c.edited, 'warning'), marked('-', c.removed, 'error')]; return line(name, lacks.includes(name) && c === undefined ? text('missing', { color: 'error' }) : holds(stats.held?.[name], cells), ...cells); }),
     ...TEXTS.map((name) => line(name, stats.texts[name] !== undefined ? text(stats.texts[name], { color: stats.texts[name] === 'set' ? 'success' : 'warning' }) : lacks.includes(name) ? text('missing', { color: 'error' }) : quiet('unchanged'))),
     line('storage', held === undefined ? (stored.some((c) => c !== undefined) ? undefined : quiet('not reported')) : held.length === 0 ? quiet('none') : text(`${held.length} ${held.length === 1 ? 'file' : 'files'}: ${held.join(', ')}`), ...stored),
     line('load_files', stats.files === 0 ? quiet('none') : text(`${stats.files} read in at the install`)),

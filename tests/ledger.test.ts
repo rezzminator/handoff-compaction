@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  restorePrompts, keptSaid, PROMPT_WORDS_KEPT, wordsOf, newestWithinWords, restoreSkills,
+  restorePrompts, promptsAfter, keptSaid, PROMPT_WORDS_KEPT, wordsOf, newestWithinWords, restoreSkills,
   PERSON_ORIGINS, SUBMITTED_HELD, addEntry, attributeSkill, deliveryOf, enteredOf, factsFor, dropRunStart, holdSubmitted, isUserOrigin, markStart, newLedger, resolveSpawn, runStartOf, shellsOf,
   type EntryInput, type Ledger, type PartyKey, type Submitted, type UserEntry,
 } from '../plugins/handoff-compaction/src/ledger.ts';
@@ -216,6 +216,23 @@ describe('dropRunStart', () => {
     ["another party's run-start", [other], [other]],
   ])('%s', (_name, entries, want) => {
     expect(dropRunStart(build(...entries), 'agent:a1', 'woke').entries.map(({ seq: _seq, ...entry }) => entry)).toEqual(want);
+  });
+});
+
+describe('promptsAfter', () => {
+  const ledger = build(user('before', 10), user('at the mark', 20), user('after one', 21), { kind: 'user', party: 'main', text: '', at: 22 }, user('pulled', 23), { kind: 'received', party: 'main', origin: 'coordinator', text: 'a delivery', at: 24 }, user('after two', 25));
+
+  it.each<[string, number | undefined, { text: string; at: number }[]]>([
+    ['the prompts strictly after the mark, each with when it came, oldest first, no empty one and no delivery', 20, [{ text: 'after one', at: 21 }, { text: 'after two', at: 25 }]],
+    ['none after the newest prompt', 25, []],
+    ['none with no mark', undefined, []],
+  ])('gives %s', (_name, at, want) => {
+    expect(promptsAfter(ledger, at, (e) => e.text === 'pulled')).toEqual(want);
+  });
+
+  it('leaves out a prompt the user pulled back, and lists every prompt when none is asked about', () => {
+    expect(promptsAfter(ledger, 20, (e) => e.text === 'pulled').map((p) => p.text)).toEqual(['after one', 'after two']);
+    expect(promptsAfter(ledger, 20).map((p) => p.text)).toEqual(['after one', 'pulled', 'after two']);
   });
 });
 

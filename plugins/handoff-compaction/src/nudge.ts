@@ -1,3 +1,4 @@
+import { FIRST_FRONTIER_ARGS, PROMPTS_CLOSING, PROMPTS_RESULT_CLOSING, promptLine, promptsHeading, promptsOlder, promptsResultHeading } from './goals-text';
 import type { Parties } from './parties';
 import { storageDir } from './storage';
 import { frontierSize, type Held } from './lists';
@@ -63,7 +64,7 @@ export type NudgeInput = {
 
 /** What a frontier call sends and where each kind of material goes, the same words in every notice of a cycle: a party holding a frontier sends its changes, with the upkeep its lists need, one holding none its first; storage names its folder when the party has one, so the model writes a file there once and lists it by name. */
 const args = (held: boolean, storage?: string, rewrite = false): string =>
-  `${rewrite ? REWRITE_NOTICE_ARGS : held ? 'with only what changed since your last frontier, by item number: remove what is finished, lifted or wrong, edit what changed, add what is new' : 'with objective, next and what the rest of the work needs added to orders, decisions, done, remaining and findings'}; what only a later step reads goes in storage, and so does every brief you sent an agent, whole, and any command recipe or result table you may need again word for word (${storage === undefined ? 'its value in storage.add' : `write it as a .md file in ${storage}/, then storage.add its name and description`}); load_files only what the next step reads, a long file by its line range`;
+  `${rewrite ? REWRITE_NOTICE_ARGS : held ? 'with only what changed since your last frontier, by item number: remove what is finished, lifted or wrong, edit what changed, add what is new' : FIRST_FRONTIER_ARGS}; what only a later step reads goes in storage, and so does every brief you sent an agent, whole, and any command recipe or result table you may need again word for word (${storage === undefined ? 'its value in storage.add' : `write it as a .md file in ${storage}/, then storage.add its name and description`}); load_files only what the next step reads, a long file by its line range`;
 
 /** The first notices leave the timing to the party, so they close on its exception: main's on the end of the whole work, a sub-agent's on when it may skip, its call before a final report being its brief's to ask. Later notices carry none. */
 const FINISH_RULE = 'If the whole work finishes first, call it with the final report passed as reply, the finished steps removed from remaining, what the next turn needs added to done and findings, and next naming what follows the report: the call delivers the report as your final message and ends the turn.';
@@ -99,7 +100,27 @@ export function nudgeText({ tokens, tool = DEFAULT_TOOL, party = 'main', notice 
   return `handoff-compaction: ${said} ${missingTool(tool)}`;
 }
 
-/** Whether a party holds a frontier: any live item, an objective or a next. */
+/** The most prompts a notice lists, and the longest one it shows whole. */
+export const PROMPTS_LISTED = 12, PROMPT_CHARS = 300;
+
+/** The lines of a prompts block, none with no prompt: the heading, "older not shown" when more than PROMPTS_LISTED, the newest PROMPTS_LISTED oldest first each cut to PROMPT_CHARS, the closing. */
+function promptsBlock(prompts: readonly string[], heading: (n: number) => string, closing: string): string[] {
+  if (prompts.length === 0) return [];
+  const shown = prompts.slice(-PROMPTS_LISTED), older = prompts.length - shown.length;
+  const cut = (p: string): string => (p.length > PROMPT_CHARS ? `${p.slice(0, PROMPT_CHARS - 1)}…` : p);
+  return [heading(prompts.length), ...(older > 0 ? [promptsOlder(older)] : []), ...shown.map((p) => promptLine(cut(p))), closing];
+}
+
+/** The block that ends a held party's notice: its prompts since its last frontier call; the text alone when there are none. */
+export function withPrompts(text: string, prompts: readonly string[]): string {
+  const block = promptsBlock(prompts, promptsHeading, PROMPTS_CLOSING);
+  return block.length === 0 ? text : [text, '', ...block].join('\n');
+}
+
+/** The lines (a blank one first) that end main's frontier call result: its prompts since the previous call no notice showed; none with no prompt. */
+export const resultPrompts = (prompts: readonly string[]): string[] => (prompts.length === 0 ? [] : ['', ...promptsBlock(prompts, promptsResultHeading, PROMPTS_RESULT_CLOSING)]);
+
+/** Whether a party holds a frontier: any live item or a next. */
 export const holds = (held: Held | undefined): boolean => held !== undefined && frontierSize(held).chars > 0;
 
 /**
@@ -142,7 +163,7 @@ export type Notice = {
   /** Why no nudge goes out; absent when one does. */
   withheld?: 'no-reading' | 'window-unknown' | 'below-start' | 'ignored-model' | 'not-due';
   /** What goes out, a nudge or the finish notice: its decision row and the text the tool result carries. Absent when nothing does. */
-  sent?: { row: Record<string, unknown>; text: string };
+  sent?: { row: Record<string, unknown>; text: string; /** The nudge goes to main holding a frontier outside the rewrite case: the caller ends `text` with its prompts since the last frontier call (`withPrompts`). */ prompts?: true };
 };
 
 /**
@@ -159,7 +180,7 @@ export function noticeFor(parties: Parties, key: string, tokens: number | undefi
   const withheld = level === 0 ? 'below-start' : ignored ? 'ignored-model' : !parties.nudgeDue(key, level, tokens, nudgeMarks(marks)) ? 'not-due' : undefined;
   if (withheld === undefined) {
     const { nudges: notice, files, held } = parties.get(key), last = lastNudge(tokens, marks.every, marks.ceiling);
-    return { level, sent: { row: { event: 'nudge', party: key, level, notice, last, tokens, start, every: marks.every }, text: nudgeText({ tokens, tool, party: key === 'main' ? 'main' : 'subagent', notice, last, held: holds(held), ceiling: marks.ceiling, ...(rewrite ? { rewrite } : {}), ...(files !== undefined ? { storage: storageDir(files) } : {}) }) } };
+    return { level, sent: { row: { event: 'nudge', party: key, level, notice, last, tokens, start, every: marks.every }, ...(key === 'main' && holds(held) && !rewrite ? { prompts: true as const } : {}), text: nudgeText({ tokens, tool, party: key === 'main' ? 'main' : 'subagent', notice, last, held: holds(held), ceiling: marks.ceiling, ...(rewrite ? { rewrite } : {}), ...(files !== undefined ? { storage: storageDir(files) } : {}) }) } };
   }
   if (ignored || marks.finish === undefined || !parties.finishDue(key, tokens, marks.finish, marks.every)) return { level, withheld };
   return { level, withheld, sent: { row: { event: 'finish-notice', party: key, tokens, start: marks.finish }, text: finishText({ tokens, tool }) } };

@@ -9,7 +9,6 @@ const BEHIND = 'The newest messages after this call that fit are kept verbatim b
 
 /** A main chat's call past its notice point, as its result reads: every kind of change, two files to load. */
 const STORED = [
-  'objective replaced',
   'Added to decisions: [2], [3]',
   'Edited in done: [1], was: Cause found',
   'Removed from remaining: [3] the old step, which named [9] and [12]',
@@ -20,7 +19,8 @@ const STORED = [
   'Described notes.md',
   'Storage no longer lists old.md',
   'remaining.add[2] must be a text; got a number: skipped.',
-  'Frontier: 9,321 characters in 28 items (orders 18, decisions 2, done 1, remaining 1, findings 6)',
+  'Closed goal [2]: the docs — merged. Remove or edit every item only it needed, and each order given only for it.',
+  'Frontier: 9,321 characters in 29 items (orders 18, goals 1, decisions 2, done 1, remaining 1, findings 6)',
   'Storage: 2 files (map.md, notes.md)',
   `Frontier stored with 2 files to load. It installs at the end of this turn, or at Claude Code's next compaction ask if one comes first. ${BEHIND}, so finish the step in hand; you need not stop.`,
   END,
@@ -35,8 +35,8 @@ const REFUSED = SETS('model no-such-model: not taken (model_not_found, status 40
 const SUBAGENT = SETS('model opus: you continue on it from the first request after this compaction.', 'cache_1h: the prompt-cache length is one per Claude Code process, set by the main chat and shared by every sub-agent; a sub-agent cannot set its own, so nothing changes.');
 /** A main chat's call with reply past its ask point: it installs inside the turn, and its reply is delivered as the final message. */
 const REPLIED = ['next unchanged', 'Frontier: 40 characters in 1 items (done 1)', 'Storage: none', `Frontier stored. It installs before your next request, inside this turn: what you have read is gone then, and the rest of the turn, your reply to the user included, is written from the frontier. ${BEHIND}.`, 'Your reply is delivered word for word as your final message to the user, and your turn ends with it: write nothing after this call.', END].join('\n');
-/** A sub-agent's first call, with no objective, before Claude Code asked, as a build before the result's storage line wrote it. */
-const WAITING = ['next set', 'Frontier: 4 characters in 0 items', `Frontier stored, without objective: send it before it installs, or the wake names it missing. Claude Code has not asked to compact you yet: it installs at Claude Code's next ask, from about 67k context. ${BEHIND}. Carry on with your work.`, END].join('\n');
+/** A sub-agent's first call, with no goal, before Claude Code asked, as a build before the result's storage line wrote it. */
+const WAITING = ['next set', 'Frontier: 4 characters in 0 items', `Frontier stored, without goals: send it before it installs, or the wake names it missing. Claude Code has not asked to compact you yet: it installs at Claude Code's next ask, from about 67k context. ${BEHIND}. Carry on with your work.`, END].join('\n');
 const FAILED = `handoff_compaction failed, nothing stored: disk full\n${END}`;
 
 const DIM = { dimColor: true };
@@ -59,41 +59,41 @@ describe('callRow: what a handoff_compaction call draws in place of its argument
   it.each<[string, CallProps, CallMeasure | undefined, RowNode | undefined]>([
     ['a stored call draws every list with what it holds and each change by item number, both texts, the storage, the load files, the skills its wake drops and carries, what it wrote, the frontier and the context', call({ output: STORED }), { output: 2080, context: 218_300, skills: { drops: ['ultimate', 'dataviz'], carries: ['god-speed'] } }, drawn([...DONE, T('  frontier stored', { color: 'success' }), T(' · compacts at the end of this turn', DIM)], [
       line('orders', T('18')),
+      line('goals', T('1  '), T('-1 [2]', { color: 'error' })),
       line('decisions', T('2  '), T('+2 [2] [3]', { color: 'success' })),
       line('done', T('1  '), T('~1 [1]', { color: 'warning' })),
       line('remaining', T('1  '), T('-1 [3]', { color: 'error' })),
       line('blocked', EMPTY),
       line('findings', T('6  '), T('~1 [7]', { color: 'warning' }), T('-1 [6]', { color: 'error' })),
-      line('objective', T('replaced', { color: 'warning' })),
       line('next', T('replaced', { color: 'warning' })),
       line('storage', T('2 files: map.md, notes.md'), T('+map.md', { color: 'success' }), T('~notes.md', { color: 'warning' }), T('-old.md', { color: 'error' })),
       line('load_files', T('2 read in at the install')),
       ...SETTINGS, line('skills', T('drops 2: ultimate, dataviz', { color: 'error' }), T('·', DIM), T('carries 1: god-speed')),
       line('wrote', T('12 chars of arguments · its request wrote 2,080 tokens')),
-      line('frontier', T('9,321 chars · 28 items')),
+      line('frontier', T('9,321 chars · 29 items')),
       line('context', T('218k at the call')),
     ])],
     ['a call below its notice point says nothing compacts, and one that changed nothing still draws every part, the empty ones too', call({ output: UPDATED }), undefined, drawn([...DONE, T('  frontier updated', { color: 'warning' }), T(' · nothing compacts, the context is still small', DIM)], [
-      line('orders', EMPTY), line('decisions', EMPTY), line('done', T('1')), line('remaining', EMPTY), line('blocked', EMPTY), line('findings', EMPTY),
-      line('objective', SAME), line('next', SAME), line('storage', NONE), line('load_files', NONE), ...SETTINGS, UNKNOWN_SKILLS,
+      line('orders', EMPTY), line('goals', EMPTY), line('decisions', EMPTY), line('done', T('1')), line('remaining', EMPTY), line('blocked', EMPTY), line('findings', EMPTY),
+      line('next', SAME), line('storage', NONE), line('load_files', NONE), ...SETTINGS, UNKNOWN_SKILLS,
       line('wrote', T('12 chars of arguments')),
       line('frontier', T('40 chars · 1 item')),
     ])],
     ['a call with reply draws its length and that it is delivered as the final message below, never its text', call({ input: { next: 'x', reply: 'All done: three parsers ship.' }, output: REPLIED }), undefined, drawn([...DONE, T('  frontier stored', { color: 'success' }), T(' · compacts before the next request', DIM)], [
-      line('orders', EMPTY), line('decisions', EMPTY), line('done', T('1')), line('remaining', EMPTY), line('blocked', EMPTY), line('findings', EMPTY),
-      line('objective', SAME), line('next', SAME), line('storage', NONE), line('load_files', NONE), line('reply', T('29 chars'), T('delivered as the final message below', DIM)), ...SETTINGS, UNKNOWN_SKILLS,
+      line('orders', EMPTY), line('goals', EMPTY), line('decisions', EMPTY), line('done', T('1')), line('remaining', EMPTY), line('blocked', EMPTY), line('findings', EMPTY),
+      line('next', SAME), line('storage', NONE), line('load_files', NONE), line('reply', T('29 chars'), T('delivered as the final message below', DIM)), ...SETTINGS, UNKNOWN_SKILLS,
       line('wrote', T('52 chars of arguments')),
       line('frontier', T('40 chars · 1 item')),
     ])],
-    ["a sub-agent's call names Claude Code's ask and what the frontier lacks, and a result with no storage line says the storage is not reported", call({ tool: 'mcp__handoff-compaction-dev__handoff_compaction', output: WAITING }), { output: 300, skills: { drops: [], carries: [] } }, drawn([...DONE, T('  frontier stored', { color: 'success' }), T(" · compacts at Claude Code's next ask", DIM), T(' · without objective', { color: 'warning' })], [
-      line('orders', EMPTY), line('decisions', EMPTY), line('done', EMPTY), line('remaining', EMPTY), line('blocked', EMPTY), line('findings', EMPTY),
-      line('objective', T('missing', { color: 'error' })), line('next', T('set', { color: 'success' })), line('storage', T('not reported', DIM)), line('load_files', NONE), ...SETTINGS, line('skills', T('none loaded', DIM)),
+    ["a sub-agent's call names Claude Code's ask and what the frontier lacks, and a result with no storage line says the storage is not reported", call({ tool: 'mcp__handoff-compaction-dev__handoff_compaction', output: WAITING }), { output: 300, skills: { drops: [], carries: [] } }, drawn([...DONE, T('  frontier stored', { color: 'success' }), T(" · compacts at Claude Code's next ask", DIM), T(' · without goals', { color: 'warning' })], [
+      line('orders', EMPTY), line('goals', T('missing', { color: 'error' })), line('decisions', EMPTY), line('done', EMPTY), line('remaining', EMPTY), line('blocked', EMPTY), line('findings', EMPTY),
+      line('next', T('set', { color: 'success' })), line('storage', T('not reported', DIM)), line('load_files', NONE), ...SETTINGS, line('skills', T('none loaded', DIM)),
       line('wrote', T('12 chars of arguments · its request wrote 300 tokens')),
       line('frontier', T('4 chars · 0 items')),
     ])],
     ["a wake that drops no skill names only those it carries, the one the call's keep_skills carries marked apart", call({ output: UPDATED.replace('40 characters in 1 items (done 1)', '63,704 characters in 57 items (done 57)') }), { skills: { drops: [], carries: ['god-speed', 'ultimate'], kept: ['ultimate'] } }, drawn([...DONE, T('  frontier updated', { color: 'warning' }), T(' · nothing compacts, the context is still small', DIM)], [
-      line('orders', EMPTY), line('decisions', EMPTY), line('done', T('57')), line('remaining', EMPTY), line('blocked', EMPTY), line('findings', EMPTY),
-      line('objective', SAME), line('next', SAME), line('storage', NONE), line('load_files', NONE), ...SETTINGS, line('skills', T('carries 2: god-speed, ultimate (keep_skills)')),
+      line('orders', EMPTY), line('goals', EMPTY), line('decisions', EMPTY), line('done', T('57')), line('remaining', EMPTY), line('blocked', EMPTY), line('findings', EMPTY),
+      line('next', SAME), line('storage', NONE), line('load_files', NONE), ...SETTINGS, line('skills', T('carries 2: god-speed, ultimate (keep_skills)')),
       line('wrote', T('12 chars of arguments')),
       line('frontier', T('63,704 chars · 57 items')),
     ])],
@@ -106,8 +106,8 @@ describe('callRow: what a handoff_compaction call draws in place of its argument
       ['a model name not taken with why, and a cache length already set', REFUSED, line('model', T('no-such-model not taken', { color: 'error' }), T('model_not_found, status 404', DIM)), line('cache', T('5 minutes already so', DIM))],
       ["a sub-agent's model switched like main's, and its cache length the main chat's process-wide one", SUBAGENT, line('model', T('opus', { color: 'success' }), T('from the first request after this compaction', DIM)), line('cache', T("the main chat's process-wide length", DIM))],
     ] as [string, string, RowNode, RowNode][]).map(([name, output, model, cache]): [string, CallProps, CallMeasure | undefined, RowNode | undefined] => [name, call({ output }), undefined, drawn([...DONE, T('  frontier stored', { color: 'success' }), T(' · compacts at the end of this turn', DIM)], [
-      line('orders', EMPTY), line('decisions', EMPTY), line('done', T('1')), line('remaining', EMPTY), line('blocked', EMPTY), line('findings', EMPTY),
-      line('objective', SAME), line('next', SAME), line('storage', NONE), line('load_files', NONE), model, cache, UNKNOWN_SKILLS,
+      line('orders', EMPTY), line('goals', EMPTY), line('decisions', EMPTY), line('done', T('1')), line('remaining', EMPTY), line('blocked', EMPTY), line('findings', EMPTY),
+      line('next', SAME), line('storage', NONE), line('load_files', NONE), model, cache, UNKNOWN_SKILLS,
       line('wrote', T('12 chars of arguments')),
       line('frontier', T('40 chars · 1 item')),
     ])]),
@@ -143,22 +143,22 @@ describe('the adapter draws a handoff_compaction call as what it did', () => {
       await f!.dispatch('skill.prompt', { skill: 'dataviz', text: 'DATAVIZ BODY', frontmatter: {} }, async () => ({ text: 'DATAVIZ BODY' }));
       return { result: 'loaded' };
     });
-    const input = { objective: 'ship it', next: 'run the gate', done: { add: ['parser merged'] } };
+    const input = { goals: { add: ['ship it'] }, next: 'run the gate', done: { add: ['parser merged'] } };
     const answered = await f.dispatch('tool.call', { tool: FORWARD, tool_use_id: 'tu-1', ...input }, async () => ({ result: 'not ours' })) as { result: string };
     const props = { tool_use_id: 'tu-1', tool: FORWARD, input, output: answered.result, isRunning: false, isErrored: false, isInterrupted: false };
     const head = [...DONE, T('  frontier stored', { color: 'success' }), T(' · compacts at the end of this turn', DIM)];
-    const changes = [line('orders', EMPTY), line('decisions', EMPTY), line('done', T('1  '), T('+1 [1]', { color: 'success' })), line('remaining', EMPTY), line('blocked', EMPTY), line('findings', EMPTY),
-      line('objective', T('set', { color: 'success' })), line('next', T('set', { color: 'success' })), line('storage', NONE), line('load_files', NONE), ...SETTINGS, line('skills', T('drops 1: dataviz', { color: 'error' }))];
-    expect(callKey(input)).toBe('fa45684b'); // FNV-1a of the input's JSON (wake-row.ts `rowKey`)
-    expect(await draw('ToolUse', props)).toEqual(drawn(head, [...changes, line('wrote', T('78 chars of arguments')), line('frontier', T('32 chars · 1 item'))]));
+    const changes = [line('orders', EMPTY), line('goals', T('1  '), T('+1 [1]', { color: 'success' })), line('decisions', EMPTY), line('done', T('1  '), T('+1 [1]', { color: 'success' })), line('remaining', EMPTY), line('blocked', EMPTY), line('findings', EMPTY),
+      line('next', T('set', { color: 'success' })), line('storage', NONE), line('load_files', NONE), ...SETTINGS, line('skills', T('drops 1: dataviz', { color: 'error' }))];
+    expect(callKey(input)).toBe('3bf70887'); // FNV-1a of the input's JSON (wake-row.ts `rowKey`)
+    expect(await draw('ToolUse', props)).toEqual(drawn(head, [...changes, line('wrote', T('84 chars of arguments')), line('frontier', T('32 chars · 2 items'))]));
     expect(f.invalidated).toEqual([]);
 
     await f.dispatch('turn.step', { turnId: 't1', index: 0, model: 'claude-sonnet-4-5', messageCount: 4 }, async () => ({ turnId: 't1', index: 0, answer: '', toolUses: [{ name: 'Read', input: { file_path: '/x' } }, { name: FORWARD, input }], stopReason: 'tool_use', ...usage(50_000, 812) }));
     expect(f.invalidated).toEqual(['ui.render']);
-    expect(await draw('ToolUse', props)).toEqual(drawn(head, [...changes, line('wrote', T('78 chars of arguments · its request wrote 812 tokens')), line('frontier', T('32 chars · 1 item')), line('context', T('51k at the call'))]));
+    expect(await draw('ToolUse', props)).toEqual(drawn(head, [...changes, line('wrote', T('84 chars of arguments · its request wrote 812 tokens')), line('frontier', T('32 chars · 2 items')), line('context', T('51k at the call'))]));
 
     const later = { ...input, next: 'a call made before a reload' };
-    expect(await draw('ToolUse', { ...props, input: later })).toEqual(drawn(head, [...changes.slice(0, -1), UNKNOWN_SKILLS, line('wrote', T('93 chars of arguments')), line('frontier', T('32 chars · 1 item'))]));
+    expect(await draw('ToolUse', { ...props, input: later })).toEqual(drawn(head, [...changes.slice(0, -1), UNKNOWN_SKILLS, line('wrote', T('99 chars of arguments')), line('frontier', T('32 chars · 2 items'))]));
     expect(await draw('ToolResult', props)).toEqual(NOTHING);
     expect(await draw('ToolUse', { ...props, isExpanded: true })).toBe(ENGINE);
     expect(await draw('ToolResult', { ...props, isExpanded: true })).toBe(ENGINE);

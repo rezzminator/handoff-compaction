@@ -73,7 +73,7 @@ describe('decide: automatic ask (C6-C10, R26-R28)', () => {
   });
 
   it('C7 holds one automatic ask for a stored call that waits, and installs it at a plugin request or when the request was too long', () => {
-    const held = { action: 'skip', decision: 'skip', why: 'unfinished', reason: "handoff-compaction: holding Claude Code's compaction for main for one request: its handoff_compaction call arrived broken or without its objective or next, and its next request can send the rest" };
+    const held = { action: 'skip', decision: 'skip', why: 'unfinished', reason: "handoff-compaction: holding Claude Code's compaction for main for one request: its handoff_compaction call arrived broken or without its goals or next, and its next request can send the rest" };
     for (const party of ['main', 'subagent'] as const) expect(ask({ party, stored: true, waits: true, tokens: 201_373 })).toEqual(held);
     expect(ask({ stored: true, waits: true, reactive: true })).toEqual({ action: 'install', decision: 'install', why: 'stored' });
     expect(ask({ trigger: 'plugin', party: 'main', stored: true, waits: true })).toEqual({ action: 'install', decision: 'install', why: 'stored' });

@@ -84,7 +84,7 @@ export function decide({ trigger, party, stored = false, waits = false, tokens, 
     return { action: 'next', decision: 'pass', why: 'plugin' };
   }
   if (party === 'foreign') return { action: 'next', decision: 'foreign', why: 'foreign' };
-  if (stored && waits && !reactive) return { action: 'skip', decision: 'skip', why: 'unfinished', reason: `handoff-compaction: holding Claude Code's compaction for ${label} for one request: its handoff_compaction call arrived broken or without its objective or next, and its next request can send the rest` };
+  if (stored && waits && !reactive) return { action: 'skip', decision: 'skip', why: 'unfinished', reason: `handoff-compaction: holding Claude Code's compaction for ${label} for one request: its handoff_compaction call arrived broken or without its goals or next, and its next request can send the rest` };
   if (stored) return { action: 'install', decision: 'install', why: 'stored' };
   const atCeiling = !windowUnknown && tokens !== undefined && tokens >= ceiling;
   if (atCeiling || reactive) {
@@ -101,7 +101,7 @@ export function decide({ trigger, party, stored = false, waits = false, tokens, 
  * Whether a stored call's install waits one request (decide.ts `decide`): a call a broken field may have ended early
  * (frontier.ts `ParsedCall.endedBroken`: the model's markup closed the call at that field, its last argument, and what it meant to
  * send after it never arrived; for a whole input that arrived unparsed, its text reads as cut) or one that left the
- * frontier without its objective or next (frontier.ts `Applied.missing`).
+ * frontier without its goals or next (frontier.ts `Applied.missing`).
  * Installed at once, the party wakes on a part of its frontier with everything it read gone; its next request can still
  * send the rest. A broken field with an argument after it ended nothing, and its call never waits: the request a wait
  * holds the install for can be main's reply to the user, which the turn-end install then keeps behind the frontier.
@@ -144,7 +144,7 @@ export function turnEndDoor({ main, reason, stored }: TurnEndInput): TurnEnd {
   return { compact: true };
 }
 
-/** The warning rows of an install the user should know of: a frontier without its objective or next, and one whose call is not in the messages compacted (`placed` false), carried with the newest messages that fit. */
+/** The warning rows of an install the user should know of: a frontier without its goals or next, and one whose call is not in the messages compacted (`placed` false), carried with the newest messages that fit. */
 export function installWarnings(label: string, toolUseId: string, missing: readonly string[], placed: boolean): { line: string; row: Record<string, unknown> }[] {
   return [
     ...(missing.length === 0 ? [] : [{ line: `handoff-compaction: ${label}'s frontier installed without ${andList(missing)}: its wake asks the model to re-establish ${missing.length === 1 ? 'it' : 'them'}.`, row: { event: 'install-incomplete', missing } }]),

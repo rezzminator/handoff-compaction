@@ -1,12 +1,13 @@
 #!/usr/bin/env node
 // The wording arms: each a list of exact text edits applied to a snapshot of the plugin at the arms' base commit, so
 // a bench arm runs one wording and nothing else of the working tree. An edit whose text the snapshot lacks fails
-// the whole apply: the arm would otherwise run the base wording under another name.
-// Usage: node wording.mjs <plugin-dir> <wording>      node wording.mjs --list
-import { readFileSync, writeFileSync } from 'node:fs';
+// the whole apply: the arm would otherwise run the base wording under another name. A wording `goals-text=<file>`
+// replaces src/goals-text.ts, every word the goals frontier adds, whole by that file: a lab's version of it.
+// Usage: node wording.mjs <plugin-dir> <wording|goals-text=<file>>      node wording.mjs --list
+import { copyFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-const SCHEMA = 'src/frontier-schema.ts', NUDGE = 'src/nudge.ts', HOOK = 'hooks/handoff-compaction.ts';
+const GOALS_TEXT = 'src/goals-text.ts', SCHEMA = 'src/frontier-schema.ts', NUDGE = 'src/nudge.ts', HOOK = 'hooks/handoff-compaction.ts';
 
 const KEEP_TODAY = "description: 'Names of loaded skills or commands whose text the compaction this call feeds carries whole, for this call only. Every other skill is listed by name and description, to load again with the Skill tool.' }";
 const STORAGE_TODAY = "description: 'Markdown files you keep for a later step and read or edit yourself with Read and Edit; the wake lists each by name and description.',";
@@ -59,6 +60,12 @@ export const WORDINGS = {
 };
 
 export function applyWording(dir, wording) {
+  if (wording.startsWith('goals-text=')) {
+    const from = wording.slice('goals-text='.length), to = join(dir, GOALS_TEXT);
+    if (!existsSync(from) || !existsSync(to)) throw new Error(`wording: ${wording} needs ${from} and ${to}; missing: ${[from, to].filter((p) => !existsSync(p)).join(', ')}`);
+    copyFileSync(from, to);
+    return [GOALS_TEXT];
+  }
   const edits = WORDINGS[wording];
   if (!edits) throw new Error(`wording: no wording named ${wording}; known: ${Object.keys(WORDINGS).join(', ')}`);
   for (const id of edits) {
@@ -73,6 +80,6 @@ export function applyWording(dir, wording) {
 if (import.meta.url === `file://${process.argv[1]}`) {
   const [dir, wording] = process.argv.slice(2);
   if (dir === '--list') { console.log(Object.keys(WORDINGS).join('\n')); process.exit(0); }
-  if (!dir || !wording) { console.error('usage: node wording.mjs <plugin-dir> <wording> | --list'); process.exit(2); }
+  if (!dir || !wording) { console.error('usage: node wording.mjs <plugin-dir> <wording|goals-text=<file>> | --list'); process.exit(2); }
   try { console.log(`wording ${wording}: ${applyWording(dir, wording).join(', ') || 'no edit'} in ${dir}`); } catch (error) { console.error(error.message); process.exit(1); }
 }

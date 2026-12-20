@@ -3,6 +3,7 @@
 // and field descriptions. Wording only, no logic: a bench tunes the flow by editing this one file.
 
 import type { ListName } from './lists';
+import { REWRITE_WAITS } from './goals-text';
 
 /** The tool's name as registered; the model sees `mcp__handoff-compaction__frontier_rewrite`. */
 export const REWRITE_TOOL = 'frontier_rewrite';
@@ -14,7 +15,7 @@ export const attentionBlock = (limit: string): string =>
     `Your frontier is over ${limit} tokens. handoff_compaction is disabled: at your next compaction, call frontier_rewrite and rewrite the frontier from scratch. Look around and gather all the data you need; make sure you miss and forget NOTHING.`,
     'Get your shit together: lose no data when you compact the items, sort everything, keep the frontier efficient and clean.',
     'Your storage files stay as they are. Move most of what you do not need now into a storage file named in the frontier, and sort and tidy your storage files too.',
-    'What stays in front of you stays whole: the objective, every order, every remaining step and every question on hold keep each condition, name, number and path they carry. The objective and the next step change only where the work since this wake changed them, never because the latest messages were about something else. Orders are copied, never rewritten: each order you hold goes in word for word, and only one the user lifted is left out. The goal is a frontier clearly under the limit, not the smallest one: finished work and findings are where the size goes, and only they move out.',
+    'What stays in front of you stays whole: every goal, every order, every remaining step and every question on hold keep each condition, name, number and path they carry. The goals and the next step change only where the work since this wake changed them, never because the latest messages were about something else. Orders are copied, never rewritten: each order you hold goes in word for word, and only one the user lifted is left out. The goal is a frontier clearly under the limit, not the smallest one: finished work and findings are where the size goes, and only they move out.',
     'The call saves the frontier it replaces whole, every item under the number it has now; its result and your next wake name that file. It is the safety net, not the filing: what you will need again goes into the frontier or a storage file.',
     '=====',
   ].join('\n');
@@ -55,13 +56,13 @@ export const replacedUnsavedLine = (error: string, history: string): string => `
 export const REPLACED_EMPTY = 'The replaced frontier held nothing.';
 
 /** The notice's words on what the call sends while over-sized, in place of the changes by item number. */
-export const REWRITE_NOTICE_ARGS = 'with your whole frontier rewritten from scratch: objective, next and every list as plain arrays of texts, nothing that is still needed left out';
+export const REWRITE_NOTICE_ARGS = 'with your whole frontier rewritten from scratch: goals, next and every list as plain arrays of texts, nothing that is still needed left out';
 
 export const REWRITE_TOOL_DESCRIPTION =
-  'Only when a notice says your frontier is over-sized: rewrites your whole frontier from scratch, as that compaction\'s call in place of handoff_compaction. It compacts, stores and ends your turn exactly as handoff_compaction does (reply, load_files, keep_skills, model, cache_1h and storage work the same). objective, next and each list are sent whole: they replace what the frontier held, and a list you leave out or send empty is empty afterwards. Lose no item still needed: merge duplicates, drop what is lifted or wrong, sort each list. Texts carry no item number: the plugin numbers them. The frontier you replace is saved whole, every item under its old number, in a file the result and the next wake name.';
+  'Only when a notice says your frontier is over-sized: rewrites your whole frontier from scratch, as that compaction\'s call in place of handoff_compaction. It compacts, stores and ends your turn exactly as handoff_compaction does (reply, load_files, keep_skills, model, cache_1h and storage work the same). goals, next and each list are sent whole: they replace what the frontier held, and a list you leave out or send empty is empty afterwards. Lose no item still needed: merge duplicates, drop what is lifted or wrong, sort each list. Texts carry no item number: the plugin numbers them. The frontier you replace is saved whole, every item under its old number, in a file the result and the next wake name.' + REWRITE_WAITS;
 
 /** What each list holds, sent whole: one field description each. */
-export const REWRITE_LIST_DESCRIPTION: Record<ListName, string> = {
+export const REWRITE_LIST_DESCRIPTION: Record<Exclude<ListName, 'goals'>, string> = {
   orders: "The whole list, as plain texts: every order you hold copied word for word, each condition, exception, name, number, date and quoted phrase, never shortened, two joined only when they say the same thing; then each rule the user gave since (a prohibition, a limit, a rule), in the user's words. Leave out only a rule the user lifted. Left out or empty, you hold no orders.",
   decisions: "The whole list, as plain texts: every ruling the user gave on how something gets done, in the user's words, each with its undo when one exists. A ruling that shapes work still ahead stays here whole; the others move whole, never as a gist, into a storage file this list names: the final report needs each with its undo.",
   done: 'The whole list, as plain texts: finished pieces, each with how it was verified and every figure with the command that produced it; merge related pieces into one item. What was done since the wake goes in with what it produced: each value, name and path, a side request already answered included.',
@@ -69,7 +70,5 @@ export const REWRITE_LIST_DESCRIPTION: Record<ListName, string> = {
   blocked: "The whole list, as plain texts: every question or choice on hold until the user answers, in the user's words.",
   findings: 'The whole list, as plain texts: each cause, measurement and result still acted on, with its figure and where it came from, a fact learned since the wake included; your own choices with why, errors verbatim. Long text you do not need now goes to a storage file named here.',
 };
-
-export const REWRITE_OBJECTIVE_DESCRIPTION = 'What the work is for and what done means: the objective you hold, carried over whole, every requirement, definition and path, changed only where the work since the wake changed it; a side request answered since is no new objective. Send it: left out, the frontier holds none.';
 
 export const REWRITE_NEXT_DESCRIPTION = 'The first concrete action after the wake: the next step you hold, unless it is finished, then the one after it; a wait for the user only when the work is finished or the user ordered the wait. Send it: left out, the frontier holds none.';

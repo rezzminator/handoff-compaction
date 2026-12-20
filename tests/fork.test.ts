@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { EDIT_DESCRIPTION, GOALS_ADD, GOALS_CLOSE, GOALS_DESCRIPTION } from '../plugins/handoff-compaction/src/goals-text.ts';
 import { forkEndLine, forkFields, forkIdle, forkPrompt, forkReply, forkRow, forkStartLine, forkTrailing, forkTranscript, completeFits, completePrompt, COMPLETE_MAX_TOKENS } from '../plugins/handoff-compaction/src/fork.ts';
 import { emptyHeld, type Held } from '../plugins/handoff-compaction/src/lists.ts';
 import { assistant, results, user, type Msg } from './fakes/messages.ts';
@@ -52,8 +53,11 @@ describe('forkFields', () => {
     expect(forkFields(schema)).toEqual(['- `next`: The next step.', '- `done`: Finished.', '  - `add`: New items.', '- `load_files`: Files.', '  - `path`: Absolute path.']);
   });
   it("is generated from the registered tool's own schema", () => {
-    expect(forkFields().slice(0, 2)).toEqual([
-      '- `objective`: What the work is for and what done means. Send it on your first call, then only when it changes. Once it is reached, the call that sends the next one reviews every order.',
+    expect(forkFields().slice(0, 5)).toEqual([
+      `- \`goals\`: ${GOALS_DESCRIPTION}`,
+      `  - \`add\`: ${GOALS_ADD}`,
+      `  - \`edit\`: ${EDIT_DESCRIPTION}`,
+      `  - \`close\`: ${GOALS_CLOSE}`,
       '- `next`: Every call: the first concrete action after the wake.',
     ]);
   });
@@ -74,10 +78,10 @@ const REPLY = 'Reply with one JSON object and nothing else: the arguments of one
 
 describe('forkPrompt (golden)', () => {
   const held: Held = emptyHeld();
-  held.objective = 'Ship the parser.';
+  held.lists.goals = { next_id: 2, items: [{ id: 1, text: 'Ship the parser.' }] };
   held.lists.orders.items = [{ id: 1, text: 'Never push.' }];
   held.lists.done.items = [{ id: 1, text: 'Old step.' }, { id: 2, text: 'Tests pass.', round: 1 }];
-  held.lists.remaining.items = [{ id: 3, text: 'Write the docs.' }];
+  held.lists.remaining.items = [{ id: 3, text: 'Write the docs.', waits: 'docs-writer' }];
   const schema = { properties: { next: { description: 'The next step.' } } };
 
   it('a typed /compact: the turn-end stand, the frontier numbered, storage listed, the fields from the schema', () => {
@@ -90,14 +94,14 @@ Reply with one JSON object and nothing else: the arguments of one \`handoff_comp
 
 ## The frontier as stored now
 
-### objective
-Ship the parser.
-
 ### next
 (empty)
 
 ### orders
 [1] Never push.
+
+### goals
+[1] Ship the parser.
 
 ### decisions
 (empty)
@@ -107,7 +111,7 @@ Ship the parser.
 [2] Tests pass.
 
 ### remaining
-[3] Write the docs.
+[3] Write the docs. (waits on docs-writer)
 
 ### blocked
 (empty)
@@ -124,7 +128,7 @@ Ship the parser.
 - \`next\`: The next step.
 
 ${HOW}`);
-    expect(sizes).toEqual({ chars: 2260, frontier: 217, storage: 19, typed: 0, fields: 24 });
+    expect(sizes).toEqual({ chars: 2283, frontier: 240, storage: 19, typed: 0, fields: 24 });
   });
 
   it.each([

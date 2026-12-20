@@ -18,7 +18,7 @@ afterEach(() => {
 
 const FORWARD = 'mcp__handoff-compaction__handoff_compaction';
 const LOOK_BACK = 'mcp__handoff-compaction__look_back';
-const SECTIONS = { objective: 'Fix the audit.', next: 'Write its test.', done: { add: ['Item 20.'] }, remaining: { add: ['Item 21.'] } };
+const SECTIONS = { goals: { add: ['Fix the audit.'] }, next: 'Write its test.', done: { add: ['Item 20.'] }, remaining: { add: ['Item 21.'] } };
 const A1 = 'a1b2c3d4e5';
 
 async function begin(script: Script = {}): Promise<Fake> {

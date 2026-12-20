@@ -3,7 +3,7 @@
 // call, and the rows and lines that record it. Pure: the adapter awaits the fork and hands its reply in.
 import { FORWARD_INPUT_SCHEMA } from './frontier-schema';
 import { repairJson } from './repair';
-import { itemLines, LISTS, num, type Held, type StorageEntry } from './lists';
+import { itemLines, LISTS, num, TEXTS, type Held, type StorageEntry } from './lists';
 import type { WakeMessage } from './kept';
 
 /**
@@ -108,8 +108,8 @@ export function forkFields(schema: SchemaNode = FORWARD_INPUT_SCHEMA as SchemaNo
 /** The frontier as stored, every text and list under its name, items numbered as a wake shows them. */
 function storedFrontier(held: Held): string {
   const block = (name: string, lines: readonly string[]): string => `### ${name}\n${lines.length === 0 ? '(empty)' : lines.join('\n')}`;
-  const texts = (['objective', 'next'] as const).map((name) => block(name, held[name] === undefined ? [] : [held[name]!]));
-  const lists = LISTS.map((name) => block(name, itemLines(held.lists[name])));
+  const texts = TEXTS.map((name) => block(name, held[name] === undefined ? [] : [held[name]!]));
+  const lists = LISTS.map((name) => block(name, held.lists[name].items.map((item) => `[${item.id}] ${item.text}${item.waits === undefined ? '' : ` (waits on ${item.waits})`}`)));
   return [...texts, ...lists].join('\n\n');
 }
 

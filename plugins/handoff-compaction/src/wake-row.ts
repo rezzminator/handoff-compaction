@@ -52,7 +52,7 @@ export const frontierBlock = (frontier: string): string => `=== frontier ===\n${
  * its frontier's items and characters (a mechanical wake has none), the facts sections, the storage files listed and the
  * skills carried whole by name.
  */
-export type WakeCard = { before?: number; after?: number; /** The after-size estimated at the install (window.ts `afterEstimate`), drawn `≈` until `after` is measured. */ estimate?: number; window?: number; items?: number; chars?: number; facts: number; storage: number; skills: string[]; /** The party whose first reading after the install is still to come: the card's `after`. */ party?: string };
+export type WakeCard = { before?: number; after?: number; /** The after-size estimated at the install (window.ts `afterEstimate`), drawn `≈` until `after` is measured. */ estimate?: number; window?: number; items?: number; /** The open goals among `items`. */ goals?: number; chars?: number; facts: number; storage: number; skills: string[]; /** The party whose first reading after the install is still to come: the card's `after`. */ party?: string };
 
 /** The key a row's text is kept under in the session's tables: FNV-1a, 32 bits, hex, so a key costs eight characters whatever the text's length; hand-written as no runtime hash reaches a hooks module. */
 export function rowKey(text: string): string {
@@ -96,7 +96,7 @@ function cardSkills(skills: readonly string[]): RowNode | undefined {
 function wakeCard(kind: 'frontier' | 'mechanical', card: WakeCard): RowNode {
   const plural = (n: number, one: string): string => `${num(n)} ${one}${n === 1 ? '' : 's'}`;
   const title = kind === 'frontier' ? cardRow(cell('handoff-compaction installed the frontier', { color: 'success' }), cell(' · ctrl+o shows it in full', DIM)) : cardRow(cell('handoff-compaction compacted mechanically', { color: 'warning' }), cell(' · ctrl+o shows its note in full', DIM));
-  const held = kind === 'mechanical' && card.items === undefined ? 'no frontier was written' : `frontier ${plural(card.items ?? 0, 'item')} · ${num(card.chars ?? 0)} chars${kind === 'mechanical' ? ' as last held' : ''}`;
+  const held = kind === 'mechanical' && card.items === undefined ? 'no frontier was written' : `frontier ${card.goals === undefined || card.goals === 0 ? '' : `${plural(card.goals, 'goal')} · `}${plural(card.items ?? 0, 'item')} · ${num(card.chars ?? 0)} chars${kind === 'mechanical' ? ' as last held' : ''}`;
   const sizes = cardRow(cell(`  ${held} · ${plural(card.facts, 'fact')}${card.storage === 0 ? '' : ` · ${plural(card.storage, 'storage file')}`}`, DIM));
   return { type: 'Box', props: { flexDirection: 'column', marginTop: 1 }, children: [title, cardBar(card), sizes, cardSkills(card.skills)].filter((r): r is RowNode => r !== undefined) };
 }

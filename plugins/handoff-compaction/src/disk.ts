@@ -32,20 +32,20 @@ export async function writeWhole(fs: Fs, path: string, text: string): Promise<vo
 
 /** Where every session's folder lives, under the home directory. */
 export const STATE_DIR = '.local/state/handoff-compaction';
-/** What a change marks due: a list, a text, the storage listing, and the parts of `state.json`. */
-export type FileKey = ListName | TextName | 'storage' | 'rounds' | 'floor' | 'modelSwitch' | 'kept';
+/** What a change marks due: a list, a text, the storage listing, and the parts of `state.json`; `objective`, the text goals replaced, is only read (`load`). */
+export type FileKey = ListName | TextName | 'objective' | 'storage' | 'rounds' | 'floor' | 'modelSwitch' | 'kept';
 /** Every list and text, whole, with each list's next number. */
 export const FRONTIER_FILE = 'frontier.json';
 /** The party's floor, round count and model switch, and the plugin's own values for it (`PartyFiles.keep`). */
 export const STATE_FILE = 'state.json';
 /** The file each key lives in, relative to the party's folder. */
-export const fileOf = (key: FileKey): string => (key === 'storage' ? 'storage.json' : hasHistory(key) ? FRONTIER_FILE : STATE_FILE);
+export const fileOf = (key: FileKey): string => (key === 'storage' ? 'storage.json' : hasHistory(key) || key === 'objective' ? FRONTIER_FILE : STATE_FILE);
 /** The layout before `frontier.json` and `state.json`, one file per key: read once when the new file is absent, then moved to `LEGACY_DIR` once the new one is written (`PartyFiles.load`). */
 /** Where a migration moves the old layout's files, under the same names: never read again; moving them back to the folder's root rolls the folder back for the earlier build. */
 export const LEGACY_DIR = 'history/legacy-layout';
 const OLD_FILE: Record<Exclude<FileKey, 'storage' | 'kept'>, string> = {
   orders: 'orders.json',
-  ...(Object.fromEntries([...LISTS.filter((l) => l !== 'orders'), ...TEXTS].map((k) => [k, `data/${k}.json`])) as Record<Exclude<ListName | TextName, 'orders'>, string>),
+  ...(Object.fromEntries([...LISTS.filter((l) => l !== 'orders'), ...TEXTS, 'objective'].map((k) => [k, `data/${k}.json`])) as Record<Exclude<ListName | TextName | 'objective', 'orders'>, string>),
   rounds: 'rounds.json',
   floor: 'floor.json',
   modelSwitch: 'model-switch.json',
@@ -100,7 +100,7 @@ function asList(v: unknown): List | undefined {
   if (typeof v !== 'object' || v === null) return undefined;
   const { next_id, items } = v as Record<string, unknown>;
   if (!isInt(next_id) || !Array.isArray(items) || !items.every((i) => typeof i === 'object' && i !== null && isInt(i.id) && typeof i.text === 'string')) return undefined;
-  const kept = items.map(({ id, text, round, added }) => ({ id: id as number, text: text as string, ...(isInt(round) ? { round } : {}), ...(isAdded(added) ? { added } : {}) }));
+  const kept = items.map(({ id, text, round, added, waits }) => ({ id: id as number, text: text as string, ...(isInt(round) ? { round } : {}), ...(isAdded(added) ? { added } : {}), ...(typeof waits === 'string' && waits.trim() !== '' ? { waits } : {}) }));
   return { next_id: Math.max(next_id, ...kept.map((i) => i.id + 1)), items: kept };
 }
 /** The highest number an unparsable live list's text still names: its items' ids and, less one, its next number. */
@@ -193,13 +193,13 @@ export class PartyFiles {
       return { of: (key) => old.get(key) ?? { value: record?.[key], raw: whole.raw, file }, missing: whole.missing === true && old.size === 0 };
     };
     const bad = (key: FileKey, file: string, what: string, value?: unknown): void => void (unread([key], file, `${key} is not ${what}`), file === FRONTIER_FILE && this.badValues.set(key, value));
-    const frontier = await values(FRONTIER_FILE, [...LISTS, ...TEXTS]);
+    const frontier = await values(FRONTIER_FILE, [...LISTS, ...TEXTS, 'objective']);
     this.ordersAbsent = frontier.missing;
     for (const name of LISTS) {
       const read = frontier.of(name), value = read.value; // an old list file held the list itself, as frontier.json holds it under its name
       const list = value === undefined ? undefined : asList(value);
       if (list === undefined && value !== undefined) bad(name, read.file, 'a list of {next_id, items}', value);
-      const past = Math.max(await this.historyMax(fs, name), list === undefined ? rawMax(read.raw) : 0) + 1;
+      const past = Math.max(await this.historyMax(fs, name), list === undefined && (value !== undefined || this.unreadable.has(name)) ? rawMax(read.raw) : 0) + 1; // a list the file never held (goals, in an earlier build's file) starts at 1
       held.lists[name] = list === undefined ? { next_id: past, items: [] } : { ...list, next_id: Math.max(list.next_id, past) };
     }
     for (const name of TEXTS) {
@@ -208,6 +208,12 @@ export class PartyFiles {
       const text = read.file === FRONTIER_FILE ? (typeof read.value === 'string' ? read.value : undefined) : asText(read.value); // an old text file held `{text}`
       if (text !== undefined) held[name] = text;
       else bad(name, read.file, read.file === FRONTIER_FILE ? 'a text' : 'a {text}', read.value);
+    }
+    const objective = frontier.of('objective'), was = typeof objective.value === 'string' ? objective.value : asText(objective.value); // an earlier build's objective: goal 1
+    if (was !== undefined && was.trim() !== '' && held.lists.goals.items.length === 0) {
+      const goal = held.lists.goals.next_id;
+      held.lists.goals = { next_id: goal + 1, items: [{ id: goal, text: was }] };
+      this.dirty.add('goals');
     }
     const read = await readJson('storage.json', ['storage']);
     if (read.value !== undefined) {

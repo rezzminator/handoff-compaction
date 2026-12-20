@@ -20,7 +20,7 @@ const row = (party: string, phase: string, detail: Row): Row => ({ event: 'cache
 /** The receipt line of a call whose compaction sets the length `ttl`. */
 const lasts = (ttl: CacheTtl): string => `cache_1h ${String(ttl === '1h')}: main's prompt cache lasts ${SAID[ttl]} from this compaction on.`;
 
-/** Whether main's call written by the model compacts at any size for a length waiting (`pending`, after the call's own `cache_1h`): it does while one waits, whichever call asked for it, as a call held for its missing objective or next (`callWaits`) passes its compaction to the next call. Its receipt line, the one the asking call's `cacheAsk` result gave; undefined when nothing waits. */
+/** Whether main's call written by the model compacts at any size for a length waiting (`pending`, after the call's own `cache_1h`): it does while one waits, whichever call asked for it, as a call held for its missing goals or next (`callWaits`) passes its compaction to the next call. Its receipt line, the one the asking call's `cacheAsk` result gave; undefined when nothing waits. */
 export const cacheCompacts = (pending: CacheTtl | undefined): string | undefined => (pending === undefined ? undefined : lasts(pending));
 
 /** A sub-agent's `cache_1h` answered: Claude Code takes one prompt-cache length per process (`CLAUDE_CODE_PROMPT_CACHE_TTL`), no per-agent or per-request one, so a sub-agent runs on main's. */

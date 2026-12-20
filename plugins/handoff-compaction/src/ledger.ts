@@ -281,6 +281,12 @@ export type Facts = {
   unread?: true;
 };
 
+/** The user's prompts main received after `at` (ms), each its words and when it came, oldest first, none the user pulled back (`withdrawn`); the party's mark `at` absent, none. */
+export function promptsAfter(ledger: Ledger, at: number | undefined, withdrawn?: (e: UserEntry) => boolean): { text: string; at: number }[] {
+  if (at === undefined) return [];
+  return ledger.entries.filter((e): e is UserEntry => e.kind === 'user' && e.party === 'main' && e.at > at && e.text !== '' && withdrawn?.(e) !== true).map((e) => ({ text: e.text, at: e.at }));
+}
+
 /** What the wake records for a party. Text already in a kept tail message (equal or contained) is left out. */
 export function factsFor(ledger: Ledger, party: PartyKey, opts: { keptTexts: readonly string[]; /** A ledger seq: deliveries from it on are `arrived`. */ since?: number; /** Main's reply to a prompt: its look_back entry and words; the entry is named unless the kept tail holds the words. */ replyOf?: ((e: UserEntry) => { line: number; text: string } | undefined) & { /** Whether the user pulled the prompt back before it was delivered: it is no message of the wake's. */ withdrawn?: (e: UserEntry) => boolean } }): Facts {
   const fresh = <T extends { text: string }>(e: T): boolean =>

@@ -86,7 +86,7 @@ describe('a session across a restart', () => {
       '## Files touched, newest first (R read, E edited, W written)\nE /w/edited.ts\n',
       '## Shell commands you ran, newest first\n### Run the checks\nmake check\n',
     ]) expect(woken[0]).toContain(fact);
-    expect(woken[1]).toContain('## Objective\nShip U5.');
+    expect(woken[1]).toContain('## Goals\n[1] Ship U5.');
     const state: Held = new Map(), files = {};
     const first = await begin({ state, files });
     await before(first);

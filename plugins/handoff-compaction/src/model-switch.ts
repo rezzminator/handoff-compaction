@@ -109,7 +109,7 @@ export function switchAsk(held: ModelSwitch | undefined, call: SwitchCall): (Swi
 /** The receipt line of a call whose compaction begins a switch waiting on `model`. */
 const continues = (model: string): string => `model ${model}: you continue on it from the first request after this compaction.`;
 
-/** Whether main's call written by the model compacts at any size for main's switch (`held`, after the call's own `model`): it does while a switch waits unarmed, whichever call asked for it, as a switch begins only at a compaction of main and a call held for its missing objective or next (`callWaits`) passes that compaction to the next call. Its receipt line, the one that call's `switchAsk` result gave; undefined when nothing waits. */
+/** Whether main's call written by the model compacts at any size for main's switch (`held`, after the call's own `model`): it does while a switch waits unarmed, whichever call asked for it, as a switch begins only at a compaction of main and a call held for its missing goals or next (`callWaits`) passes that compaction to the next call. Its receipt line, the one that call's `switchAsk` result gave; undefined when nothing waits. */
 export const switchCompacts = (held: ModelSwitch | undefined): string | undefined => (held?.pending !== undefined && held.pending.armed !== true ? continues(held.pending.model) : undefined);
 
 /**

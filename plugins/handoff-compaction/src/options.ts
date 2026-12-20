@@ -46,7 +46,7 @@ export const DEFAULT_IGNORE_CEILING: Size = { tokens: 250_000 };
 export const DEFAULT_KEEP_SKILLS: readonly string[] = [];
 /** Agent types whose `handoff_compaction` call compacts at any size: none, every sub-agent's call is judged by its notice point. */
 export const DEFAULT_SUBAGENT_CALL_COMPACTS: readonly string[] = [];
-/** The frontier's size, in characters of every live item, the objective and next, past which the result of a call whose lists hold no item asks for a shorter objective and next (lists.ts `sizeLines`): 1.5 times the 8,000 a whole-rewrite frontier stayed near, a design budget to tune, never a measured size. */
+/** The frontier's size, in characters of every live item, the goals and next, past which the result of a call whose lists hold no item asks for a shorter goals and next (lists.ts `sizeLines`): 1.5 times the 8,000 a whole-rewrite frontier stayed near, a design budget to tune, never a measured size. */
 export const DEFAULT_FRONTIER_WARN_CHARS = 12_000;
 /** The frontier's size in tokens past which the wake and the notices ask for a whole rewrite through frontier_rewrite (frontier-rewrite.ts `oversized`): a design budget to tune, never a measured size; 0 turns the flow off. */
 export const DEFAULT_FRONTIER_MAX_TOKENS = 25_000;
