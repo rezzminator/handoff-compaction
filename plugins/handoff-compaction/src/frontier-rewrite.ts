@@ -6,7 +6,7 @@ import { freeName, writeWhole, type Fs } from './disk';
 import { applyCall, type Applied, type ParsedCall } from './frontier';
 import { REPLACED_EMPTY, rewriteLines, type RewriteSize } from './frontier-rewrite-text';
 import { tokensOf } from './kept';
-import { frontierSize, itemLines, LISTS, num, TEXTS, type Held, type Left, type ListName } from './lists';
+import { frontierSize, itemLines, LISTS, num, plain, TEXTS, type Held, type Left, type ListName } from './lists';
 import { renderFrontier } from './goals';
 import { goalNotes, OBJECTIVE_TAKEN, waitsShown } from './goals-text';
 
@@ -21,10 +21,16 @@ export const oversized = (held: Held | undefined, limit: number): boolean => lim
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
-/** An item as a rewrite sends it: a text, or the object with its text and waits. */
-type Sent = string | { text: string; waits?: unknown };
+/** An item as a rewrite sends it: a text, or the object with its text, title and waits. */
+type Sent = string | { text: string; waits?: unknown; title?: unknown };
 
-/** A list as a rewrite sent it, as its texts: an array's texts (an entry's `text` too, kept with its waits but in goals and orders), a change's `add` texts, a single text as one item; each entry skipped is noted. A list sent as any other shape (a change that also edits or removes, a number) is undefined: kept as it was, never emptied. */
+/** `sent` with the title the list's held item of the same text (`plain`) carries, when it names none itself: an item a rewrite sends again stays named. */
+function titled(sent: Sent, held: Held['lists'][ListName]): Sent {
+  const text = typeof sent === 'string' ? sent : sent.text, title = typeof sent !== 'string' && sent.title !== undefined ? undefined : held.items.find((item) => item.title !== undefined && plain(item.text) === plain(text))?.title;
+  return title === undefined ? sent : { ...(typeof sent === 'string' ? { text } : sent), title };
+}
+
+/** A list as a rewrite sent it, as its texts: an array's texts (an entry's `text` too, kept with its title, and with its waits but in goals and orders), a change's `add` texts, a single text as one item; each entry skipped is noted. A list sent as any other shape (a change that also edits or removes, a number) is undefined: kept as it was, never emptied. */
 function rewriteTexts(name: ListName, sent: unknown, notes: string[]): Sent[] | undefined {
   if (sent === undefined) return [];
   if (typeof sent === 'string') return sent.trim() === '' ? [] : [sent];
@@ -32,7 +38,7 @@ function rewriteTexts(name: ListName, sent: unknown, notes: string[]): Sent[] | 
   const entries = Array.isArray(sent) ? sent : onlyAdd ? (sent as { add: unknown[] }).add : undefined;
   if (entries === undefined) return (notes.push(`${name} must be an array of texts: it is kept as it was.`), undefined);
   if (!Array.isArray(sent)) notes.push(`${name} was sent as changes: its add texts are the whole list now.`);
-  const texts = entries.map((entry): Sent | undefined => (typeof entry === 'string' ? unnumbered(entry) : isObject(entry) && typeof entry.text === 'string' ? (name === 'goals' || name === 'orders' ? unnumbered(entry.text) : { ...entry, text: unnumbered(entry.text) }) : undefined));
+  const texts = entries.map((entry): Sent | undefined => (typeof entry === 'string' ? unnumbered(entry) : isObject(entry) && typeof entry.text === 'string' ? (name === 'goals' ? unnumbered(entry.text) : name === 'orders' ? { text: unnumbered(entry.text), ...(entry.title === undefined ? {} : { title: entry.title }) } : { ...entry, text: unnumbered(entry.text) }) : undefined));
   const skipped = texts.filter((t) => t === undefined).length;
   if (skipped > 0) notes.push(`${name}: ${skipped} ${skipped === 1 ? 'entry that is' : 'entries that are'} no text skipped.`);
   return texts.filter((t): t is Sent => t !== undefined && (typeof t === 'string' ? t : t.text).trim() !== '');
@@ -59,7 +65,7 @@ export function rewriteApply(held: Held, call: ParsedCall, now?: number): Applie
       if (name === 'goals' && objective.length > 0) (lists.goals = { add: objective }), (goalsKept = true);
       continue;
     }
-    const live = held.lists[name].items.map((item) => item.id), sent = rewriteTexts(name, call.lists[name], notes);
+    const live = held.lists[name].items.map((item) => item.id), sent = rewriteTexts(name, call.lists[name], notes)?.map((item) => titled(item, held.lists[name]));
     if (name === 'goals' && sent === undefined && objective.length > 0) (lists.goals = { add: objective }), (goalsKept = true);
     const texts = name === 'goals' && sent !== undefined ? [...sent, ...objective] : sent;
     if (texts !== undefined && live.length + texts.length > 0) lists[name] = name === 'goals' ? { add: texts } : { remove: live, add: texts }; // a goal leaves no list by remove: goals is emptied below

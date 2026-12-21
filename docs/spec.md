@@ -282,6 +282,16 @@ stays.
   result closes with `(no result given)`).
 - In `remaining`, an `add` or `edit` entry may carry `"waits"`: an agent's id or
   name, or `user` ([The wake](#the-wake) prints its live state).
+- An `add` or `edit` entry of any list may carry `"title"`, two or three words
+  naming the item for the person reading the call's row; it is kept with the
+  item on disk, on one line, without a closing colon or period, cut at 32
+  characters (`titleOf`, `TITLE_MAX_CHARS`, `lists.ts`). An edit that sends
+  none keeps it, one that sends it blank clears it, and an edit of the title
+  alone leaves the item's round as it was; a title that is no text is ignored
+  with a note. No text the plugin hands a model (wake, result, fork prompt)
+  carries a title. A `frontier_rewrite` item may be `{"title", "text"}`, and an
+  item sent again with the text it had (compared without case and spacing)
+  keeps the title it had. A plain text is still read as an item with no title.
 - A call that still sends `objective`, a text no schema names now, is taken
   and never refused: with no open goal it adds one, with one it edits that
   goal, with several it adds one; one note says which.
@@ -599,105 +609,109 @@ copy is then the one instance on screen and draws as Claude Code draws it.
 
 A `handoff_compaction` call's own row is drawn the same way (`callRow`,
 `callResultRow`, `call-row.ts`). Outside the expanded view the call's row draws
-what the call did in place of its raw arguments, and the result block under it
-draws nothing. The block draws every part of the frontier on every call,
-changed or not, empty or not (`statLines`, `callStats`):
+what the call did in place of its raw arguments, as an index, and the result
+block under it draws nothing (`statLines`, `callStats`). What Claude Code
+measured of the call's request is kept per call in the session's `$.state`
+(`calls`), so a plugin reload draws the row the same.
 
 ```text
 ● handoff_compaction  frontier updated · nothing compacts, the context is still small
-  ⎿    orders     0
-     ▸ goals      1
-       decisions  0
-     ▸ done       1    +1 [1]
-       remaining  0
-       blocked    0
-     ▸ findings   1    +1 [1]
-       next       set
-       storage    1 file: notes.md  +notes.md
-       load_files none
-       model      unchanged
-       cache      unchanged
-       skills     drops 1: dataviz  ·  carries 0
-       wrote      221 chars of arguments · its request wrote 208 tokens
-       frontier   70 chars · 2 items
-       context    73k at the call
-```
-
-A list's line that holds or changed an item is a button (`▸`): a click opens
-the list's items under it (`▾`), each by its number in a column of its own,
-so a long text wraps under its own first word: an added one green `+`, an
-edited one yellow `~` with its change on one line under it (the words it lost
-red, the words it gained green, between the nearest unchanged words), a
-removed or closed one red `-` with the text it had, dim, and a second click
-folds it. The items are held with the call's measures for the newest 20
-calls; an older call, or one made before a plugin reload, draws what its
-arguments and its result name, a removed or edited item's old text cut at
-80 characters, and says its other items are not known. Which lists are
-open is held in memory, so a reload or a restart folds them.
-
-and a call that leaves the frontier as it was:
-
-```text
-● handoff_compaction  frontier updated · nothing compacts, the context is still small
-  ⎿    orders     0
-     ▸ goals      1
-       decisions  0
-     ▸ done       1
-       remaining  0
-       blocked    0
-     ▸ findings   1
-       next       replaced
-       storage    1 file: notes.md
-       load_files none
-       model      unchanged
-       cache      unchanged
-       skills     drops 1: dataviz  ·  carries 0
-       wrote      15 chars of arguments · its request wrote 62 tokens
-       frontier   61 chars · 2 items
-       context    74k at the call
+  ⎿    next       ~ Start step 1: batch the inserts in `importer/loader.py`, then run `pytest tests/test_loader.py -q`.
+     ────────────────────────────────────────────────────────────────
+     ▸ orders     1    Push and tests
+     ▸ goals      1    Speed up the shop's CSV importer
+     ▸ decisions  1    + Batch size
+     ▸ done       2    Baseline measured · Hotspots profiled
+     ▾ remaining  3    - Stream parsing
+        ▌ 1  Batch inserts     Rewrite the row insert loop in `importer/loader.py` to use `executemany` in…
+        ▌ 2  Stream parsing    Replace `csv.DictReader` plus `list()` in `importer/reader.py` with a gener…
+        ▌ 3  Add benchmark     Create `tests/bench/test_import_speed.py` that imports the 200k-row fixture…
+        ╭──────────────────────────────────────────────────────────────────────────────────────────────╮
+        │ 4  Review with user                                                                          │
+        │ ⧖ waits on user                                                                              │
+        │ Show the timing table and the diff of importer/loader.py and importer/reader.py to the user  │
+        │ · wait for their answer on whether to commit                                                 │
+        │ · do not push                                                                                │
+        ╰──────────────────────────────────────────────────────────────────────────────────────────────╯
+        open all 4
+     ▸ findings   3    ~ Insert cost
+       empty      blocked
+     ────────────────────────────────────────────────────────────────
+       with       storage 1 file · reply 550 chars, the final message below
+       size       frontier 1,594 chars in 11 items · call 1,082 chars, 1,494 tokens · context 58k
 ```
 
 A call that compacts has the same block under the head `frontier stored ·
-compacts {when}`.
+compacts {when}`. The head line reads `writing the frontier` while the call
+runs; `frontier stored · compacts {when}` with the receipt's own words for
+when; `frontier updated · nothing compacts, the context is still small`; and
+`· without {goals|next}` when the receipt names one missing.
 
-- The head line: `writing the frontier` while the call runs; `frontier stored ·
-  compacts {when}` with the receipt's own words for when; `frontier updated ·
-  nothing compacts, the context is still small`; and `· without {goals|next}`
-  when the receipt names one missing.
-- The seven lists `orders`, `goals`, `decisions`, `done`, `remaining`,
-  `blocked`, `findings` come first, in that order, each with the number of items it holds
-  (a dim `0` when empty), then its changes when the call made any: `+` added
-  (green), `~` edited (yellow), `-` removed (red), each with its count and item
-  numbers; a closed goal is a removed one, and `goals` reads `missing` (red)
-  when the receipt names it missing.
-- `next` reads `set`, `replaced`, `unchanged` (dim) or `missing` (red, when
-  the receipt names it missing).
-- `storage` reads `none` (dim) or `{n} file(s): {names}`, followed by `+name`
-  stored, `~name` described, `-name` no longer listed, and `not reported`
-  (dim) for a result written by a build before the storage line. `load_files`
-  reads `none` (dim) or `{n} read in at the install`. `reply`, after
-  `load_files`, is drawn only when the call sent it, as its length and
-  `delivered as the final message below` (dim), never its text. What Claude
-  Code measured of the call's request is kept per call in the session's
-  `$.state` (`calls`), so a plugin reload draws the row the same.
-- `model` and `cache` are drawn on every call: `unchanged` (dim) when the call
-  sent none; else the model name or the length (`1 hour`, `5 minutes`), green
-  with when it begins (`from the first request after this compaction`, `from
-  this compaction on`), yellow with `waits for main's next compaction` for a
-  result written by a build before such a call compacted at any size, `{value}
-  not taken` (red) with why for a name its trial did not answer or a `true`
-  under a forced 5-minute cache, and dim for one already so or ignored.
-- `skills` names, as of the call, the loaded skills the party's coming wake
-  drops (red: listed as not carried) and those it carries whole, split by the
-  wake's own rule (`skillSplit`, carry.ts), a skill this call's `keep_skills`
-  carries marked `(keep_skills)`; `none loaded` (dim) when the party
-  loaded none, and `not known` (dim) for a call this process did not answer (a
-  plugin reload, a resumed chat).
-- `wrote` is the characters of the call's arguments as JSON, plus the output
-  tokens of the request that made the call when Claude Code reported them;
-  `frontier` is `{n} chars · {m} items`; `context` is that request's context
-  reading. The two token figures are Claude Code's readings for the request
-  (`turn.step` usage), never estimates, and are absent until the step reports.
+The block has three parts with a dim line between them (64 characters, cut at
+the surface's width):
+
+1. `next`: the next step's text as the frontier holds it after the call, up to
+   three rows: the text the call sent, marked green `+` when it is the first
+   and yellow `~` when it replaced one, unmarked when it equals the one held;
+   the text the frontier kept when the call sent none (read from the result's
+   `next kept:` line); red `missing` when the frontier holds none.
+2. One line for each list that holds or changed an item, a toggle (`▸`, opened
+   `▾`): the list's name, how many items it holds, then by name what the call
+   added (green `+`), edited (yellow `~`) and removed or closed (red `-`); a
+   list the call left alone draws dim the names of the items it holds. A name
+   is the item's title; for an untitled item the label its text opens with (one
+   to four words before a colon and a space, `labelOf`, `item-page.ts`), for a
+   goal its own text cut at a title's length, else its number as `[n]`. Names
+   are drawn up to 56 characters per kind of change, at least one, then `+N
+   more`. Lists that hold nothing and did not change share one dim line `empty`
+   naming them; a list the frontier lacks (goals on a first call without one)
+   draws red `missing`.
+3. `with`: only what the call brings, ` · ` between: the storage's file count
+   with the files it stored (green `+name`), described (yellow `~name`) and
+   unlisted (red `-name`); `loads N files`; the skills its wake drops (red) and
+   carries, one the call's keep_skills carries marked `(keep_skills)`; `reply N
+   chars, the final message below`; the model and the prompt-cache length when
+   the call sent one (changes green with when, one that waits yellow, one not
+   taken red with why, already so or ignored dim). The line is absent when the
+   call brings none of them. Then `size`, always: `frontier N chars in N items
+   · call N chars, N tokens · context Nk`, the tokens and the context absent
+   until Claude Code reports them.
+
+A click on a list's line opens its index under it: one row an item
+(`indexRow`), a toggle holding a bar `▌` in the change's colour (dim for an
+item the call left alone), the item's number and its name in a column as wide
+as the list's widest name; beside it, cut at the surface's width, who a step
+waits on (`⧖ user`) and the start of its text, dim. An untitled item's row
+holds its opening words (up to 28 characters, whole words) in the name's
+place. A removed or closed item stays in the index, dim, with a red bar.
+
+A click on an item's row opens its card (`card`): a round-bordered box in the
+change's colour (dim border for an untouched item), at most 100 columns wide
+and narrower where the surface is; its head, a toggle that closes it, holds
+the number, the name and what the call did in a word (`added`, `edited`,
+`removed`, a goal `closed`); then who a step waits on; then its whole text set
+as rows by `pageOf` (`item-page.ts`): a line break in the text is a row break,
+each clause after a semicolon is a bullet row (`· `), a period before a
+capital, a quote or a code span ends a row, nothing inside brackets, a code
+span or double quotes splits, and no word is changed (only the separator a row
+break replaces and a code span's backticks leave); code spans are coloured.
+Under an edited item's text its change stays on one line (words lost red, an
+arrow, words gained green, between the nearest unchanged words). A removed
+item's card is dim.
+
+Under an index of two or more items the line `open all N` turns every item of
+the list over (opened ones closed, closed ones opened; it then reads `close
+all N`).
+
+The items are held with the call's measures for the newest 20 calls; an older
+call, or one made before a plugin reload, draws what its arguments and its
+result name (an added item with the title and waits it was sent with, a
+removed or edited item's old text cut at 80 characters) and says its other
+items are not known. Which folds are open is held in memory, so a reload or a
+restart folds them. Fold keys: a list's
+`handoff-compaction:call:{call key}:{list}` (`foldKey`), an item's the same
+plus `:{item number}` (`itemKey`), the turn-over's plus `:all` (`allKey`).
+
 - A call that failed, errored or was interrupted, the expanded view, and every
   other tool keep Claude Code's own drawing. The stored result the model reads
   is unchanged.
@@ -872,10 +886,10 @@ text the model wrote whole, flat: `## Goals` with one `[id] {text}` line per ope
 goal, then `## Remaining`, `## Blocked`, `## Decisions`, `## Findings` and
 `## Done`, then `## Next`.
 Each list's live items show one per line as `[n] text`, and an empty list is left out. A remaining step that waits is followed by
-` (waits on {name}: {state})`, its state the agent's status in the agent list
+`(waits on {name}: {state})`, its state the agent's status in the agent list
 the wake builds (`running`, `completed`, …), `gone, not in the agent list`
 when the list holds no agent of that id or name, or `state unknown, the agent
-list could not be read`; one waiting on `user` by ` (waiting on the user)`; a
+list could not be read`; one waiting on `user` by `(waiting on the user)`; a
 mechanical wake after an error lists no agents, and shows the waits alone. An item of
 any list, an order included, ends with `[N rounds unchanged]` (` [1 round
 unchanged]`) once N compactions were installed since it was added or last

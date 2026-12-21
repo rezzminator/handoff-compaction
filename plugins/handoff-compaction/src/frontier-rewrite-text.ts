@@ -3,7 +3,7 @@
 // and field descriptions. Wording only, no logic: a bench tunes the flow by editing this one file.
 
 import type { ListName } from './lists';
-import { REWRITE_WAITS } from './goals-text';
+import { REWRITE_TITLE, REWRITE_WAITS } from './goals-text';
 
 /** The tool's name as registered; the model sees `mcp__handoff-compaction__frontier_rewrite`. */
 export const REWRITE_TOOL = 'frontier_rewrite';
@@ -59,7 +59,7 @@ export const REPLACED_EMPTY = 'The replaced frontier held nothing.';
 export const REWRITE_NOTICE_ARGS = 'with your whole frontier rewritten from scratch: goals, next and every list as plain arrays of texts, nothing that is still needed left out';
 
 export const REWRITE_TOOL_DESCRIPTION =
-  'Only when a notice says your frontier is over-sized: rewrites your whole frontier from scratch, as that compaction\'s call in place of handoff_compaction. It compacts, stores and ends your turn exactly as handoff_compaction does (reply, load_files, keep_skills, model, cache_1h and storage work the same). goals, next and each list are sent whole: they replace what the frontier held, and a list you leave out or send empty is empty afterwards. Lose no item still needed: merge duplicates, drop what is lifted or wrong, sort each list. Texts carry no item number: the plugin numbers them. The frontier you replace is saved whole, every item under its old number, in a file the result and the next wake name.' + REWRITE_WAITS;
+  'Only when a notice says your frontier is over-sized: rewrites your whole frontier from scratch, as that compaction\'s call in place of handoff_compaction. It compacts, stores and ends your turn exactly as handoff_compaction does (reply, load_files, keep_skills, model, cache_1h and storage work the same). goals, next and each list are sent whole: they replace what the frontier held, and a list you leave out or send empty is empty afterwards. Lose no item still needed: merge duplicates, drop what is lifted or wrong, sort each list. Texts carry no item number: the plugin numbers them. The frontier you replace is saved whole, every item under its old number, in a file the result and the next wake name.' + REWRITE_WAITS + REWRITE_TITLE;
 
 /** What each list holds, sent whole: one field description each. */
 export const REWRITE_LIST_DESCRIPTION: Record<Exclude<ListName, 'goals'>, string> = {

@@ -1,14 +1,15 @@
 // A handoff_compaction call as the transcript draws it. Outside the expanded view the call's row draws what the call did
-// in place of its raw arguments and result: every list with what it holds and its changes by item number, a list's line a toggle a click opens to its items' texts, both texts,
-// the storage, the load files, the reply's length when sent, the model and the prompt-cache length it changes, the skills its wake drops and carries, what it wrote, the frontier's size, the done items its wake shows and names elsewhere, and whether it compacts, changed by the call or not.
-// The expanded view (ctrl+o, --verbose, an export) and the stored result, the one the model reads,
+// in place of its raw arguments and result, as an index a person reads at a glance: the next step, each list with what it holds and what changed by name,
+// a list's line a toggle a click opens to one row an item, an item's row a toggle that opens its card with its whole text set as rows;
+// then what comes with the call and its sizes. The expanded view (ctrl+o, --verbose, an export) and the stored result, the one the model reads,
 // keep every character. Pure: the row's props arrive as plain data and the tree leaves as plain data.
 
 import { SUBAGENT_CACHE } from './cache-ttl';
 import type { SkillNames } from './carry';
 import { FORWARD_TOOL } from './frontier-schema';
 import { REWRITE_TOOL } from './frontier-rewrite-text';
-import { LEFT_SHOWN_CHARS, LISTS, num, TEXTS, type Held, type ListName, type TextName } from './lists';
+import { labelOf, pageOf, type Para } from './item-page';
+import { LEFT_SHOWN_CHARS, LISTS, num, TEXTS, titleOf, type Held, type ListName, type TextName } from './lists';
 import { k } from './nudge';
 import { rowKey, type RowNode } from './wake-row';
 
@@ -18,14 +19,14 @@ export type CallProps = { tool: string; input?: unknown; output?: unknown; isRun
 /** What Claude Code measured of the request that made a call (`turn.step` usage): the tokens it wrote, and the context with them; and the skills the party's wake drops and carries as of the call (carry.ts `skillsNamed`). */
 export type CallMeasure = { output?: number; context?: number; skills?: SkillNames; /** Each list's items as the call left them (`callItems`): what a list's opened line draws. */ items?: CallItems };
 
-/** Each list's items by number: those a call left held, and those it removed or closed; `was`: the text of one whose text the call changed, before it. */
-export type CallItems = Partial<Record<ListName, { id: number; text: string; was?: string }[]>>;
+/** Each list's items by number: those a call left held, and those it removed or closed, each with its title and who it waits on; `was`: the text of one whose text the call changed, before it. */
+export type CallItems = Partial<Record<ListName, { id: number; text: string; was?: string; title?: string; waits?: string }[]>>;
 
 /** Each list's items as a call left them, an edited one with the text it had, and the items it removed or closed, whose whole texts neither its arguments nor its result carry; `before`: the lists the call changed, empty for a rewrite, which numbers every item anew. */
 export const callItems = (before: Held['lists'], after: Held['lists']): CallItems =>
   Object.fromEntries(LISTS.map((name) => {
-    const was = new Map(before[name].items.map((b) => [b.id, b.text])), now = after[name].items.map(({ id, text }) => ({ id, text, ...(was.has(id) && was.get(id) !== text ? { was: was.get(id)! } : {}) }));
-    return [name, [...now, ...before[name].items.filter((b) => !now.some((a) => a.id === b.id)).map(({ id, text }) => ({ id, text }))].sort((a, b) => a.id - b.id)];
+    const was = new Map(before[name].items.map((b) => [b.id, b.text])), named = ({ id, text, title, waits }: Held['lists'][ListName]['items'][number]) => ({ id, text, ...(title === undefined ? {} : { title }), ...(waits === undefined ? {} : { waits }) }), now = after[name].items.map((item) => ({ ...named(item), ...(was.has(item.id) && was.get(item.id) !== item.text ? { was: was.get(item.id)! } : {}) }));
+    return [name, [...now, ...before[name].items.filter((b) => !now.some((a) => a.id === b.id)).map(named)].sort((a, b) => a.id - b.id)];
   }));
 
 /** The marks a fold's toggle opens with: closed, then open. */
@@ -34,12 +35,8 @@ export const FOLD_MARK = { closed: '▸ ', open: '▾ ' } as const;
 /** The key a list's fold is opened by, and its toggle's address: the call's key and the list. */
 export const foldKey = (input: unknown, list: ListName): string => `handoff-compaction:call:${callKey(input)}:${list}`;
 
-/** A fold's toggle: its cells as one pressable, keyed by what it folds (`foldKey`), the mark saying whether it is open. */
-const foldToggle = (key: string, open: boolean, cells: RowNode[]): RowNode =>
-  ({ type: 'Button', props: { key, plain: true }, children: [{ type: 'Text', props: { dimColor: true }, children: [open ? FOLD_MARK.open : FOLD_MARK.closed] }, ...cells] });
-
 /**
- * A row's tree as the surface draws it: each fold's toggle made the surface's `Button`, whose press opens or closes that fold in `opened`
+ * A row's tree as the surface draws it: each toggle (a list's line, an item's row, the line that turns a list's items over) made the surface's `Button`, whose press opens or closes its key in `opened`
  * and calls `redraw`; every other node as it is.
  */
 export function withToggles<T>(node: RowNode | undefined, Button: (props: { key: string; plain: true; children: (T | string)[]; onPress: () => void }) => T, opened: Set<string>, redraw: () => void): T | undefined {
@@ -63,6 +60,8 @@ export type CallStats = {
   lists: Partial<Record<ListName, ListChange>>; texts: Partial<Record<TextName, 'set' | 'replaced'>>;
   storage: { stored: string[]; described: string[]; unlisted: string[]; held?: string[] };
   sizes?: { chars: string; items: string }; held?: Record<ListName, number>;
+  /** The next step the call left as it was, as the result's `next kept:` line carries it. */
+  next?: string;
   model?: CallSetting; cache?: CallSetting;
 };
 
@@ -101,6 +100,7 @@ export function callStats(result: string): CallStats | undefined {
   const change = (name: string): ListChange | undefined => (isList(name) ? (stats.lists[name] ??= { added: [], edited: [], removed: [], was: {} }) : undefined);
   for (const line of lines) {
     const setting = settingOf(line); if (setting !== undefined) { stats[setting.key] = setting.setting; continue; }
+    if (line.startsWith('next kept: ')) { stats.next = line.slice(11); continue; }
     const list = /^(Added to|Edited in|Removed from) (\w+): (.*)$/.exec(line), text = /^(\w+) (set|replaced)$/.exec(line), size = /^Frontier: ([\d,]+) characters in (\d+) items(?: \((.+)\))?$/.exec(line), store = /^Storage: (?:none|\d+ files? \((.*)\))$/.exec(line);
     const closed = /^Closed goal \[(\d+)\](?:: (.*)\. Remove or edit every item only it needed)?/.exec(line); if (closed !== null) { const goals = change('goals')!; goals.removed.push(Number(closed[1])); if (closed[2] !== undefined) goals.was[Number(closed[1])] = closed[2]; continue; }
     if (list !== null) {
@@ -119,23 +119,38 @@ export function callStats(result: string): CallStats | undefined {
 }
 
 const DIM = { dimColor: true }, LABEL_WIDTH = 11, COUNT_WIDTH = 3, GUTTER = '  ';
+/** A row that never wraps: cut at the surface's width with an ellipsis. */
+const ONE_ROW = { wrap: 'truncate-end' } as const;
 const text = (value: string, props: RowNode['props'] = {}): RowNode => ({ type: 'Text', props, children: [value] });
-/** One line of the block under the row: a dim label column, then its cells two spaces apart. */
-const line = (label: string, ...cells: (RowNode | undefined)[]): RowNode => ({ type: 'Text', props: {}, children: [text(label.padEnd(LABEL_WIDTH), DIM), ...cells.filter((c) => c !== undefined).flatMap((c, i) => (i === 0 ? [c] : ['  ', c]))] });
-const marked = (mark: string, numbers: number[], color: string): RowNode | undefined => (numbers.length === 0 ? undefined : text(`${mark}${numbers.length} ${numbers.map((n) => `[${n}]`).join(' ')}`, { color }));
-const named = (mark: string, names: string[], color: string): RowNode | undefined => (names.length === 0 ? undefined : text(names.map((n) => `${mark}${n}`).join(' '), { color }));
-
-/** A cell that says a part holds nothing or did not change. */
 const quiet = (value: string): RowNode => text(value, DIM);
-/** What a part holds, before its changes: padded to the count column when changes follow, dim when it holds nothing. */
-const holds = (count: number | undefined, changes: (RowNode | undefined)[]): RowNode | undefined => (count === undefined ? undefined : text(changes.some((c) => c !== undefined) ? String(count).padEnd(COUNT_WIDTH) : String(count), count === 0 ? DIM : {}));
+/** Cells on one line, `between` each two; an undefined cell leaves no gap. */
+const joined = (cells: (RowNode | undefined)[], between: RowNode | string): (RowNode | string)[] => cells.filter((c) => c !== undefined).flatMap((c, i) => (i === 0 ? [c] : [between, c]));
+/** The line drawn between the row's parts: the next step, the lists, what comes with the call; RULE_CHARS wide, cut at the surface's width. */
+const RULE_CHARS = 64;
+const RULE: RowNode = text('─'.repeat(RULE_CHARS), { dimColor: true, ...ONE_ROW });
+/** A line of the block that is no toggle: its dim label where a toggle's label stands, then its cells, wrapping under their own first word. */
+const labelled = (label: string, cells: (RowNode | string)[]): RowNode => ({ type: 'Box', props: { flexDirection: 'row' }, children: [{ type: 'Box', props: { flexShrink: 0 }, children: [quiet(`${GUTTER}${label.padEnd(LABEL_WIDTH)}`)] }, { type: 'Text', props: {}, children: cells }] });
 
-/** An item as a list's opened line draws it; `mark`, where its number does not say what the call did to it; `was`, the text an edited one had. */
-type Shown = { id?: number; text: string; mark?: '+' | '~' | '-'; was?: string };
+/** An item as a list's opened line draws it; `mark`, what the call did to it; `was`, the text an edited one had. */
+type Mark = '+' | '~' | '-';
+type Shown = { id?: number; text: string; mark?: Mark; was?: string; title?: string; waits?: string };
 const MARK_COLOR = { '+': 'success', '~': 'warning', '-': 'error' } as const;
 const NOT_HELD = `its other items are not known, and a removed or edited item's old text is cut at ${LEFT_SHOWN_CHARS} characters: the call came before a plugin reload or a resume`;
 /** How much of an edit's line is drawn: the unchanged words either side of the change, and each side of the change itself. */
 const CHANGE_CONTEXT = 20, CHANGE_PART = 40;
+/** The characters of names a list's folded line draws for one kind of change, or for the items it holds, before `+N more`; and of an item's text its index row carries, more than the widest surface shows. */
+const NAMES_CHARS = 56, SNIPPET_CHARS = 240;
+/** The characters of an untitled item's opening words its index row's toggle holds. */
+const LEAD_CHARS = 28;
+/** An opened item's card: as wide as a line reads well, narrower where the surface is. */
+const CARD_WIDTH = 100;
+
+/** An item's name and the text under it: its title; else the label its text opens with, the text going on after it (item-page.ts `labelOf`); else none. */
+function namedItem(item: Shown): { title?: string; body: string } {
+  if (item.title !== undefined) return { title: item.title, body: item.text };
+  const label = labelOf(item.text);
+  return label === undefined ? { body: item.text } : { title: label.title, body: label.rest };
+}
 
 /** An edited item's change on one line: the words it lost (red), an arrow, the words it gained (green), between the nearest unchanged words (dim); undefined when the texts differ in nothing. Words are compared from both ends, so one changed stretch is drawn, cut where it is long. */
 function changeLine(was: string, now: string): RowNode | undefined {
@@ -149,76 +164,135 @@ function changeLine(was: string, now: string): RowNode | undefined {
   return { type: 'Text', props: {}, children: cells.filter((c) => c.children![0] !== '') };
 }
 
-/** One item of an opened list: its mark and number in a column of their own (`width`: the list's widest number), so a long text wraps under its own first word; a removed one's text dim, an edited one's change on a line under it (`changeLine`). */
-function itemRow(item: Shown, mark: Shown['mark'], width: number): RowNode {
-  const change = mark === '~' && item.was !== undefined ? changeLine(item.was, item.text) : undefined;
+/** The names of `items` on a folded line: each one's title, for one with none its number as `[n]`, or `whole` its text cut at a title's length (a goal is its own name), or nothing when `untitled` is undefined; ` · ` between, as many as NAMES_CHARS take and at least one, then `+N more`. */
+function names(items: Shown[], untitled: 'number' | 'whole' | undefined): string {
+  const all = items.map((item) => namedItem(item).title ?? (untitled === 'whole' && item.text !== '' ? titleOf(item.text) : untitled === undefined || item.id === undefined ? undefined : `[${item.id}]`)).filter((n): n is string => n !== undefined), shown: string[] = [];
+  for (const n of all) { if (shown.length > 0 && [...shown, n].join(' · ').length > NAMES_CHARS) break; shown.push(n); }
+  const more = items.length - shown.length;
+  return shown.length === 0 ? '' : `${shown.join(' · ')}${more > 0 ? ` · +${more} more` : ''}`;
+}
+
+/** An untitled item's opening words, the part of its index row that is its toggle: whole words up to LEAD_CHARS, and the text after them. */
+function lead(body: string): { lead: string; rest: string } {
+  if (body.length <= LEAD_CHARS) return { lead: body, rest: '' };
+  const at = body.lastIndexOf(' ', LEAD_CHARS), cut = at < LEAD_CHARS / 2 ? LEAD_CHARS : at;
+  return { lead: body.slice(0, cut), rest: body.slice(cut) };
+}
+
+/** An item of an opened list on one row of its index: a toggle that opens it, holding a bar in its change's colour (dim for one the call left alone), its number and its name in a column as wide as the list's widest (`titleWidth`), an untitled one's opening words in the name's place; then who a step waits on and the start of its text, cut at the surface's width (a toggle's own text wraps, so the cut part stands beside it). */
+function indexRow(item: Shown, key: string, numberWidth: number, titleWidth: number): RowNode {
+  const { title, body } = namedItem(item), gone = item.mark === '-', flat = body.replace(/\s+/g, ' ').trim(), opening = title === undefined ? lead(flat) : { lead: title.padEnd(titleWidth), rest: flat };
   return { type: 'Box', props: { flexDirection: 'row' }, children: [
-    { type: 'Box', props: { flexShrink: 0 }, children: [text(`${mark ?? ' '} ${(item.id === undefined ? '' : `[${item.id}]`).padEnd(width)} `, mark === undefined ? DIM : { color: MARK_COLOR[mark] })] },
-    { type: 'Box', props: { flexDirection: 'column' }, children: [text(item.text, mark === '-' ? DIM : {}), ...(change === undefined ? [] : [change])] },
+    { type: 'Box', props: { flexShrink: 0 }, children: [{ type: 'Button', props: { key, plain: true }, children: [text('▌', item.mark === undefined ? DIM : { color: MARK_COLOR[item.mark] }), text(` ${(item.id === undefined ? '' : String(item.id)).padStart(numberWidth)}  `, DIM), text(opening.lead, gone ? DIM : title === undefined ? {} : { bold: true })] }] },
+    ...(opening.rest === '' && item.waits === undefined ? [] : [{ type: 'Text' as const, props: ONE_ROW, children: [title === undefined ? '' : '  ', ...(item.waits === undefined ? [] : [text(`${title === undefined ? ' ' : ''}⧖ ${item.waits}  `, { color: 'warning' })]), text(opening.rest.slice(0, SNIPPET_CHARS), title !== undefined || gone ? DIM : {})] }]),
   ] };
 }
 
-/** A list's items as the call's own arguments and result name them, for a call whose items this process no longer holds: those it added, by the result's numbers when they pair up, those it edited with the text the result says each had, and those it removed or closed with the text the result shows. A rewrite's whole list is numbered from 1. */
+/** An opened item, a card bordered in its change's colour (dim for one the call left alone): its head a toggle that closes it, with its number, name and what the call did to it in a word; who a step waits on; its text set as rows (item-page.ts `pageOf`), a code span coloured; under an edited one its change (`changeLine`). A removed one is dim. */
+function card(item: Shown, key: string, list: ListName): RowNode {
+  const { title, body } = namedItem(item), gone = item.mark === '-', did = item.mark === undefined ? undefined : item.mark === '+' ? 'added' : item.mark === '~' ? 'edited' : list === 'goals' ? 'closed' : 'removed';
+  const change = item.mark === '~' && item.was !== undefined ? changeLine(item.was, item.text) : undefined;
+  const para = (p: Para): RowNode => {
+    const spans: RowNode = { type: 'Text', props: gone ? DIM : {}, children: p.spans.map((s) => (s.code === true && !gone ? text(s.text, { color: 'suggestion' }) : s.text)) };
+    return p.bullet ? { type: 'Box', props: { flexDirection: 'row' }, children: [{ type: 'Box', props: { flexShrink: 0 }, children: [quiet('· ')] }, spans] } : spans;
+  };
+  return { type: 'Box', props: { flexDirection: 'row' }, children: [{ type: 'Box', props: { flexDirection: 'column', borderStyle: 'round', paddingX: 1, width: CARD_WIDTH, flexShrink: 1, ...(item.mark === undefined ? { borderDimColor: true } : { borderColor: MARK_COLOR[item.mark] }) }, children: [
+    { type: 'Button', props: { key, plain: true }, children: [{ type: 'Text', props: ONE_ROW, children: joined([item.id === undefined ? undefined : quiet(String(item.id)), title === undefined ? undefined : text(title, gone ? DIM : { bold: true }), did === undefined ? undefined : text(did, { color: MARK_COLOR[item.mark!] }), item.id === undefined && title === undefined && did === undefined ? quiet('item') : undefined], '  ') }] },
+    ...(item.waits === undefined ? [] : [text(`⧖ waits on ${item.waits}`, { color: 'warning' })]),
+    ...pageOf(body).map(para),
+    ...(change === undefined ? [] : [change]),
+  ] }] };
+}
+
+/** A list's items as the call's own arguments and result name them, for a call whose items this process no longer holds: those it added, by the result's numbers when they pair up, with the title and waits each was sent with, those it edited with the text the result says each had, and those it removed or closed with the text the result shows. A rewrite's whole list is numbered from 1. */
 function sentItems(change: ListChange | undefined, sent: unknown): Shown[] {
   const textOf = (v: unknown): string | undefined => (typeof v === 'string' ? v : typeof v === 'object' && v !== null && typeof (v as { text?: unknown }).text === 'string' ? (v as { text: string }).text : undefined);
-  if (Array.isArray(sent)) return sent.map((v, i) => ({ id: i + 1, text: textOf(v) ?? '' }));
+  const extras = (v: unknown): Pick<Shown, 'title' | 'waits'> => { const o = (typeof v === 'object' && v !== null ? v : {}) as { title?: unknown; waits?: unknown }, title = titleOf(o.title); return { ...(title === undefined ? {} : { title }), ...(typeof o.waits === 'string' && o.waits.trim() !== '' ? { waits: o.waits.trim() } : {}) }; };
+  if (Array.isArray(sent)) return sent.map((v, i) => ({ id: i + 1, text: textOf(v) ?? '', ...extras(v) }));
   const s = (typeof sent === 'object' && sent !== null ? sent : {}) as { add?: unknown; edit?: unknown }, add = Array.isArray(s.add) ? s.add : [], edit = Array.isArray(s.edit) ? s.edit : [], numbers = change?.added ?? [];
   return [
-    ...add.map((v, i): Shown => ({ ...(numbers.length === add.length ? { id: numbers[i]! } : {}), text: textOf(v) ?? '', mark: '+' })),
-    ...edit.flatMap((v): Shown[] => { const id = (v as { id?: unknown } | null)?.id, t = textOf(v); return typeof id === 'number' && t !== undefined && change?.edited.includes(id) === true ? [{ id, text: t, mark: '~', ...(change.was[id] === undefined ? {} : { was: change.was[id] }) }] : []; }),
+    ...add.map((v, i): Shown => ({ ...(numbers.length === add.length ? { id: numbers[i]! } : {}), text: textOf(v) ?? '', mark: '+', ...extras(v) })),
+    ...edit.flatMap((v): Shown[] => { const id = (v as { id?: unknown } | null)?.id, t = textOf(v); return typeof id === 'number' && t !== undefined && change?.edited.includes(id) === true ? [{ id, text: t, mark: '~', ...(change.was[id] === undefined ? {} : { was: change.was[id] }), ...extras(v) }] : []; }),
     ...(change?.removed ?? []).map((id): Shown => ({ id, text: change?.was[id] ?? '', mark: '-' })),
   ];
 }
 
-/** One list's line, and under it, opened, its items by number (`itemRow`): added green `+`, edited yellow `~` with its change, removed red `-` with the text it had, the rest unmarked. A list that holds and changed nothing is no toggle. */
+/** The key one item of a list's fold is opened by; an item with no number, by its place. And the key that turns every item of the list over: opened ones closed, closed ones opened. */
+export const itemKey = (input: unknown, list: ListName, item: number | string): string => `${foldKey(input, list)}:${item}`;
+export const allKey = (input: unknown, list: ListName): string => `${foldKey(input, list)}:all`;
+
+/**
+ * One list's line, a toggle: what it holds, then by name what the call added (green `+`), edited (yellow `~`) and removed or closed (red `-`),
+ * or for a list the call left alone the names of what it holds (dim). Opened, its items under it as an index, one row each (`indexRow`), and the line that opens them all;
+ * an item opened is its card (`card`). A list that holds and changed nothing draws no line here (`statLines` names it among the empty), one the frontier lacks reads `missing`.
+ */
 function listLines(name: ListName, stats: CallStats, lacks: string[], input: unknown, measure: CallMeasure | undefined, opened: ReadonlySet<string>): RowNode[] {
-  const c = stats.lists[name], cells = c === undefined ? [] : [marked('+', c.added, 'success'), marked('~', c.edited, 'warning'), marked('-', c.removed, 'error')];
-  const row = line(name, lacks.includes(name) && c === undefined ? text('missing', { color: 'error' }) : holds(stats.held?.[name], cells), ...cells);
-  if ((stats.held?.[name] ?? 0) === 0 && cells.every((cell) => cell === undefined)) return [row];
-  const key = foldKey(input, name), toggle = foldToggle(key, opened.has(key), row.children as RowNode[]);
-  if (!opened.has(key)) return [toggle];
-  const held = measure?.items?.[name], items: Shown[] = held ?? sentItems(c, typeof input === 'object' && input !== null ? (input as Record<string, unknown>)[name] : undefined), width = Math.max(0, ...items.map((item) => (item.id === undefined ? 0 : `[${item.id}]`.length)));
-  const rows = items.map((item) => itemRow(item, item.mark ?? (item.id === undefined ? undefined : c?.added.includes(item.id) ? '+' : c?.removed.includes(item.id) ? '-' : c?.edited.includes(item.id) ? '~' : undefined), width));
-  return [toggle, { type: 'Box', props: { flexDirection: 'column', marginLeft: GUTTER.length + 2 }, children: [...rows, ...(held === undefined ? [quiet(NOT_HELD)] : [])] }];
+  const c = stats.lists[name], held = measure?.items?.[name], changed = c !== undefined && c.added.length + c.edited.length + c.removed.length > 0;
+  if (lacks.includes(name) && !changed) return [labelled(name, [text('missing', { color: 'error' })])];
+  if ((stats.held?.[name] ?? 0) === 0 && !changed) return [];
+  const sent = typeof input === 'object' && input !== null ? (input as Record<string, unknown>)[name] : undefined;
+  const items: Shown[] = held === undefined ? sentItems(c, sent) : held.map((item): Shown => { const mark = c?.added.includes(item.id) ? '+' : c?.removed.includes(item.id) ? '-' : c?.edited.includes(item.id) ? '~' : undefined; return mark === undefined ? item : { ...item, mark }; });
+  const group = (mark: Mark, numbers: number[]): RowNode | undefined => (numbers.length === 0 ? undefined : text(`${mark} ${names(numbers.map((id) => items.find((item) => item.id === id && item.mark === mark) ?? { id, text: '' }), name === 'goals' ? 'whole' : 'number')}`, { color: MARK_COLOR[mark] }));
+  const groups = c === undefined ? [] : [group('+', c.added), group('~', c.edited), group('-', c.removed)], rest = changed || held === undefined ? '' : names(items, name === 'goals' ? 'whole' : undefined), count = stats.held?.[name];
+  const key = foldKey(input, name), open = opened.has(key);
+  const toggle: RowNode = { type: 'Button', props: { key, plain: true }, children: [{ type: 'Text', props: ONE_ROW, children: [quiet(open ? FOLD_MARK.open : FOLD_MARK.closed), quiet(name.padEnd(LABEL_WIDTH)), ...joined([count === undefined ? undefined : text(String(count).padEnd(COUNT_WIDTH), count === 0 ? DIM : {}), ...groups, rest === '' ? undefined : quiet(rest)], '  ')] }] };
+  if (!open) return [toggle];
+  const all = opened.has(allKey(input, name)), numberWidth = Math.max(0, ...items.map((item) => (item.id === undefined ? 0 : String(item.id).length))), titleWidth = Math.max(0, ...items.map((item) => namedItem(item).title?.length ?? 0));
+  const rows = items.map((item, i) => { const at = itemKey(input, name, item.id ?? `+${i}`); return opened.has(at) !== all ? card(item, at, name) : indexRow(item, at, numberWidth, titleWidth); });
+  const turn: RowNode[] = items.length < 2 ? [] : [{ type: 'Button', props: { key: allKey(input, name), plain: true }, children: [text(all ? `close all ${items.length}` : `open all ${items.length}`, { dimColor: true, underline: true })] }];
+  return [toggle, { type: 'Box', props: { flexDirection: 'column', marginLeft: GUTTER.length + 1 }, children: [...rows, ...turn, ...(held === undefined ? [quiet(NOT_HELD)] : [])] }];
+}
+
+/** The call's model or prompt-cache length when it sent one: the value it changes to (green) and when, one that waits (yellow), one not taken (red) and why, one already so or ignored (dim). */
+function settingCell(label: string, s: CallSetting | undefined): RowNode | undefined {
+  if (s === undefined) return undefined;
+  const note = s.note === undefined ? [] : [quiet(` ${s.note}`)];
+  if (s.state === 'changes' || s.state === 'waits') return { type: 'Text', props: {}, children: [text(`${label} ${s.value ?? ''}`, { color: s.state === 'changes' ? 'success' : 'warning' }), ...note] };
+  if (s.state === 'refused') return { type: 'Text', props: {}, children: [text(`${label} ${s.value ?? ''} not taken`, { color: 'error' }), ...note] };
+  return quiet(s.state === 'same' ? `${label} ${s.value ?? ''} ${s.note ?? ''}`.replace(/\s+/g, ' ').trim() : `${label} ignored${s.note === undefined ? '' : `: ${s.note}`}`);
+}
+
+/** The next step as the frontier holds it after the call, up to three rows: the text the call sent, marked `+` (green) when it is the first and `~` (yellow) when it replaced one, or the text it kept; `missing` (red) when the frontier holds none. Its whole text is the expanded view's. */
+function nextLine(stats: CallStats, input: unknown, lacks: string[]): RowNode {
+  const sent = typeof input === 'object' && input !== null ? (input as Record<string, unknown>).next : undefined, held = typeof sent === 'string' && sent.trim() !== '' ? sent.trim() : stats.next;
+  if (held === undefined) return labelled('next', [lacks.includes('next') ? text('missing', { color: 'error' }) : quiet('unchanged')]);
+  const mark = stats.texts.next === 'set' ? [text('+ ', { color: 'success' })] : stats.texts.next === 'replaced' ? [text('~ ', { color: 'warning' })] : [];
+  return { type: 'Box', props: { flexDirection: 'row' }, children: [{ type: 'Box', props: { flexShrink: 0 }, children: [quiet(`${GUTTER}${'next'.padEnd(LABEL_WIDTH)}`), ...mark] }, { type: 'Text', props: { maxLines: 3 }, children: [held] }] };
 }
 
 /**
- * The lines under a call's row, every one on every call: each list with what it holds and its changes (`listLines`), each text
- * (set, replaced, unchanged or missing), the storage's listed files and its changes, the load files, the reply's length when the call passed one (its text is never drawn here: it is delivered as the party's final message below), the model and the prompt-cache length (`unchanged` when the call sent none), the skills its wake drops and carries, then what the
- * call wrote, the frontier's size, and the context. A result with no storage line (a build before it) reads `not reported`.
+ * The block under a call's row, in three parts with a line between: the next step (`nextLine`); each list that holds or changed an item
+ * (`listLines`), then on one dim line the lists that hold nothing; then what comes `with` the call, only what it has: the storage's files and its changes by name,
+ * the load files, the skills its wake drops (red) and carries, the reply's length (its text is the party's final message below), the model and the prompt-cache length it sent;
+ * and its `size`: the frontier's, the call's own arguments and the tokens its request wrote, the context at the call.
  */
 function statLines(stats: CallStats, input: unknown, measure: CallMeasure | undefined, opened: ReadonlySet<string>): RowNode[] {
-  const lacks = stats.without?.split(' and ') ?? [], held = stats.storage.held, sent = typeof input === 'object' && input !== null ? (input as Record<string, unknown>).reply : undefined, reply = typeof sent === 'string' && sent.trim() !== '' ? sent : undefined;
+  const lacks = stats.without?.split(' and ') ?? [], held = stats.storage.held, sent = typeof input === 'object' && input !== null ? (input as Record<string, unknown>).reply : undefined, reply = typeof sent === 'string' && sent.trim() !== '' ? sent : undefined, skills = measure?.skills;
+  const lists = LISTS.map((name) => listLines(name, stats, lacks, input, measure, opened)), empty = LISTS.filter((_, i) => lists[i]!.length === 0);
+  const named = (mark: string, files: string[], color: string): RowNode | undefined => (files.length === 0 ? undefined : text(files.map((n) => `${mark}${n}`).join(' '), { color }));
   const stored = [named('+', stats.storage.stored, 'success'), named('~', stats.storage.described, 'warning'), named('-', stats.storage.unlisted, 'error')];
+  const files = (n: number): string => `${n} ${n === 1 ? 'file' : 'files'}`;
+  const comes: (RowNode | undefined)[] = [
+    (held?.length ?? 0) === 0 && stored.every((c) => c === undefined) ? undefined : { type: 'Text', props: {}, children: joined([text(held === undefined ? 'storage' : `storage ${files(held.length)}`), ...stored], ' ') },
+    stats.files === 0 ? undefined : text(`loads ${files(stats.files)}`),
+    skills === undefined || skills.drops.length === 0 ? undefined : text(`drops ${skills.drops.length === 1 ? 'skill' : 'skills'} ${skills.drops.join(', ')}`, { color: 'error' }),
+    skills === undefined || skills.carries.length === 0 ? undefined : text(`carries ${skills.carries.length === 1 ? 'skill' : 'skills'} ${skills.carries.map((n) => (skills.kept?.includes(n) ? `${n} (keep_skills)` : n)).join(', ')}`),
+    reply === undefined ? undefined : text(`reply ${num(reply.length)} chars, the final message below`),
+    settingCell('model', stats.model), settingCell('cache', stats.cache),
+  ];
+  const size: (RowNode | undefined)[] = [
+    stats.sizes === undefined ? undefined : quiet(`frontier ${stats.sizes.chars} chars in ${stats.sizes.items} ${stats.sizes.items === '1' ? 'item' : 'items'}`),
+    quiet(`call ${num((JSON.stringify(input) ?? '').length)} chars${measure?.output === undefined ? '' : `, ${num(measure.output)} tokens`}`),
+    measure?.context === undefined ? undefined : quiet(`context ${k(measure.context)}`),
+  ];
   return [
-    ...LISTS.flatMap((name) => listLines(name, stats, lacks, input, measure, opened)),
-    ...TEXTS.map((name) => line(name, stats.texts[name] !== undefined ? text(stats.texts[name], { color: stats.texts[name] === 'set' ? 'success' : 'warning' }) : lacks.includes(name) ? text('missing', { color: 'error' }) : quiet('unchanged'))),
-    line('storage', held === undefined ? (stored.some((c) => c !== undefined) ? undefined : quiet('not reported')) : held.length === 0 ? quiet('none') : text(`${held.length} ${held.length === 1 ? 'file' : 'files'}: ${held.join(', ')}`), ...stored),
-    line('load_files', stats.files === 0 ? quiet('none') : text(`${stats.files} read in at the install`)),
-    ...(reply === undefined ? [] : [line('reply', text(`${num(reply.length)} chars`), quiet('delivered as the final message below'))]),
-    settingLine('model', stats.model), settingLine('cache', stats.cache),
-    skillsLine(measure?.skills),
-    line('wrote', text(`${num((JSON.stringify(input) ?? '').length)} chars of arguments${measure?.output === undefined ? '' : ` · its request wrote ${num(measure.output)} tokens`}`)),
-    ...(stats.sizes === undefined ? [] : [line('frontier', text(`${stats.sizes.chars} chars · ${stats.sizes.items} ${stats.sizes.items === '1' ? 'item' : 'items'}`))]),
-    ...(measure?.context === undefined ? [] : [line('context', text(`${k(measure.context)} at the call`))]),
-  ].map((node) => (node.type === 'Text' ? { type: 'Text' as const, props: {}, children: [GUTTER, node] } : node)); // every line that is no toggle starts where a toggle's cells do
-}
-
-/** The call's model or prompt-cache length: the value it changes to (green) and when, one that waits (yellow), one not taken (red) and why, `unchanged` (dim) for a call that sent none. */
-function settingLine(label: string, s: CallSetting | undefined): RowNode {
-  if (s === undefined) return line(label, quiet('unchanged'));
-  const note = s.note === undefined ? undefined : quiet(s.note);
-  if (s.state === 'changes' || s.state === 'waits') return line(label, text(s.value ?? '', { color: s.state === 'changes' ? 'success' : 'warning' }), note);
-  if (s.state === 'refused') return line(label, text(`${s.value ?? ''} not taken`, { color: 'error' }), note);
-  return line(label, quiet(s.state === 'same' ? `${s.value ?? ''} ${s.note ?? ''}`.trim() : `ignored${s.note === undefined ? '' : `: ${s.note}`}`));
-}
-
-/** The skills the party's coming wake drops (red) and carries whole, by name, those the call's keep_skills carries marked `(keep_skills)`, as of the call; `none loaded` (dim) when it loaded none, and said not known for a call this process never answered (a plugin reload, a resumed chat). */
-function skillsLine(skills: SkillNames | undefined): RowNode {
-  if (skills === undefined) return line('skills', quiet('not known: the call came before a plugin reload or a resume'));
-  if (skills.drops.length === 0 && skills.carries.length === 0) return line('skills', quiet('none loaded'));
-  const drops = skills.drops.length === 0 ? undefined : text(`drops ${skills.drops.length}: ${skills.drops.join(', ')}`, { color: 'error' }), carries = skills.carries.length === 0 ? undefined : text(`carries ${skills.carries.length}: ${skills.carries.map((n) => (skills.kept?.includes(n) ? `${n} (keep_skills)` : n)).join(', ')}`);
-  return line('skills', drops, drops !== undefined && carries !== undefined ? quiet('·') : undefined, carries);
+    nextLine(stats, input, lacks), RULE,
+    ...lists.flat(),
+    ...(empty.length === 0 ? [] : [labelled('empty', [quiet(empty.join(' · '))])]),
+    RULE,
+    ...(comes.every((c) => c === undefined) ? [] : [labelled('with', joined(comes, quiet(' · ')))]),
+    labelled('size', joined(size, quiet(' · '))),
+  ];
 }
 
 const ours = (row: CallProps): boolean => row.isExpanded !== true && !row.isErrored && row.isInterrupted !== true && (row.tool.endsWith(`__${FORWARD_TOOL}`) || row.tool.endsWith(`__${REWRITE_TOOL}`));
@@ -226,7 +300,7 @@ const ours = (row: CallProps): boolean => row.isExpanded !== true && !row.isErro
 /**
  * What a tool call's row draws in the engine's place, or undefined where the engine draws it: only a handoff_compaction
  * call, folded, running or answered with a stored or updated frontier. `measure`: what Claude Code measured of its request.
- * `opened`: the list folds the person opened (`foldKey`), each drawing its items under its line.
+ * `opened`: the folds the person opened: a list's (`foldKey`), drawing its items under its line, an item's (`itemKey`), drawing its card, and a list's turn-over (`allKey`).
  */
 export function callRow(row: CallProps, measure?: CallMeasure, opened: ReadonlySet<string> = new Set()): RowNode | undefined {
   if (!ours(row)) return undefined;
@@ -236,7 +310,7 @@ export function callRow(row: CallProps, measure?: CallMeasure, opened: ReadonlyS
     : stats.compacts ? [text('  frontier stored', { color: 'success' }), text(` · compacts${stats.when === undefined ? '' : ` ${stats.when}`}`, DIM)]
     : [text('  frontier updated', { color: 'warning' }), text(' · nothing compacts, the context is still small', DIM)];
   const head: RowNode = { type: 'Text', props: {}, children: [text('● ', stats === undefined ? DIM : { color: 'success' }), text(row.tool.endsWith(`__${REWRITE_TOOL}`) ? REWRITE_TOOL : FORWARD_TOOL, { bold: true }), ...state, ...(stats?.without === undefined ? [] : [text(` · without ${stats.without}`, { color: 'warning' })])] };
-  const block: RowNode[] = stats === undefined ? [] : [{ type: 'Box', props: { flexDirection: 'row' }, children: [text('  ⎿  ', DIM), { type: 'Box', props: { flexDirection: 'column' }, children: statLines(stats, row.input, measure, opened) }] }];
+  const block: RowNode[] = stats === undefined ? [] : [{ type: 'Box', props: { flexDirection: 'row' }, children: [{ type: 'Box', props: { flexShrink: 0 }, children: [text('  ⎿  ', DIM)] }, { type: 'Box', props: { flexDirection: 'column', flexGrow: 1 }, children: statLines(stats, row.input, measure, opened) }] }];
   return { type: 'Box', props: { flexDirection: 'column', marginTop: 1 }, children: [head, ...block] };
 }
 

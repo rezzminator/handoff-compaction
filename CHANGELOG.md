@@ -2,6 +2,16 @@
 
 Every release of handoff-compaction, named sub-agent-compact before 1.0.0. Versions follow [semantic versioning](https://semver.org); each release is the `main` commit tagged `handoff-compaction--v<version>` (`forward-compaction--v<version>` through 2.14.0, `sub-agent-compact--v<version>` before 1.0.0), with a GitHub release carrying the section below.
 
+## [Unreleased]
+
+### Changed
+
+- **A `handoff_compaction` call's row reads as an index.** The row draws the next step's text, each list on one line with what the call added, edited and removed by name, the empty lists on one line, then one `with` line of what the call brings and one `size` line, in place of the eight lines that drew every setting changed or not. A click on a list opens one row an item; a click on an item opens a bordered card with its whole text set one clause or sentence a row, code coloured; `open all` opens every card.
+
+### Added
+
+- **Items carry a title.** The model names each item it adds with `title`, two or three words, e.g. `{"title": "Parser merge", "text": "Parser merged, 41 tests pass"}`; `edit` may change it and `frontier_rewrite` keeps it. It is kept on disk and drawn in the call's row only, never in a wake or any text a model reads. A plain text is still accepted, and an untitled item is named by the label its text opens with.
+
 ## [3.1.0] — 2026-12-19
 
 ### Added

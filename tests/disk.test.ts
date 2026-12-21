@@ -45,16 +45,16 @@ describe('PartyFiles: write, history and load', () => {
     expect([loaded.held.lists.decisions, loaded.held.lists.goals, loaded.problems]).toEqual([{ next_id: 4, items: [{ id: 1, text: 'a' }, { id: 3, text: 'C' }] }, { next_id: 2, items: [{ id: 1, text: 'goal 2' }] }, []]);
   });
 
-  it('keeps the round count and each item\'s round, never loads a count behind an item\'s own, and names a count it cannot read', async () => {
+  it('keeps the round count and each item\'s round and title, never loads a count behind an item\'s own, and names a count it cannot read', async () => {
     const fs = memFs();
     const files = new PartyFiles(R);
     const held = { ...emptyHeld(), rounds: 2 };
-    held.lists.done = listApply('done', held.lists.done, { add: ['a'] }, 2).list;
+    held.lists.done = listApply('done', held.lists.done, { add: [{ title: 'First piece', text: 'a' }] }, 2).list;
     files.changed('done'), files.changed('rounds');
     expect(await files.flush(fs, held)).toEqual([]);
-    expect([stateOf(fs), frontierOf(fs).done]).toEqual([{ floor: null, settled: true, rounds: 2, modelSwitch: {}, kept: {} }, { next_id: 2, items: [{ id: 1, text: 'a', round: 2 }] }]);
+    expect([stateOf(fs), frontierOf(fs).done]).toEqual([{ floor: null, settled: true, rounds: 2, modelSwitch: {}, kept: {} }, { next_id: 2, items: [{ id: 1, text: 'a', round: 2, title: 'First piece' }] }]);
     const loaded = await new PartyFiles(R).load(fs);
-    expect([loaded.held.rounds, loaded.held.lists.done.items, loaded.problems]).toEqual([2, [{ id: 1, text: 'a', round: 2 }], []]);
+    expect([loaded.held.rounds, loaded.held.lists.done.items, loaded.problems]).toEqual([2, [{ id: 1, text: 'a', round: 2, title: 'First piece' }], []]);
     const behind = await new PartyFiles(R).load(memFs({ ...fs.files, [`${R}/${STATE_FILE}`]: '{"rounds": 1}' }));
     expect([behind.held.rounds, behind.problems]).toEqual([2, []]);
     const unread = await new PartyFiles(R).load(memFs({ ...fs.files, [`${R}/${STATE_FILE}`]: '{"rounds": "x"}' }));

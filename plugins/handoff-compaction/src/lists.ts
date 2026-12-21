@@ -12,7 +12,14 @@ export const TEXTS = ['next'] as const;
 export type TextName = (typeof TEXTS)[number];
 
 /** `round`: the party's count of installed compactions (`Held.rounds`) when the item was added or last edited; absent is 0. `added`: when the item was added, ISO 8601 UTC from the adapter's clock, kept through an edit; absent on an item stored before it was kept, and none is invented. It lives only in the files on disk: no text the plugin hands a model or draws on the user's card carries it.  `waits`: on a remaining step, the agent id or name, or `user`, it waits on. */
-export type Item = { id: number; text: string; round?: number; added?: string; waits?: string };
+export type Item = { id: number; text: string; round?: number; added?: string; waits?: string; title?: string };
+/** The most characters of an item's `title`: two or three words fit, and a row's title column stays narrow. */
+export const TITLE_MAX_CHARS = 32;
+/** An item's `title` as kept: the two or three words its writer named it by, for the person reading the call's row (call-row.ts); no text the plugin hands a model carries it. On one line, without a closing colon or period, cut at TITLE_MAX_CHARS; undefined for anything that leaves no word. */
+export function titleOf(v: unknown): string | undefined {
+  const t = typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().replace(/\s*[:.]+$/, '') : '';
+  return t === '' ? undefined : t.length > TITLE_MAX_CHARS ? `${t.slice(0, TITLE_MAX_CHARS - 1).trimEnd()}…` : t;
+}
 /** A list as it is held and kept on disk: its live items in shown order, and the next free number. */
 export type List = { next_id: number; items: Item[] };
 /** A value that left a list: removed, or replaced by an edit. */
@@ -63,11 +70,12 @@ export type Close = { id: number; result?: string; at: string };
 /** `closes`: the goals list's closes. */
 export type ListOutcome = { list: List; lines: string[]; notes: string[]; left: Left[]; count: ListCount; closes: Close[] };
 
-type Add = { text: string; before?: number; at: string; waits?: string };
-type Edit = { id: number; text?: string; at: string; waits?: string };
+type Add = { text: string; before?: number; at: string; waits?: string; title?: string };
+/** `title`: '' clears it. */
+type Edit = { id: number; text?: string; at: string; waits?: string; title?: string };
 
 /** The keys an item may carry, and the one list each list-bound key is for. */
-const ITEM_KEYS: Record<string, ListName | undefined> = { text: undefined, before: 'remaining', waits: 'remaining' };
+const ITEM_KEYS: Record<string, ListName | undefined> = { text: undefined, title: undefined, before: 'remaining', waits: 'remaining' };
 
 /** A list's change as the call sent it, read leniently: `{ add, remove, edit }` (goals: `{ add, edit, close }`), a plain text as one added item (an operation's name alone as nothing), an array as its adds; each entry that cannot be read is one note naming its place. */
 function readChange(name: ListName, change: unknown): { adds: Add[]; removes: { id: number; at: string }[]; edits: Edit[]; closes: Close[]; notes: string[] } {
@@ -94,16 +102,17 @@ function readChange(name: ListName, change: unknown): { adds: Add[]; removes: { 
     out.notes.push(`${name}.${key} must be an array; got ${kind(v)}: skipped.`);
     return [];
   };
-  /** An entry's waits and the keys it may not carry, each fault one note. */
-  const extras = (at: string, entry: Record<string, unknown>, allowed: readonly string[]): { waits?: string } => {
+  /** An entry's waits and title and the keys it may not carry, each fault one note. */
+  const extras = (at: string, entry: Record<string, unknown>, allowed: readonly string[]): { waits?: string; title?: string } => {
     for (const key of Object.keys(entry)) {
-      if (!allowed.includes(key) && !(key in ITEM_KEYS)) out.notes.push(goalNotes.notField(at, key, allowed.includes('id') ? 'id, text or waits' : 'text, before or waits'));
+      if (!allowed.includes(key) && !(key in ITEM_KEYS)) out.notes.push(goalNotes.notField(at, key, allowed.includes('id') ? 'id, title, text or waits' : 'title, text, before or waits'));
       else if (key === 'before' && allowed.includes('id')) out.notes.push(goalNotes.addOnly(at, key));
       else if (key !== 'before' && ITEM_KEYS[key] !== undefined && ITEM_KEYS[key] !== name) out.notes.push(goalNotes.onlyFor(at, key, ITEM_KEYS[key]!));
     }
     const waits = name === 'remaining' ? entry.waits : undefined;
     if (waits !== undefined && typeof waits !== 'string') out.notes.push(goalNotes.badWaits(at, kind(waits)));
-    return { ...(typeof waits === 'string' ? { waits: waits.trim() } : {}) };
+    if (entry.title !== undefined && typeof entry.title !== 'string') out.notes.push(goalNotes.badTitle(at, kind(entry.title)));
+    return { ...(typeof waits === 'string' ? { waits: waits.trim() } : {}), ...(typeof entry.title === 'string' ? { title: titleOf(entry.title) ?? '' } : {}) };
   };
   for (const [i, entry] of entries('add', (v) => typeof v === 'string' || isObject(v)).entries()) {
     const at = `${name}.add[${i}]`;
@@ -112,11 +121,11 @@ function readChange(name: ListName, change: unknown): { adds: Add[]; removes: { 
       out.notes.push(`${at} ${typeof text === 'string' ? 'is blank' : `must be a text; got ${kind(text)}`}: skipped.`);
       continue;
     }
-    const { waits } = isObject(entry) ? extras(at, entry, ['text']) : { waits: undefined };
+    const { waits, title } = isObject(entry) ? extras(at, entry, ['text']) : { waits: undefined, title: undefined };
     if (before !== undefined && name !== 'remaining') out.notes.push(`${at}.before is for remaining only: added last.`);
     const step = name === 'remaining' && before !== undefined ? idOf(before) : undefined;
     if (name === 'remaining' && before !== undefined && step === undefined) out.notes.push(`${at}.before must be a step number; got ${kind(before)}: added last.`);
-    out.adds.push({ text: unnumbered(untagged(text as string)), at, ...(step !== undefined ? { before: step } : {}), ...(waits !== undefined && waits !== '' ? { waits } : {}) });
+    out.adds.push({ text: unnumbered(untagged(text as string)), at, ...(step !== undefined ? { before: step } : {}), ...(waits !== undefined && waits !== '' ? { waits } : {}), ...(title !== undefined && title !== '' ? { title } : {}) });
   }
   for (const [i, entry] of entries('remove', (v) => idOf(v) !== undefined).entries()) {
     const id = idOf(entry);
@@ -132,11 +141,11 @@ function readChange(name: ListName, change: unknown): { adds: Add[]; removes: { 
     }
     const { id: sent, text } = entry;
     const id = idOf(sent);
-    const { waits } = extras(at, entry, ['id', 'text']);
-    const other = waits !== undefined;
+    const { waits, title } = extras(at, entry, ['id', 'text']);
+    const other = waits !== undefined || title !== undefined;
     if (id === undefined) out.notes.push(`${at}.id must be an item number; got ${kind(sent)}: skipped.`);
     else if (blank(text) && (text !== undefined || !other)) out.notes.push(`${at}.text ${typeof text === 'string' ? 'is blank' : `must be a text; got ${kind(text)}`}: skipped.`);
-    else out.edits.push({ id, at, ...(typeof text === 'string' ? { text: unnumbered(untagged(text), id) } : {}), ...(waits !== undefined ? { waits } : {}) });
+    else out.edits.push({ id, at, ...(typeof text === 'string' ? { text: unnumbered(untagged(text), id) } : {}), ...(waits !== undefined ? { waits } : {}), ...(title !== undefined ? { title } : {}) });
   }
   for (const [i, entry] of entries('close', isObject).entries()) {
     const at = `${name}.close[${i}]`;
@@ -154,7 +163,8 @@ function readChange(name: ListName, change: unknown): { adds: Add[]; removes: { 
  * skipped; an added text equal to a live item (`plain`) is skipped as `already [n]`; each with one note or line. In
  * `remaining` an add may name a live step to stand `before`; one that is not live puts it last. An item added or edited
  * takes `round`, the party's count of installed compactions, from which its rounds unchanged are counted; an added one
- * takes `addedAt`, the call's time, as its `added`, which an edit keeps. Never throws.
+ * takes `addedAt`, the call's time, as its `added`, which an edit keeps. An item keeps its `title` through an edit that
+ * sends none; an edit of the title alone is an edit and leaves the item's `round` as it was. Never throws.
  */
 export function listApply(name: ListName, list: List, change: unknown, round = 0, addedAt?: string): ListOutcome {
   const stamp = (item: Item): Item => (round > 0 ? Object.assign(item, { round }) : item);
@@ -172,16 +182,19 @@ export function listApply(name: ListName, list: List, change: unknown, round = 0
   const edited: string[] = [];
   for (const e of read.edits) {
     const item = items.find((it) => it.id === e.id);
-    const waits = e.waits === undefined ? item?.waits : e.waits === '' ? undefined : e.waits;
+    const waits = e.waits === undefined ? item?.waits : e.waits === '' ? undefined : e.waits, title = e.title === undefined ? item?.title : e.title === '' ? undefined : e.title;
     if (item === undefined) notes.push(`${e.at}: [${e.id}] is not a live item: skipped.`);
     else if (removed.has(e.id)) notes.push(`${e.at}: [${e.id}] is also removed: removed.`);
-    else if ((e.text === undefined || item.text === e.text) && waits === item.waits) notes.push(`${e.at}: [${e.id}] already reads so: unchanged.`);
+    else if ((e.text === undefined || item.text === e.text) && waits === item.waits && title === item.title) notes.push(`${e.at}: [${e.id}] already reads so: unchanged.`);
     else {
+      const told = (e.text !== undefined && e.text !== item.text) || waits !== item.waits; // a title names the item for the person: changing it alone leaves the item's round
       if (e.text !== undefined && e.text !== item.text) left.push(leaving(item, 'edited')), edited.push(`Edited in ${name}: [${item.id}], was: ${leftShown(item.text)}`), (item.text = e.text);
       else edited.push(`Edited in ${name}: [${item.id}]`);
       if (waits === undefined) delete item.waits;
       else item.waits = waits;
-      stamp(item);
+      if (title === undefined) delete item.title;
+      else item.title = title;
+      if (told) stamp(item);
     }
   }
   const removedLines: string[] = [];
@@ -202,6 +215,7 @@ export function listApply(name: ListName, list: List, change: unknown, round = 0
     const item = stamp({ id: next++, text: a.text });
     if (addedAt !== undefined) item.added = addedAt;
     if (a.waits !== undefined) item.waits = a.waits;
+    if (a.title !== undefined) item.title = a.title;
     const at = a.before === undefined ? -1 : kept.findIndex((it) => it.id === a.before);
     if (a.before !== undefined && at < 0) notes.push(`${a.at}.before: [${a.before}] is not a live step: added last.`);
     if (at < 0) kept.push(item);

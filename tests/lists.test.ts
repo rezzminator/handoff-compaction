@@ -25,7 +25,7 @@ describe('listApply: one call\'s change to one list, by item number', () => {
     { name: 'an unknown operation and a non-object change are named', list: list('a'), change: { replace: 'x' }, list_: ['[1] a'], next: 2, lines: [], notes: ['decisions.replace is not add, remove or edit: ignored.'] },
     { name: 'an edit to the same text changes nothing', list: list('a'), change: { edit: [{ id: 1, text: 'a' }] }, list_: ['[1] a'], next: 2, lines: [], notes: ['decisions.edit[0]: [1] already reads so: unchanged.'] },
     { name: 'before is for remaining only', list: emptyList(), change: { add: [{ before: 1, text: 'x' }] }, list_: ['[1] x'], next: 2, lines: ['Added to decisions: [1]'], notes: ['decisions.add[0].before is for remaining only: added last.'] },
-    { name: 'an edit entry that is no {id, text} and an add entry with a key it does not take are each named', list: list('a'), change: { add: [{ id: 1, text: 'b' }], edit: [1] }, list_: ['[1] a', '[2] b'], next: 3, lines: ['Added to decisions: [2]'], notes: ['decisions.add[0].id is not text, before or waits: ignored.', 'decisions.edit[0] must be {id, text}; got number: skipped.'] },
+    { name: 'an edit entry that is no {id, text} and an add entry with a key it does not take are each named', list: list('a'), change: { add: [{ id: 1, text: 'b' }], edit: [1] }, list_: ['[1] a', '[2] b'], next: 3, lines: ['Added to decisions: [2]'], notes: ['decisions.add[0].id is not title, text, before or waits: ignored.', 'decisions.edit[0] must be {id, text}; got number: skipped.'] },
   ];
   it.each(cases)('$name', ({ list: before, change, list_, next, lines, notes }) => {
     const out = listApply('decisions', before, change);
@@ -128,7 +128,8 @@ describe('listApply: an item\'s waits, a goals change', () => {
     { name: 'waits on another list is ignored with a note', list: 'decisions', change: { add: [{ text: 'a', waits: 'x' }] }, items: [{ id: 1, text: 'a' }], notes: ['decisions.add[0].waits is for remaining only: ignored.'] },
     { name: 'only goals close', list: 'decisions', change: { close: [{ id: 3, result: 'r' }] }, items: [], notes: ['decisions.close[0]: only goals close: ignored.'] },
     { name: 'an unknown goals operation is named with close among those taken', list: 'goals', change: { finish: [1] }, items: [], notes: ['goals.finish is not add, edit or close: ignored.'] },
-    { name: 'an edit naming before or a key no edit takes is named', list: 'remaining', change: { edit: [{ id: 1, text: 'x', before: 2, at: 3 }] }, items: [], notes: ['remaining.edit[0].before is for add only: ignored.', 'remaining.edit[0].at is not id, text or waits: ignored.', 'remaining.edit[0]: [1] is not a live item: skipped.'] },
+    { name: 'an edit naming before or a key no edit takes is named', list: 'remaining', change: { edit: [{ id: 1, text: 'x', before: 2, at: 3 }] }, items: [], notes: ['remaining.edit[0].before is for add only: ignored.', 'remaining.edit[0].at is not id, title, text or waits: ignored.', 'remaining.edit[0]: [1] is not a live item: skipped.'] },
+    { name: 'an added item keeps its title on one line, without a closing colon or period, cut at 32 characters; a blank one is none and one that is no text is ignored with a note', list: 'findings', change: { add: [{ title: '  Voice \n gallery: ', text: 'a' }, { title: 5, text: 'b' }, { title: ' . ', text: 'c' }, { title: 'x'.repeat(32), text: 'd' }, { title: 'y'.repeat(33), text: 'e' }] }, items: [{ id: 1, text: 'a', title: 'Voice gallery' }, { id: 2, text: 'b' }, { id: 3, text: 'c' }, { id: 4, text: 'd', title: 'x'.repeat(32) }, { id: 5, text: 'e', title: `${'y'.repeat(31)}…` }], notes: ['findings.add[1].title must be a text; got number: ignored.'] },
   ];
   it.each(cases)('$name', ({ list: name, change, items, notes }) => {
     const out = listApply(name, emptyList(), change);
@@ -148,5 +149,15 @@ describe('listApply: an item\'s waits, a goals change', () => {
     const before: List = { next_id: 3, items: [{ id: 1, text: 's', waits: 'builder' }, { id: 2, text: 't' }] };
     const out = listApply('remaining', before, { edit: [{ id: 1, waits: '' }, { id: 2, waits: 'user' }, { id: 1, text: 'S' }] });
     expect([out.list.items, out.lines, out.notes]).toEqual([[{ id: 1, text: 'S' }, { id: 2, text: 't', waits: 'user' }], ['Edited in remaining: [1]', 'Edited in remaining: [2]', 'Edited in remaining: [1], was: s'], []]);
+  });
+
+  it('edits an item\'s title without its text or its round, keeps it through a text edit, and clears a title sent blank', () => {
+    const before: List = { next_id: 4, items: [{ id: 1, text: 'a', title: 'Old name', round: 1 }, { id: 2, text: 'b', title: 'Stays' }, { id: 3, text: 'c', title: 'Goes' }] };
+    const out = listApply('done', before, { edit: [{ id: 1, title: 'New name' }, { id: 2, text: 'B' }, { id: 3, title: '' }, { id: 2, title: 'Stays' }] }, 4);
+    expect([out.list.items, out.lines, out.notes]).toEqual([
+      [{ id: 1, text: 'a', title: 'New name', round: 1 }, { id: 2, text: 'B', title: 'Stays', round: 4 }, { id: 3, text: 'c' }],
+      ['Edited in done: [1]', 'Edited in done: [2], was: b', 'Edited in done: [3]'],
+      ['done.edit[3]: [2] already reads so: unchanged.'],
+    ]);
   });
 });

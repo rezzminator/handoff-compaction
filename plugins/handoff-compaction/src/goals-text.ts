@@ -11,17 +11,18 @@ export const GOALS_DESCRIPTION =
 export const GOALS_ADD = 'New goals, a short name each: ["Handbook headings", "Price increase"]; the result numbers each.';
 export const GOALS_CLOSE = 'Finished or dropped goals: [{"id": 2, "result": "merged as 4f2c, 41 tests pass, report in out/r.md"}]. The goal leaves and one done line keeps its result: put in it every value, name and path the user may ask for again.';
 
-/** A list's add, as each list's field says it: a text, or for remaining an object with its place and waits. */
+/** A list's add, as each list's field says it: an item with its title and text, in remaining with its place and waits too. A plain text is read as an item with no title (lists.ts `readChange`). */
+const ADD_ITEMS = 'New items: [{"title": "two or three words", "text": "..."}].';
 export const ADD_DESCRIPTION: Record<Exclude<ListName, 'goals'>, string> = {
-  orders: 'New items, one text each.',
-  decisions: 'New items, one text each.',
-  done: 'New items, one text each.',
-  remaining: 'New steps: texts or {"text", "before": 4, "waits": "agent id or name, or user"}.',
-  blocked: 'New items, one text each.',
-  findings: 'New items, one text each.',
+  orders: ADD_ITEMS,
+  decisions: ADD_ITEMS,
+  done: ADD_ITEMS,
+  remaining: 'New steps: [{"title": "two or three words", "text": "..."}]; a step may add "before": 4 and "waits": "agent id or name, or user".',
+  blocked: ADD_ITEMS,
+  findings: ADD_ITEMS,
 };
 export const REMOVE_DESCRIPTION = 'Numbers of items to drop: [2, 5].';
-export const EDIT_DESCRIPTION = 'Replaces an item\'s text or waits: [{"id": 4, "text": "..."}].';
+export const EDIT_DESCRIPTION = 'Replaces an item\'s text, title or waits: [{"id": 4, "text": "..."}].';
 
 /** The orders field: what an order binds and who lifts it. */
 export const ORDERS_DESCRIPTION =
@@ -30,6 +31,7 @@ export const ORDERS_DESCRIPTION =
 /** The frontier_rewrite goals field, and its lists' items. */
 export const REWRITE_GOALS_DESCRIPTION = 'The whole list, as plain texts: every open goal you hold, whole. Leave out only a finished or dropped one, its result in done.';
 export const REWRITE_WAITS = ' A step may add "waits": an agent or user.';
+export const REWRITE_TITLE = ' An item may be {"title": "two or three words naming it", "text": "..."}; one sent with the text it had keeps its title.';
 
 /** A goal's wake line, and the goals' heading. */
 export const goalHeading = (id: number, text: string): string => `[${id}] ${text}`;
@@ -53,6 +55,7 @@ export const goalNotes = {
   notField: (at: string, key: string, fields: string): string => `${at}.${key} is not ${fields}: ignored.`,
   addOnly: (at: string, key: string): string => `${at}.${key} is for add only: ignored.`,
   onlyFor: (at: string, key: string, list: string): string => `${at}.${key} is for ${list} only: ignored.`,
+  badTitle: (at: string, kind: string): string => `${at}.title must be a text; got ${kind}: ignored.`,
   badWaits: (at: string, kind: string): string => `${at}.waits must be a text; got ${kind}: ignored.`,
   noClose: (at: string): string => `${at}: only goals close: ignored.`,
   goalsRemove: (at: string): string => `${at}: a goal leaves only by close, with its result: nothing removed.`,

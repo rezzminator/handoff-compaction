@@ -7,7 +7,7 @@
 // beside its name, then is renamed over it (`writeWhole`), so no reader finds one part written.
 // The plugin alone writes them; a session's whole folder goes only by state-retention.ts, 30 days after its last change. A file that cannot be written loses no change: it stays dirty
 // in memory and the next call writes it again. Pure but for the file calls, which arrive as `Fs`.
-import { emptyHeld, listApply, LISTS, TEXTS, type Held, type Item, type Left, type List, type ListName, type StorageEntry, type TextName } from './lists';
+import { emptyHeld, listApply, LISTS, TEXTS, titleOf, type Held, type Item, type Left, type List, type ListName, type StorageEntry, type TextName } from './lists';
 import { switchRead } from './model-switch';
 
 /** The file calls the adapter hands in: `$.fs.read`, `$.fs.write` (which creates directories), `$.fs.exists`, `$.fs.rename` (one step, over a file at its target), `$.fs.remove` and `mtime`, `$.fs.stat`'s `mtimeMs` (rejecting for a missing path). The API has no append: a file that grows is written whole. */
@@ -100,7 +100,7 @@ function asList(v: unknown): List | undefined {
   if (typeof v !== 'object' || v === null) return undefined;
   const { next_id, items } = v as Record<string, unknown>;
   if (!isInt(next_id) || !Array.isArray(items) || !items.every((i) => typeof i === 'object' && i !== null && isInt(i.id) && typeof i.text === 'string')) return undefined;
-  const kept = items.map(({ id, text, round, added, waits }) => ({ id: id as number, text: text as string, ...(isInt(round) ? { round } : {}), ...(isAdded(added) ? { added } : {}), ...(typeof waits === 'string' && waits.trim() !== '' ? { waits } : {}) }));
+  const kept = items.map(({ id, text, round, added, waits, title }) => ({ id: id as number, text: text as string, ...(isInt(round) ? { round } : {}), ...(isAdded(added) ? { added } : {}), ...(typeof waits === 'string' && waits.trim() !== '' ? { waits } : {}), ...(titleOf(title) !== undefined ? { title: titleOf(title)! } : {}) }));
   return { next_id: Math.max(next_id, ...kept.map((i) => i.id + 1)), items: kept };
 }
 /** The highest number an unparsable live list's text still names: its items' ids and, less one, its next number. */

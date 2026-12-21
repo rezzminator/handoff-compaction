@@ -12,7 +12,7 @@ type ItemList = Exclude<ListName, 'goals'>;
 export const FORWARD_TOOL = 'handoff_compaction';
 
 export const FORWARD_TOOL_DESCRIPTION =
-  'Compacts your context — call it when a handoff-compaction notice asks, and when the user asks for another model ("change the model", "jump into opus"): a call with `model` is the switch and always compacts; any other call on a small context only updates your frontier. A compaction drops what you have read; the frontier stays: numbered lists, so send only changes: add texts, remove or edit by number; what you leave out stays. One fact or step per item. MANDATORY: keep it clean: each call removes what is finished, lifted or wrong, edits what changed. Always stores. Example: handoff_compaction({"next": "Run the gate", "done": {"add": ["Parser merged, 41 tests pass"]}, "remaining": {"remove": [3]}}). Exact text you stored → Read its storage file; one you did not foresee → look_back.';
+  'Compacts your context — call it when a handoff-compaction notice asks, and when the user asks for another model ("change the model", "jump into opus"): a call with `model` is the switch and always compacts; any other call on a small context only updates your frontier. A compaction drops what you have read; the frontier stays: numbered lists, so send only changes: add items, remove or edit by number; what you leave out stays. One fact or step per item, each added with a title of two or three words: the user reads the frontier by its titles. MANDATORY: keep it clean: each call removes what is finished, lifted or wrong, edits what changed. Always stores. Example: handoff_compaction({"next": "Run the gate", "done": {"add": [{"title": "Parser merge", "text": "Parser merged, 41 tests pass"}]}, "remaining": {"remove": [3]}}). Exact text you stored → Read its storage file; one you did not foresee → look_back.';
 
 /** What each list holds, as its field's description says it. */
 const LIST_DESCRIPTION: Record<ItemList, string> = {
@@ -27,13 +27,13 @@ const LIST_DESCRIPTION: Record<ItemList, string> = {
 /** An edit entry: the number, and the text or waits it replaces (goals-text.ts `EDIT_DESCRIPTION`). */
 const EDIT = { type: 'array', description: EDIT_DESCRIPTION, items: { type: 'object', required: ['id'] } } as const;
 
-/** One list field: its three operations, each optional; an added item is a text, or an object with its waits or place (goals-text.ts `ADD_DESCRIPTION`). */
+/** One list field: its three operations, each optional; an added item is an object with its title and text, a step's waits and place too, or a plain text (goals-text.ts `ADD_DESCRIPTION`). */
 const listSchema = (name: ItemList) => ({
   type: 'object',
   additionalProperties: false,
   description: LIST_DESCRIPTION[name],
   properties: {
-    add: { type: 'array', description: ADD_DESCRIPTION[name], ...(name === 'orders' ? { items: { type: 'string' } } : {}) }, // an item is a text or an object: its description says which
+    add: { type: 'array', description: ADD_DESCRIPTION[name] }, // an item is an object or a text: its description says which
     remove: { type: 'array', description: REMOVE_DESCRIPTION, items: { type: 'integer' } },
     edit: EDIT,
   },
@@ -96,8 +96,8 @@ export const FORWARD_INPUT_SCHEMA = {
   },
 } as const;
 
-/** The frontier_rewrite tool's input: the same fields as handoff_compaction's, goals, next and each list sent whole (goals and orders plain arrays of texts, every other list's items a text or one with its waits); its words are frontier-rewrite-text.ts's and goals-text.ts's. */
-const rewriteList = (name: ItemList) => ({ type: 'array', description: REWRITE_LIST_DESCRIPTION[name], ...(name === 'orders' ? { items: { type: 'string' } } : {}) });
+/** The frontier_rewrite tool's input: the same fields as handoff_compaction's, goals, next and each list sent whole (goals a plain array of texts, every other list's items a text or one with its title, a step's with its waits); its words are frontier-rewrite-text.ts's and goals-text.ts's. */
+const rewriteList = (name: ItemList) => ({ type: 'array', description: REWRITE_LIST_DESCRIPTION[name] });
 export const REWRITE_INPUT_SCHEMA = {
   ...FORWARD_INPUT_SCHEMA,
   properties: {

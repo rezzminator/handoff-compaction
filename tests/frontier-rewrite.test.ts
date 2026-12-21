@@ -46,6 +46,18 @@ describe('rewriteApply: a frontier_rewrite call replaces the whole frontier', ()
     expect([cut.held.lists.orders.items.map((i) => [i.id, i.text]), cut.held.lists.done, cut.held.lists.remaining, cut.held.lists.goals, cut.held.next]).toEqual([[[3, 'Never push.']], held().lists.done, held().lists.remaining, held().lists.goals, 'Wire session.compact.']);
   });
 
+  it('keeps an item\'s title: the one sent with it, in orders too, and the one an item held when its text is sent again without one', () => {
+    const before = held();
+    before.lists.done.items[0]!.title = 'Fake built';
+    before.lists.orders.items[1]!.title = 'Test home';
+    const out = rewriteApply(before, parseCall({ orders: [{ title: 'No push', text: 'Never push.' }, 'tests in  TESTS/.'], done: ['The fake.', { title: 'Adapter: ', text: 'The adapter.' }], next: 'Run it.' }), NOW);
+    expect([out.held.lists.orders.items.map((i) => [i.id, i.title, i.text]), out.held.lists.done.items.map((i) => [i.id, i.title, i.text]), out.notes]).toEqual([
+      [[3, 'No push', 'Never push.'], [4, 'Test home', 'tests in  TESTS/.']],
+      [[2, 'Fake built', 'The fake.'], [3, 'Adapter', 'The adapter.']],
+      [],
+    ]);
+  });
+
   it('replaces each list whole, numbering on from where it was, and keeps a step\'s waits', () => {
     const fresh = { round: 2, added: ADDED };
     const tree = rewriteApply(held(), parseCall({ goals: ['Ship U5.', 'Docs.'], remaining: [{ text: 'The adapter.' }, { text: 'README', waits: 'user' }, { text: 'Bench.' }], done: [{ text: 'The fake.' }], next: 'Run it.' }), NOW);
