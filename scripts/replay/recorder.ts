@@ -166,7 +166,7 @@ const given = (...args: unknown[]): unknown[] => {
  * this list to the adapter's. Each call is answered by the engine and written with its path, arguments and outcome;
  * a path missing here is written as an error row and throws, so the recording shows it.
  */
-export const PATHS = ['agent.list', 'clock.after', 'clock.now', 'clock.sleep', 'config.list', 'config.set', 'env.get', 'env.set', 'fs.exists', 'fs.read', 'fs.remove', 'fs.rename', 'fs.stat', 'fs.write', 'http.fetch', 'model.complete', 'model.fork', 'plugin.root', 'process.run', 'prompt.submit', 'session.authorize', 'session.compact', 'session.cwd', 'session.id', 'session.messages', 'session.root', 'session.usage', 'state.get', 'state.set', 'tool.register', 'ui.invalidate', 'ui.log'] as const;
+export const PATHS = ['agent.list', 'clock.after', 'clock.now', 'clock.sleep', 'config.list', 'config.set', 'env.get', 'env.set', 'fs.exists', 'fs.read', 'fs.remove', 'fs.rename', 'fs.stat', 'fs.write', 'http.fetch', 'model.complete', 'model.fork', 'plugin.root', 'process.run', 'prompt.submit', 'session.authorize', 'session.compact', 'session.cwd', 'session.id', 'session.messages', 'session.root', 'session.usage', 'state.get', 'state.set', 'tool.register', 'ui.invalidate', 'ui.log', 'ui.resolve'] as const;
 /** Written to a row in place of the handle `$.session.authorize()` answers, in that answer and in the request that spends it: the handle stands for the session's credential, so no row carries it, and a replayed lookup passes this word back as recorded. */
 export const CREDENTIAL_HANDLE = 'credential-handle';
 
@@ -231,7 +231,7 @@ function engineFor($: EngineInterface, id: number): any {
       set: (ref: any, value: unknown) => call('state.set', [ref, value], () => stateSet($, ref, value)),
     },
     tool: { register: (spec: any) => call('tool.register', [spec], () => $.tool.register(spec)) },
-    ui: { log: (text: string, options?: any) => call('ui.log', given(text, options), () => (options === undefined ? $.ui.log(text) : $.ui.log(text, options))), invalidate: (event: any) => call('ui.invalidate', [event], () => $.ui.invalidate(event)) },
+    ui: { log: (text: string, options?: any) => call('ui.log', given(text, options), () => (options === undefined ? $.ui.log(text) : $.ui.log(text, options))), invalidate: (event: any) => call('ui.invalidate', [event], () => $.ui.invalidate(event)), resolve: (e: any) => $.ui.resolve(e) } // resolve: a draw's elements, unrecorded as draws are never replayed,
   };
   const missing = (path: string) => (...args: unknown[]) => call(path, args, () => {
     throw new Error(`recorder: $.${path} is not in PATHS (scripts/replay/recorder.ts)`);
@@ -312,14 +312,14 @@ export const RECORDED = ['session.start', 'tool.call', 'session.compact', 'turn.
 let unrecorded: string[] = [];
 /** The recorded events the plugin registers under a matcher, each recorded under that same matcher: what the engine narrows to is what the recording holds. */
 export const MATCHED: Partial<Record<(typeof RECORDED)[number], Record<string, string | readonly string[]>>> = { 'session.append': { door: ['delivery', 'prompt', 'command', 'note'] } };
-/** The plugin's draw hooks reach the engine as registered and are never replayed: a draw decides nothing a replay holds, and tests/wake-row.test.ts and tests/call-row.test.ts hold what they draw. A `UserMessage` draw is written as a `draw` row (`userDraw`), so the recording holds the id Claude Code draws each user row under, and so is a handoff_compaction call's `ToolUse` draw (`callDraw`), so it holds what the call's row drew. */
+/** The plugin's draw hooks reach the engine as registered, with the engine's own `$`, and are never replayed: a draw decides nothing a replay holds, and tests/wake-row.test.ts and tests/call-row.test.ts hold what they draw. A `UserMessage` draw is written as a `draw` row (`userDraw`), so the recording holds the id Claude Code draws each user row under, and so is a handoff_compaction call's `ToolUse` draw (`callDraw`), so it holds what the call's row drew. */
 export const DRAWN = { event: 'ui.render', matchers: [{ component: 'UserMessage' }, { component: 'ToolUse' }, { component: 'ToolResult' }, { component: 'AssistantMessage' }] } as const;
 const draws = new Map<string, (...args: any[]) => any>();
 const drawn = new Set<string>();
 /** A `UserMessage` draw: the plugin's answer, written once per id, text and answer (`engine` when it passed the row on), with the head of the text. */
 function userDraw($: EngineInterface, e: any, next: (e: any) => unknown): unknown {
   let passed: unknown, called = false;
-  const answer = (draws.get('UserMessage') ?? passOn)(undefined, e, (x: unknown) => ((called = true), (passed = next(x))));
+  const answer = (draws.get('UserMessage') ?? passOn)($, e, (x: unknown) => ((called = true), (passed = next(x))));
   const write = (result: unknown): unknown => {
     const text = String(e?.props?.text ?? ''), drew = called && result === passed ? 'engine' : result, key = json([e?.requestId, text, e?.props?.isExpanded, drew]);
     if (!drawn.has(key)) (drawn.add(key), writeRow($, { id: 0, phase: 'draw', hook: 'ui.render', input: { component: 'UserMessage', requestId: e?.requestId, text: text.slice(0, 200), chars: text.length, origin: e?.props?.origin, isExpanded: e?.props?.isExpanded }, result: drew }));
@@ -332,7 +332,7 @@ const flat = (node: unknown): string => (typeof node === 'string' ? node : typeo
 /** A handoff_compaction call's `ToolUse` draw: the plugin's answer as its text (`engine` when it passed the row on), written once per id, expansion and text; every other tool's row passes unrecorded. */
 function callDraw($: EngineInterface, e: any, next: (e: any) => unknown): unknown {
   let passed: unknown, called = false;
-  const answer = (draws.get('ToolUse') ?? passOn)(undefined, e, (x: unknown) => ((called = true), (passed = next(x))));
+  const answer = (draws.get('ToolUse') ?? passOn)($, e, (x: unknown) => ((called = true), (passed = next(x))));
   if (typeof e?.props?.tool !== 'string' || !e.props.tool.endsWith('__handoff_compaction')) return answer;
   const write = (result: unknown): unknown => {
     const drew = called && result === passed ? 'engine' : flat(result), key = json(['ToolUse', e?.requestId, e?.props?.isExpanded, drew]);
@@ -373,7 +373,7 @@ export const register: Register = (on: On, options) => {
   on('classic.Stop', async ($, e, next) => invoke('classic.Stop', $, e, next) as any);
   on('classic.SubagentStop', async ($, e, next) => invoke('classic.SubagentStop', $, e, next) as any);
   on('session.end', async ($, e, next) => invoke('session.end', $, e, next) as any);
-  on('ui.render', { component: 'UserMessage' }, ($, e, next) => userDraw($, e, next) as any); // the draw's own `$` writes its row; the plugin's draw reads none
+  on('ui.render', { component: 'UserMessage' }, ($, e, next) => userDraw($, e, next) as any); // the draw's own `$` writes its row and reaches the plugin's draw, which resolves its fold toggles and redraws on a press with it
   on('ui.render', { component: 'ToolUse' }, ($, e, next) => callDraw($, e, next) as any);
   on('ui.render', { component: 'ToolResult' }, (_$, e, next) => (draws.get('ToolResult') ?? passOn)(undefined, e, next));
   on('ui.render', { component: 'AssistantMessage' }, (_$, e, next) => (draws.get('AssistantMessage') ?? passOn)(undefined, e, next));

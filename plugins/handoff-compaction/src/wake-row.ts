@@ -27,8 +27,8 @@ const RAISE_LINE = 'handoff-compaction raised a message that arrived while the r
 /** The props of a user-role transcript row that decide its drawing (`ui.render`'s UserMessage). */
 export type RowProps = { text: string; origin: { kind: string }; isExpanded: boolean };
 
-/** A node of the tree drawn in the row's place: a Box or a Text, strings as a Text's children. */
-export type RowNode = { type: 'Box' | 'Text'; props: Record<string, string | number | boolean>; children?: (RowNode | string)[] };
+/** A node of the tree drawn in the row's place: a Box or a Text, strings as a Text's children; a Button, by its `key`, is a fold's toggle, which the adapter gives its press (call-row.ts `withToggles`). */
+export type RowNode = { type: 'Box' | 'Text' | 'Button'; props: Record<string, string | number | boolean>; children?: (RowNode | string)[] };
 
 /**
  * The origins the engine stamps on a message the wake built: `unclassified` in the main view, `coordinator` in a

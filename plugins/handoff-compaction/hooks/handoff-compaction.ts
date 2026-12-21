@@ -1,4 +1,4 @@
-import type { EngineInterface, On, PluginOptions, Register, SessionCompactInput, SessionCompactResult, ToolCallResult, TurnStartInput, TurnStepInput, TurnStepResult, TurnCompleteInput, PromptSubmitInput, SessionAppendInput, SkillPromptInput, AgentSpawnInput, AgentSpawnResult } from 'claude-code';
+import type { EngineInterface, RenderElement, On, PluginOptions, Register, SessionCompactInput, SessionCompactResult, ToolCallResult, TurnStartInput, TurnStepInput, TurnStepResult, TurnCompleteInput, PromptSubmitInput, SessionAppendInput, SkillPromptInput, AgentSpawnInput, AgentSpawnResult } from 'claude-code';
 import { autoUpdateStart } from '../src/auto-update'; import { precomputeNotice, precomputeOff } from '../src/precompute';
 import { installPingSend, type InstallPingIo } from '../src/install-ping';
 import { bounded, chainsSettled, fsAborted, hookAborted, unlessAborted, untilAborted } from '../src/bounded';
@@ -14,7 +14,7 @@ import { KeptCopies, splitAtCall } from '../src/kept';
 import { PLUGIN_VERSION, buildWake, forkWake, mechanicalWake, landedLine, recentFiles, type AgentRow, type Landing } from '../src/wake';
 import { briefFiles, readBriefFiles } from '../src/brief-files';
 import { copyRow, RAISE_TEXT, rowKey, WAKE_OPENING, wakeHead, wakeRow, type WakeCard } from '../src/wake-row';
-import { callKey, callResultRow, callRow, type CallMeasure } from '../src/call-row';
+import { callItems, callKey, callResultRow, callRow, withToggles, type CallMeasure } from '../src/call-row';
 import { planFrom, planRead, PLAN_ROWS, type WakePlan } from '../src/plan';
 import { askAborted, forwardAborted, IGNORED_CALL, ignoredCall, callWaits, decide, replyStep, installWarnings, turnEndDoor, readingTokens, knownTrigger } from '../src/decide';
 import { callCompacts, DEFAULT_TOOL, k, noticeFor, nudgeLevel, nudgeStart, resultPrompts, withPrompts } from '../src/nudge'; import { frontierTokens, oversized, replacedSave, rewriteApply, rewriteReceipt, rewriteWake } from '../src/frontier-rewrite'; import { oversizedLine, replacedSavedLine, replacedUnsavedLine } from '../src/frontier-rewrite-text';
@@ -75,7 +75,7 @@ type State = {
   windows: ModelWindows; // Every other sub-agent model's window, as the Models API stated it this session.
   apiAsk?: AskPoint; breakdown?: UsageBreakdown; // Claude Code's ask point and the breakdown it was read from, at session start and each main-window read.
   calls: Map<string, CallMeasure>; cards: Map<string, WakeCard>; copies: KeptCopies; tablesRead?: Promise<boolean>; // What Claude Code measured of each handoff_compaction call's request, by `callKey`, and each install's card, by its row's key (wake-row.ts `rowKey`): what their rows draw; the messages an install kept, so a kept prompt is recorded once and a kept prompt or reply draws once (kept.ts `KeptCopies`). Each is the session's table in `$.state` (tablesOf, keepTables), held here once read.
-  installedSince: Set<string>; // Parties this plugin compacted since their last reading: a fall in that reading is no unseen compaction.
+  opened: Set<string>; installedSince: Set<string>; // opened: the list folds the person opened this process, by `foldKey` (a call row's list line draws its items once a click opens it, call-row.ts `withToggles`); installedSince: Parties this plugin compacted since their last reading: a fall in that reading is no unseen compaction.
 };
 
 /** What every message a wake builds opens with (wake-row.ts `WAKE_OPENING`): only such a row's text is hashed for its card. */
@@ -578,7 +578,7 @@ async function applyForward(st: State, $: EngineInterface, e: Record<string, unk
     const waiting = writer !== 'model' ? {} : key === 'main' ? { model: switchCompacts(party.held?.modelSwitch), cache: cacheCompacts(st.cachePending) } : { model: switchCompacts(party.held?.modelSwitch) ?? (asked?.rows.some((r) => r.phase === 'begin') === true ? asked.result : undefined) }; // a sub-agent's switch begins at once, its call still stores as one that compacts, and one still waiting (no request of the agent read yet, or suspended unrestored) compacts as main's does; a switch or a length still waiting for its compaction, this call's or one a call held for its missing goals or next asked for
     const changes = waiting.model !== undefined || waiting.cache !== undefined, compacts = changes || callCompacts(st.parties, key, tokens, m, st.config.subagentCallCompacts); // below where its notice goes a call changes the held frontier and compacts nothing; one that changed main's model or prompt-cache length compacts at any size, as either begins only at a compaction of main
     const waits = writer === 'model' && compacts && callWaits(applied.missing, call.endedBroken === true), reply = writer === 'model' ? call.reply : undefined; // a call that ended at a broken field, or one without its goals or next, installs one request later, so the rest can still arrive; a fork's reply is no model's message, so it never ends a turn
-    const facts = factsFor(st.ledger, key, { keptTexts: [] }), keep = call.keepSkills === undefined ? undefined : keepOutcome(facts.skills, call.keepSkills, st.config.keepSkills), keepSkills = writer === 'fork' || compacts ? keep?.kept ?? [] : []; if (writer === 'model') { const at = callKey(input); st.calls.set(at, { ...st.calls.get(at), skills: skillsNamed(skillSplit(facts.skills, facts.unattributedSkills, st.config.keepSkills, keepSkills)) }); void guard(st, $, 'tables', () => keepTables(st, $)); } // its row names the skills the coming wake drops and carries, as of the call (call-row.ts `callRow`); the call's keep_skills against what the party loaded: the whole keep list of the wake that installs this frontier, a later call's replacing it
+    const facts = factsFor(st.ledger, key, { keptTexts: [] }), keep = call.keepSkills === undefined ? undefined : keepOutcome(facts.skills, call.keepSkills, st.config.keepSkills), keepSkills = writer === 'fork' || compacts ? keep?.kept ?? [] : []; if (writer === 'model') { const at = callKey(input); st.calls.set(at, { ...st.calls.get(at), items: callItems(kind === 'rewrite' ? emptyHeld().lists : before.lists, applied.held.lists), skills: skillsNamed(skillSplit(facts.skills, facts.unattributedSkills, st.config.keepSkills, keepSkills)) }); void guard(st, $, 'tables', () => keepTables(st, $)); } // its row names the skills the coming wake drops and carries, as of the call (call-row.ts `callRow`); the call's keep_skills against what the party loaded: the whole keep list of the wake that installs this frontier, a later call's replacing it
     const mark = party.frontierAt === undefined ? undefined : Math.max(party.frontierAt, party.promptsShownAt ?? 0), fresh = kind === 'forward' && writer === 'model' && key === 'main' ? promptsAfter(st.ledger, mark, (await replyEntries(st, $, undefined))?.withdrawn).map((p) => p.text) : []; const replaced = st.parties.store(key, { loadFiles, toolUseId, storedAtTokens: tokens, since: from?.since ?? st.ledger.nextSeq, at: from?.at ?? now, compacts, ...(waits ? { waits } : {}), ...(keepSkills.length > 0 ? { keepSkills } : {}) }); if (reply !== undefined) st.parties.holdReply(key, reply); // the party's next request is answered with it (replyFor)
     const over = sizeCheck(st, $, key, 'applyForward'), limit = st.config.frontierMaxTokens, size = frontierSize(party.held), sizes = sizeLines(size, st.config.frontierWarnChars), missing = applied.missing;
     record(st, $, { event: 'stored', party: key, ...(writer === 'fork' ? { writer } : {}), ...(kind === 'rewrite' ? { rewrite: true } : {}), oversized: over, compacts, ...(changes ? { forced: true } : {}), ...(waits ? { waits } : {}), ...(reply !== undefined ? { replyChars: reply.length } : {}), argChars: JSON.stringify(input).length, lists: applied.counts, frontier: { chars: size.chars, items: size.items }, storage: storage.count, warned: sizes.length > 1, files: loadFiles.length, notes: applied.notes.length + storage.notes.length + checked.length, tokens: tokens ?? null, ...(problems.length > 0 ? { writeFailed: problems.map((p) => p.file) } : {}), ...(replaced !== undefined ? { replaced: replaced.storedAtTokens ?? null } : {}), ...(missing.length > 0 ? { incomplete: missing } : {}), ...(keep !== undefined ? { keep: { kept: keep.kept, pinned: keep.pinned, unknown: keep.unknown.map((k) => k.name) } } : {}) });
@@ -882,11 +882,11 @@ function tablesOf(st: State, $: EngineInterface): Promise<boolean> {
   })().catch((error: unknown) => (dbg(st, $, 'tables-read-failed', { error: message(error) }), false)));
 }
 /** How many calls and cards the session's tables keep, the newest: a call row older than that draws as after a resume, a wake row its one line. */
-const TABLE_MAX = 200;
+const TABLE_MAX = 200, ITEMS_MAX = 20; // ITEMS_MAX: how many of those calls keep their lists' items, the newest: an older call's opened list draws what its arguments name
 /** Writes the session's row tables to `$.state`, from a hook that is not drawing (a write while `ui.render` draws is refused); none after a failed read. The cards are kept with the conversation (`lasts`), so a resumed chat draws its wake's card: a resume draws from the last compaction boundary on, where no kept copy has its original above it, so the copies are not, and the call rows say their skills are not known. */
 async function keepTables(st: State, $: EngineInterface): Promise<void> {
   if (!(await tablesOf(st, $))) return;
-  await $.state.set({ plugin: 'handoff-compaction', key: 'calls' }, Object.fromEntries([...st.calls].slice(-TABLE_MAX)));
+  await $.state.set({ plugin: 'handoff-compaction', key: 'calls' }, Object.fromEntries([...st.calls].slice(-TABLE_MAX).map(([at, measure], i, all) => { const { items, ...rest } = measure; return [at, i < all.length - ITEMS_MAX ? rest : measure]; })));
   await $.state.set({ plugin: 'handoff-compaction', key: 'copies' }, st.copies.snapshot());
   await $.state.set({ plugin: 'handoff-compaction', key: 'cards' }, Object.fromEntries([...st.cards].slice(-TABLE_MAX)), { lasts: 'transcript' });
 }
@@ -1010,7 +1010,7 @@ export const register: Register = (on: On, options: PluginOptions) => {
     warned: new Set(), logFailures: new Set(),
     pending: [], rowsWriting: 0, levelRowsWriting: 0, levelLinks: 0, levelBatched: 0, levelStall: new LevelStall(), skips: new SkipFold(), levelSkips: new SkipFold(), writing: Promise.resolve(),
     parties: new Parties(), ledger: newLedger(), sent: new Set(), restored: new Map(),
-    inFlight: new Map(), submitted: [], pendingSpawns: new Set(), knownAgents: new Map(), unswitched: new Set(), installedSince: new Set(), calls: new Map(), cards: new Map(), copies: new KeptCopies(), windows: new ModelWindows(),
+    inFlight: new Map(), submitted: [], pendingSpawns: new Set(), knownAgents: new Map(), unswitched: new Set(), installedSince: new Set(), opened: new Set(), calls: new Map(), cards: new Map(), copies: new KeptCopies(), windows: new ModelWindows(),
   };
 
   on('session.start', async ($, e, next) => {
@@ -1067,10 +1067,10 @@ export const register: Register = (on: On, options: PluginOptions) => {
     return r;
   });
   // Outside the expanded view a message the wake built folds to one dim line (wake-row.ts `wakeRow`), a handoff_compaction call draws what it did (call-row.ts `callRow`) and the copy of a prompt or reply an install kept draws nothing (wake-row.ts `copyRow`); every other row is the engine's.
-  on('ui.render', { component: 'UserMessage' }, async ($, e, next) => (await tablesOf(st, $), wakeRow(e.props, e.props.text.startsWith(WAKE_PREFIX) ? st.cards.get(rowKey(e.props.text)) : undefined) ?? copyRow(st.copies, 'user', e.requestId, e.props) ?? next(e)));
-  on('ui.render', { component: 'ToolUse' }, async ($, e, next) => (await tablesOf(st, $), callRow(e.props, st.calls.get(callKey(e.props.input))) ?? next(e)));
-  on('ui.render', { component: 'ToolResult' }, ($, e, next) => callResultRow(e.props) ?? next(e));
-  on('ui.render', { component: 'AssistantMessage' }, async ($, e, next) => (await tablesOf(st, $), copyRow(st.copies, 'assistant', e.requestId, e.props) ?? next(e)));
+  on('ui.render', { component: 'UserMessage' }, async ($, e, next) => (await tablesOf(st, $), (wakeRow(e.props, e.props.text.startsWith(WAKE_PREFIX) ? st.cards.get(rowKey(e.props.text)) : undefined) ?? copyRow(st.copies, 'user', e.requestId, e.props)) as RenderElement | undefined ?? next(e)));
+  on('ui.render', { component: 'ToolUse' }, async ($, e, next) => (await tablesOf(st, $), withToggles(callRow(e.props, st.calls.get(callKey(e.props.input)), st.opened), (b) => $.ui.resolve(e as Parameters<typeof $.ui.resolve>[0]).Button(b), st.opened, () => $.ui.invalidate('ui.render')) as RenderElement | undefined ?? next(e)));
+  on('ui.render', { component: 'ToolResult' }, ($, e, next) => callResultRow(e.props) as RenderElement | undefined ?? next(e));
+  on('ui.render', { component: 'AssistantMessage' }, async ($, e, next) => (await tablesOf(st, $), copyRow(st.copies, 'assistant', e.requestId, e.props) as RenderElement | undefined ?? next(e)));
 
   on('turn.start', async ($, e, next) => {
     await ensureTools(st, $, next.signal), await guard(st, $, 'turn.start', () => noteRun(st, $, e), e, next.signal); // a tool that failed to register is tried again once due

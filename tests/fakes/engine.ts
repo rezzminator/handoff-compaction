@@ -89,6 +89,7 @@ export function fakeEngine(script: Script = {}) {
   const unscripted: string[] = [];
   const configSets: { key: string; value: unknown }[] = [];
   const invalidated: string[] = [];
+  const presses = new Map<string, () => void>(); // Each Button a render hook drew, by its key: a test presses it as a click does.
   const compactCalls: unknown[][] = [];
   const forkCalls: { prompt: string; effort?: string }[] = [];
   const completeCalls: TrialRequest[] = [];
@@ -190,7 +191,7 @@ export function fakeEngine(script: Script = {}) {
       },
     },
     clock: { now: async () => (await script.beforeNow?.(), now), after: (ms: number, fn: () => void) => { const t = setTimeout(fn, ms); return { cancel: () => clearTimeout(t) }; } },
-    ui: { log: (text: string, opts?: unknown) => void screen.push(opts === undefined ? { text } : { text, opts }), invalidate: (event: string, loop?: { agentId?: string }) => void invalidated.push(loop?.agentId === undefined ? event : `${event} ${loop.agentId}`) },
+    ui: { resolve: () => ({ Button: (p: { key: string; plain?: true; children?: unknown[]; onPress: () => void }) => (presses.set(p.key, p.onPress), { type: 'Button', props: { key: p.key, plain: p.plain }, children: p.children }) }), log: (text: string, opts?: unknown) => void screen.push(opts === undefined ? { text } : { text, opts }), invalidate: (event: string, loop?: { agentId?: string }) => void invalidated.push(loop?.agentId === undefined ? event : `${event} ${loop.agentId}`) },
     agent: { list: async () => (script.agents ? script.agents() : []) },
     prompt: { submit: async (request: { text: string }) => (submitCalls.push(request), { text: request.text, origin: { kind: 'plugin', name: 'handoff-compaction' } }) },
     state: {
@@ -257,7 +258,7 @@ export function fakeEngine(script: Script = {}) {
   }
 
   return {
-    $, home, vars, screen, configSets, unscripted, invalidated, compactCalls, forkCalls, completeCalls, submitCalls, yielded, fetches, hooks, dispatch,
+    $, home, vars, screen, configSets, unscripted, invalidated, presses, compactCalls, forkCalls, completeCalls, submitCalls, yielded, fetches, hooks, dispatch,
     advance: (ms: number) => void (now += ms),
     texts: () => screen.map((c) => c.text),
     cleanup: () => rmSync(home, { recursive: true, force: true }),

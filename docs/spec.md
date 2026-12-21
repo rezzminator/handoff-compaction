@@ -605,44 +605,56 @@ changed or not, empty or not (`statLines`, `callStats`):
 
 ```text
 ● handoff_compaction  frontier updated · nothing compacts, the context is still small
-  ⎿  orders     0
-     goals      1
-     decisions  0
-     done       1    +1 [1]
-     remaining  0
-     blocked    0
-     findings   1    +1 [1]
-     next       set
-     storage    1 file: notes.md  +notes.md
-     load_files none
-     model      unchanged
-     cache      unchanged
-     skills     drops 1: dataviz  ·  carries 0
-     wrote      221 chars of arguments · its request wrote 208 tokens
-     frontier   70 chars · 2 items
-     context    73k at the call
+  ⎿    orders     0
+     ▸ goals      1
+       decisions  0
+     ▸ done       1    +1 [1]
+       remaining  0
+       blocked    0
+     ▸ findings   1    +1 [1]
+       next       set
+       storage    1 file: notes.md  +notes.md
+       load_files none
+       model      unchanged
+       cache      unchanged
+       skills     drops 1: dataviz  ·  carries 0
+       wrote      221 chars of arguments · its request wrote 208 tokens
+       frontier   70 chars · 2 items
+       context    73k at the call
 ```
+
+A list's line that holds or changed an item is a button (`▸`): a click opens
+the list's items under it (`▾`), each by its number in a column of its own,
+so a long text wraps under its own first word: an added one green `+`, an
+edited one yellow `~` with its change on one line under it (the words it lost
+red, the words it gained green, between the nearest unchanged words), a
+removed or closed one red `-` with the text it had, dim, and a second click
+folds it. The items are held with the call's measures for the newest 20
+calls; an older call, or one made before a plugin reload, draws what its
+arguments and its result name, a removed or edited item's old text cut at
+80 characters, and says its other items are not known. Which lists are
+open is held in memory, so a reload or a restart folds them.
 
 and a call that leaves the frontier as it was:
 
 ```text
 ● handoff_compaction  frontier updated · nothing compacts, the context is still small
-  ⎿  orders     0
-     goals      1
-     decisions  0
-     done       1
-     remaining  0
-     blocked    0
-     findings   1
-     next       replaced
-     storage    1 file: notes.md
-     load_files none
-     model      unchanged
-     cache      unchanged
-     skills     drops 1: dataviz  ·  carries 0
-     wrote      15 chars of arguments · its request wrote 62 tokens
-     frontier   61 chars · 2 items
-     context    74k at the call
+  ⎿    orders     0
+     ▸ goals      1
+       decisions  0
+     ▸ done       1
+       remaining  0
+       blocked    0
+     ▸ findings   1
+       next       replaced
+       storage    1 file: notes.md
+       load_files none
+       model      unchanged
+       cache      unchanged
+       skills     drops 1: dataviz  ·  carries 0
+       wrote      15 chars of arguments · its request wrote 62 tokens
+       frontier   61 chars · 2 items
+       context    74k at the call
 ```
 
 A call that compacts has the same block under the head `frontier stored ·
