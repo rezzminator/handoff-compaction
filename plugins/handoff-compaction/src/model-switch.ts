@@ -99,12 +99,16 @@ export function switchAsk(held: ModelSwitch | undefined, call: SwitchCall): (Swi
   if (p !== 'main' && call.given !== undefined) { // a plugin cannot force a sub-agent's compaction, so its switch begins at once: its next turn.step request is renamed
     const { pending: _dropped, ...rest } = held ?? {};
     const active = begun(held?.active, asked, call.given);
-    return { modelSwitch: { ...rest, active }, changed: true, rows: [...tried, row('begin', { asked, from: call.given, was: active.was ?? null })], result: `model ${asked}: you continue on it from your next request.` };
+    const begin = row('begin', { asked, from: call.given, was: active.was ?? null }), line = beginLine(p, active, 'its next request', begin);
+    return { modelSwitch: { ...rest, active }, changed: true, rows: line !== undefined ? tried : [...tried, begin], result: `model ${asked}: you continue on it from your next request.`, ...(line !== undefined ? { line } : {}) };
   }
   const pending = { model: asked, ...(call.given !== undefined ? { from: call.given } : {}) };
   const result = continues(asked);
   return { modelSwitch: { ...held, pending }, changed: true, rows: [...tried, row('pending', { asked, from: call.given ?? null })], result };
 }
+
+/** The one screen line a switch gets as it begins, said before its first request is answered (`when` names that request), with its `begin` row; none for a switch naming `from` itself (a fork's ask-back over its follow), which changes no name. */
+const beginLine = (party: Party, active: NonNullable<ModelSwitch['active']>, when: string, begin: Row): SwitchOutcome['line'] => (sameModel(active.model, active.from) ? undefined : { text: `${who(party)} switches to ${active.model} from ${when}; Claude Code's header and /model still show ${active.from}.`, level: 'info', row: begin });
 
 /** The receipt line of a call whose compaction begins a switch waiting on `model`. */
 const continues = (model: string): string => `model ${model}: you continue on it from the first request after this compaction.`;
@@ -228,7 +232,12 @@ function partyStep(held: ModelSwitch | undefined, given: string, party: Party, o
   if (!moved(active) && active !== undefined) out.active = active;
   if (pending !== undefined && !moved(pending)) {
     if (!pending.armed) out.pending = pending;
-    else if (pending.model !== otherwise) (out.active = begun(out.active, pending.model, given)), rows.push(row('begin', { asked: pending.model, from: given, was: out.active.was ?? null })); // a fork asking Claude Code's own model over its follow begins a switch to it
+    else if (pending.model !== otherwise) { // a fork asking Claude Code's own model over its follow begins a switch to it
+      out.active = begun(out.active, pending.model, given);
+      const begin = row('begin', { asked: pending.model, from: given, was: out.active.was ?? null }), said = beginLine(party, out.active, 'this request', begin);
+      if (said === undefined) rows.push(begin);
+      else (line !== undefined && rows.push(line.row)), (line = said); // the begin is the news: an earlier switch's end stays a row
+    }
     else if (out.active === undefined) rows.push(row('already-on', { asked: pending.model, given }));
     else (line = { text: `${who(party)} is back on ${otherwise}: the switch to ${out.active.model} ended.`, level: 'info', row: ended(out.active.model, out.active.from, 'asked-back') }), delete out.active;
   }
@@ -250,8 +259,8 @@ export function switchPicked(held: ModelSwitch | undefined): SwitchOutcome {
 /**
  * Main's rewritten request answered: its row, with the model Claude Code named (`given`), the one it was given and the
  * one that answered (`answered`, the response's `usage.model`; undefined with no usage). The first answer settles the
- * switch: by a model other than `from` it took; by `from` itself the name was not taken (or names `from` by an alias)
- * and the switch ends, unless the switch names `from` itself.
+ * switch: by a model other than `from` it took, a row only; by `from` itself the name was not taken (or names `from` by an alias)
+ * and the switch ends, said as a warning, unless the switch names `from` itself.
  */
 export function switchAnswered(held: ModelSwitch | undefined, given: string, answered: string | undefined, party: Party = 'main'): SwitchOutcome {
   const active = held?.active, row = (phase: string, detail: Row): Row => ({ event: 'model-switch', party, phase, ...detail });
@@ -264,7 +273,7 @@ export function switchAnswered(held: ModelSwitch | undefined, given: string, ans
     if (was !== undefined) return { modelSwitch: keeping(held, held?.pending === undefined ? {} : { pending: held.pending }), changed: true, rows: [step], line: { text: `${who(party)} is back on ${answered}: the switch to ${was} ended.`, level: 'info', row: ended(active.model, active.from, given, 'asked-back', party) } };
     return { modelSwitch: keeping(held, held?.pending === undefined ? {} : { pending: held.pending }), changed: true, rows: [step], line: { text: `${who(party)} stays on ${answered}: its request named ${active.model} and was answered by ${answered}; the switch ended.`, level: 'warning', row: ended(active.model, active.from, given, 'not-taken', party) } };
   }
-  return { modelSwitch: { ...held, active: { ...settled, took: true, answered } }, changed: true, rows: [step], line: { text: `${who(party)} continues on ${answered} (asked ${active.model}); Claude Code's header and /model still show ${active.from}.`, level: 'info', row: row('took', { asked: active.model, from: active.from, answered }) } };
+  return { modelSwitch: { ...held, active: { ...settled, took: true, answered } }, changed: true, rows: [step, row('took', { asked: active.model, from: active.from, answered })] }; // said at its begin (`beginLine`): a line held for the first answer lands as late as that answer
 }
 
 /** `state.json`'s `modelSwitch` (or the old layout's `model-switch.json`) as read: the switch it holds (none for `{}`), or undefined when it holds no switch (a bad `pending`, `active` or `forks` entry). An arm is kept: main's next request, in this process or after a restart, is still the first after that compaction, as any request since would have begun the switch. An earlier file's `at` (`request`, `compaction`) says no such thing and reads as waiting for a compaction. */

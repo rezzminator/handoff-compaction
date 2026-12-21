@@ -1101,10 +1101,13 @@ the option off, and sub-agents and ignored models never fork.
   another (`/model`, a relaunch, or Claude Code's own fallback) ends it for
   good, pending or active, with one screen line: `the switch to {model}
   ended: Claude Code now gives main {given}.`
+- A switch is said once on screen as it begins, before its first rewritten
+  request is answered: `main switches to {model} from this request; Claude
+  Code's header and /model still show {from}.` (a sub-agent's, begun by its
+  call: `agent {id} switches to {model} from its next request; …`).
 - The first rewritten request settles it by the model that answered (the
-  response's `usage.model`). Another model than `from` means it took, said
-  once: `main continues on {answered} (asked {model}); Claude Code's header
-  and /model still show {from}.` Its id is kept as `answered` in
+  response's `usage.model`). Another model than `from` means it took, a log
+  row only. Its id is kept as `answered` in
   `state.json`'s `modelSwitch`, replaced whenever a later answer is another model.
   A switch that begins in place of an earlier one that took keeps `was` (that
   one's `answered`, else its `model`) in its `active` until this first answer
