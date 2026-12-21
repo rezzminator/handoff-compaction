@@ -10,6 +10,8 @@ Every release of handoff-compaction, named sub-agent-compact before 1.0.0. Versi
 
 ### Added
 
+- **The decision log records what titles cost.** A `stored` row carries `titles` (the items the call added, how many carry a title, the characters of those titles and of the added texts), and a `measured` row records, under the call's key, the output tokens and context Claude Code reported for the request that made the call.
+
 - **Items carry a title.** The model names each item it adds with `title`, two or three words, e.g. `{"title": "Parser merge", "text": "Parser merged, 41 tests pass"}`; `edit` may change it and `frontier_rewrite` keeps it. It is kept on disk and drawn in the call's row only, never in a wake or any text a model reads. A plain text is still accepted, and an untitled item is named by the label its text opens with.
 
 ## [3.1.0] — 2026-12-19

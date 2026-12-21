@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { fakeEngine, usage } from './fakes/engine.ts';
-import { allKey, callItems, callKey, callResultRow, callRow, callStats, foldKey, itemKey, type CallItems, type CallMeasure, type CallProps } from '../plugins/handoff-compaction/src/call-row.ts';
+import { rows } from './fakes/session.ts';
+import { allKey, callItems, callKey, callTitles, callResultRow, callRow, callStats, foldKey, itemKey, type CallItems, type CallMeasure, type CallProps } from '../plugins/handoff-compaction/src/call-row.ts';
 import { emptyHeld, listApply } from '../plugins/handoff-compaction/src/lists.ts';
 import type { RowNode } from '../plugins/handoff-compaction/src/wake-row.ts';
 
@@ -383,6 +384,7 @@ describe('callItems: each list\'s items as a call left them', () => {
     before.lists.remaining = listApply('remaining', before.lists.remaining, { add: [{ title: 'Ask', text: 'Ask it', waits: 'user' }, { title: 'Old', text: 'Old step' }, 'Plain'] }).list;
     after.lists.remaining = listApply('remaining', before.lists.remaining, { remove: [2], edit: [{ id: 3, text: 'Plainer' }], add: [{ title: 'New', text: 'New step' }] }).list;
     expect(callItems(before.lists, after.lists).remaining).toEqual([{ id: 1, text: 'Ask it', title: 'Ask', waits: 'user' }, { id: 2, text: 'Old step', title: 'Old' }, { id: 3, text: 'Plainer', was: 'Plain' }, { id: 4, text: 'New step', title: 'New' }]);
+    expect([callTitles(before.lists, after.lists), callTitles(emptyHeld().lists, before.lists)]).toEqual([{ added: 1, titled: 1, titleChars: 3, textChars: 8 }, { added: 3, titled: 2, titleChars: 6, textChars: 19 }]); // only the items the call added: a title's cost beside the text it names
   });
 });
 
@@ -472,5 +474,8 @@ describe('the adapter draws a handoff_compaction call as what it did', () => {
     expect(await draw('ToolResult', { ...props, isExpanded: true })).toBe(ENGINE);
     expect(await draw('ToolUse', { ...props, tool: 'Read' })).toBe(ENGINE);
     expect(f.unscripted).toEqual([]);
+    const log = (await rows(f)).filter((row) => row.party === 'main'); // the decision log holds what each call's titles cost and what Claude Code measured of its request
+    expect(log.filter((row) => row.event === 'stored').map((row) => row.titles)).toEqual([{ added: 2, titled: 1, titleChars: 12, textChars: 35 }, { added: 0, titled: 0, titleChars: 0, textChars: 0 }, { added: 0, titled: 0, titleChars: 0, textChars: 0 }]);
+    expect(log.filter((row) => row.event === 'measured').map(({ ts, version, ...row }) => row)).toEqual([{ event: 'measured', party: 'main', call: 'a71de5f7', argChars: 131, output: 812, context: 50_812 }]);
   });
 });

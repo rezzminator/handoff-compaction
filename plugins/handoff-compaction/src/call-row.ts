@@ -22,6 +22,14 @@ export type CallMeasure = { output?: number; context?: number; skills?: SkillNam
 /** Each list's items by number: those a call left held, and those it removed or closed, each with its title and who it waits on; `was`: the text of one whose text the call changed, before it. */
 export type CallItems = Partial<Record<ListName, { id: number; text: string; was?: string; title?: string; waits?: string }[]>>;
 
+/** What the items a call added carry, over every list: how many, how many of them with a title, and the characters of those titles beside the characters of the added texts; the decision log's `stored` row keeps it, so a title's cost is read from the log. */
+export type CallTitles = { added: number; titled: number; titleChars: number; textChars: number };
+/** `before`: the lists the call changed, empty for a rewrite, which adds every item anew. */
+export const callTitles = (before: Held['lists'], after: Held['lists']): CallTitles => {
+  const added = LISTS.flatMap((name) => after[name].items.filter((item) => !before[name].items.some((b) => b.id === item.id)));
+  return { added: added.length, titled: added.filter((item) => item.title !== undefined).length, titleChars: added.reduce((n, item) => n + (item.title?.length ?? 0), 0), textChars: added.reduce((n, item) => n + item.text.length, 0) };
+};
+
 /** Each list's items as a call left them, an edited one with the text it had, and the items it removed or closed, whose whole texts neither its arguments nor its result carry; `before`: the lists the call changed, empty for a rewrite, which numbers every item anew. */
 export const callItems = (before: Held['lists'], after: Held['lists']): CallItems =>
   Object.fromEntries(LISTS.map((name) => {
