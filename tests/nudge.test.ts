@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { callCompacts, finishText, k, lastNudge, noticeFor, nudgeLevel, nudgeStart, nudgeText } from '../plugins/handoff-compaction/src/nudge.ts';
+import { callCompacts, finishText, k, lastNudge, noticeFor, nudgeLevel, nudgeStart, nudgeText, resultPrompts, withPrompts } from '../plugins/handoff-compaction/src/nudge.ts';
 import { Parties } from '../plugins/handoff-compaction/src/parties.ts';
 import { emptyHeld } from '../plugins/handoff-compaction/src/lists.ts';
 
@@ -42,7 +42,7 @@ describe('nudgeStart', () => {
 const TOOL = 'mcp__handoff-compaction__handoff_compaction';
 const DEV_TOOL = 'mcp__handoff-compaction-dev__handoff_compaction';
 const WHERE = 'what only a later step reads goes in storage, and so does every brief you sent an agent, whole, and any command recipe or result table you may need again word for word (its value in storage.add); load_files only what the next step reads, a long file by its line range';
-const ARGS = `with objective, next and what the rest of the work needs added to orders, decisions, done, remaining and findings; ${WHERE}`;
+const ARGS = `with goals, next and what the rest of the work needs added to orders, decisions, done, remaining and findings; ${WHERE}`;
 const CHANGED = `with only what changed since your last frontier, by item number: remove what is finished, lifted or wrong, edit what changed, add what is new; ${WHERE}`;
 const FINISH = 'If the whole work finishes first, call it with the final report passed as reply, the finished steps removed from remaining, what the next turn needs added to done and findings, and next naming what follows the report: the call delivers the report as your final message and ends the turn.';
 const END = `Only if ${TOOL} is missing from your tools, carry on without it.`;
@@ -72,7 +72,7 @@ describe('nudgeText (R29)', () => {
 
   it('is the first notice to a main that holds no frontier when only the size is given, with the exact text', () => {
     expect(nudgeText({ tokens: 55_400 })).toBe(
-      'handoff-compaction: context 55k and increasing. A compaction drops what you have read, so reading done just before one is done twice: once the step in hand has its result saved and checked, and before you read for the next step, call mcp__handoff-compaction__handoff_compaction with objective, next and what the rest of the work needs added to orders, decisions, done, remaining and findings; what only a later step reads goes in storage, and so does every brief you sent an agent, whole, and any command recipe or result table you may need again word for word (its value in storage.add); load_files only what the next step reads, a long file by its line range. If the whole work finishes first, call it with the final report passed as reply, the finished steps removed from remaining, what the next turn needs added to done and findings, and next naming what follows the report: the call delivers the report as your final message and ends the turn. Only if mcp__handoff-compaction__handoff_compaction is missing from your tools, carry on without it.',
+      'handoff-compaction: context 55k and increasing. A compaction drops what you have read, so reading done just before one is done twice: once the step in hand has its result saved and checked, and before you read for the next step, call mcp__handoff-compaction__handoff_compaction with goals, next and what the rest of the work needs added to orders, decisions, done, remaining and findings; what only a later step reads goes in storage, and so does every brief you sent an agent, whole, and any command recipe or result table you may need again word for word (its value in storage.add); load_files only what the next step reads, a long file by its line range. If the whole work finishes first, call it with the final report passed as reply, the finished steps removed from remaining, what the next turn needs added to done and findings, and next naming what follows the report: the call delivers the report as your final message and ends the turn. Only if mcp__handoff-compaction__handoff_compaction is missing from your tools, carry on without it.',
     );
   });
 
@@ -93,7 +93,7 @@ describe('nudgeText (R29)', () => {
 
   it('names the storage folder when the party has one, so a later step\'s material is written there once and listed by name', () => {
     expect(nudgeText({ tokens: 55_400, notice: 4, storage: '/h/.local/state/handoff-compaction/shop/s1/storage' })).toBe(
-      `handoff-compaction: context 55k. Compact now: your next call is ${TOOL} with objective, next and what the rest of the work needs added to orders, decisions, done, remaining and findings; what only a later step reads goes in storage, and so does every brief you sent an agent, whole, and any command recipe or result table you may need again word for word (write it as a .md file in /h/.local/state/handoff-compaction/shop/s1/storage/, then storage.add its name and description); load_files only what the next step reads, a long file by its line range. An unfinished step goes in remaining and next: a frontier needs no finished step. ${END}`,
+      `handoff-compaction: context 55k. Compact now: your next call is ${TOOL} with goals, next and what the rest of the work needs added to orders, decisions, done, remaining and findings; what only a later step reads goes in storage, and so does every brief you sent an agent, whole, and any command recipe or result table you may need again word for word (write it as a .md file in /h/.local/state/handoff-compaction/shop/s1/storage/, then storage.add its name and description); load_files only what the next step reads, a long file by its line range. An unfinished step goes in remaining and next: a frontier needs no finished step. ${END}`,
     );
   });
 
@@ -115,6 +115,52 @@ describe('finishText', () => {
     expect(finishText({ tokens: 100_000, tool: DEV_TOOL })).toBe(
       `handoff-compaction: context 100k. Nothing to do yet. When the whole work is finished, call ${DEV_TOOL} with your final report passed as reply, so the user's reply meets a small context: the finished steps removed from remaining, what the next turn needs added to done and findings, and next naming what follows the report. The call delivers the report as your final message and ends the turn. Only if ${DEV_TOOL} is missing from your tools, carry on without it.`,
     );
+  });
+});
+
+describe('withPrompts', () => {
+  const NOTICE = 'the notice', CLOSING = "Each one's outcome lands in this call: a new goal, an edited item, a done line with its result, or a goal closed.";
+  const numbered = (n: number): string[] => Array.from({ length: n }, (_, i) => `prompt ${i + 1}`);
+
+  it('is the notice itself with no prompt, byte for byte', () => {
+    expect(withPrompts(NOTICE, [])).toBe(NOTICE);
+  });
+
+  it('ends the notice with the heading, one line a prompt, oldest first, and the closing line', () => {
+    expect(withPrompts(NOTICE, ['fix the parser'])).toBe(`${NOTICE}\n\nThe user's messages since your last frontier call (1):\n- "fix the parser"\n${CLOSING}`);
+  });
+
+  it('lists the 12 newest of 13 and says one older is not shown, but all 12 of 12 without that line', () => {
+    const lines = (from: number, to: number) => numbered(13).slice(from, to).map((p) => `- "${p}"`);
+    expect(withPrompts(NOTICE, numbered(13))).toBe([NOTICE, '', "The user's messages since your last frontier call (13):", '(1 older not shown)', ...lines(1, 13), CLOSING].join('\n'));
+    expect(withPrompts(NOTICE, numbered(12))).toBe([NOTICE, '', "The user's messages since your last frontier call (12):", ...lines(0, 12), CLOSING].join('\n'));
+  });
+
+  it.each<[string, number, string]>([['299 characters', 299, 'x'.repeat(299)], ['300 characters', 300, 'x'.repeat(300)], ['301 characters', 301, `${'x'.repeat(299)}…`], ['900 characters', 900, `${'x'.repeat(299)}…`]])('shows a prompt of %s as %#', (_name, n, shown) => {
+    expect(withPrompts(NOTICE, ['x'.repeat(n)]).split('\n')[3]).toBe(`- "${shown}"`);
+  });
+});
+
+describe('resultPrompts', () => {
+  const CLOSING = "Is each one's outcome in the frontier you just sent? One that is missing goes in your next frontier call.";
+  const numbered = (n: number): string[] => Array.from({ length: n }, (_, i) => `prompt ${i + 1}`);
+  const lines = (from: number, to: number) => numbered(13).slice(from, to).map((p) => `- "${p}"`);
+
+  it('is no line at all when no message is due', () => {
+    expect(resultPrompts([])).toEqual([]);
+  });
+
+  it('ends the result with a blank line, the heading with its count, one line a message oldest first, and the closing line', () => {
+    expect(resultPrompts(['fix the parser', 'then the docs'])).toEqual(['', "The user's messages since your previous frontier call (2):", '- "fix the parser"', '- "then the docs"', CLOSING]);
+  });
+
+  it('lists the 12 newest of 13 and says one older is not shown, but all 12 of 12 without that line', () => {
+    expect(resultPrompts(numbered(13))).toEqual(['', "The user's messages since your previous frontier call (13):", '(1 older not shown)', ...lines(1, 13), CLOSING]);
+    expect(resultPrompts(numbered(12))).toEqual(['', "The user's messages since your previous frontier call (12):", ...lines(0, 12), CLOSING]);
+  });
+
+  it.each<[string, number, string]>([['300 characters', 300, 'x'.repeat(300)], ['301 characters', 301, `${'x'.repeat(299)}…`]])('shows a message of %s as %#', (_name, n, shown) => {
+    expect(resultPrompts(['x'.repeat(n)])[2]).toBe(`- "${shown}"`);
   });
 });
 
@@ -151,8 +197,21 @@ describe('noticeFor', () => {
     });
   });
 
+  it.each<[string, string, boolean, boolean, boolean]>([
+    ['main holding a frontier', 'main', true, false, true],
+    ['main holding none', 'main', false, false, false],
+    ['main holding an over-sized frontier, asked for a rewrite', 'main', true, true, false],
+    ['a sub-agent holding a frontier', 'agent:a1', true, false, false],
+  ])('marks the nudge to end with the prompts since the last frontier call only for %s', (_name, key, held, rewrite, want) => {
+    const parties = new Parties();
+    if (held) Object.assign(parties.get(key), { held: Object.assign(emptyHeld(), { next: 'carry on' }) });
+    if (rewrite) parties.get(key).oversized = true;
+    const sent = noticeFor(parties, key, 160_000, MARKS, ['haiku'], DEV_TOOL, rewrite ? 'mcp__handoff-compaction__frontier_rewrite' : undefined).sent;
+    expect([sent?.row.event, sent?.prompts === true]).toEqual(['nudge', want]);
+  });
+
   it('names frontier_rewrite and asks for the whole frontier while the party is over-sized, in a nudge and the finish notice; a party under its limit is asked by handoff_compaction', () => {
-    const REWRITE = 'mcp__handoff-compaction__frontier_rewrite', parties = new Parties(), whole = `with your whole frontier rewritten from scratch: objective, next and every list as plain arrays of texts, nothing that is still needed left out; ${WHERE}`;
+    const REWRITE = 'mcp__handoff-compaction__frontier_rewrite', parties = new Parties(), whole = `with your whole frontier rewritten from scratch: goals, next and every list as plain arrays of texts, nothing that is still needed left out; ${WHERE}`;
     parties.get('agent:a1').oversized = true, parties.get('main').oversized = true;
     expect(noticeFor(parties, 'agent:a1', 160_000, MARKS, ['haiku'], DEV_TOOL, REWRITE).sent?.text).toBe(`handoff-compaction: context 160k and increasing. A compaction drops what you have read, so reading done just before one is done twice: once the step in hand has its result saved and checked, and before you read for the next step, call ${REWRITE} ${whole}. Skip it if all your work ends within a few calls. Only if ${REWRITE} is missing from your tools, carry on without it.`);
     expect(noticeFor(parties, 'main', 120_000, MARKS, ['haiku'], DEV_TOOL, REWRITE).sent?.text).toBe(finishText({ tokens: 120_000, tool: REWRITE }));
@@ -180,7 +239,7 @@ describe('noticeFor', () => {
 
   it('asks a party holding a frontier for its changes by item number and shows it no list, in every notice of a cycle', () => {
     const parties = new Parties(), held = emptyHeld();
-    held.objective = 'Fix the parser';
+    held.lists.goals.items.push({ id: 1, text: 'Fix the parser' });
     held.lists.orders.items.push({ id: 1, text: 'no new dependencies' });
     parties.get('main').held = held;
     expect(noticeFor(parties, 'main', 160_000, MARKS, ['haiku'])?.sent?.text).toBe(`handoff-compaction: context 160k and increasing. A compaction drops what you have read, so reading done just before one is done twice: once the step in hand has its result saved and checked, and before you read for the next step, call ${TOOL} ${CHANGED}. ${FINISH} ${END}`);

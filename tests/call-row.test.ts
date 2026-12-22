@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { fakeEngine, usage } from './fakes/engine.ts';
-import { callKey, callResultRow, callRow, type CallMeasure, type CallProps } from '../plugins/handoff-compaction/src/call-row.ts';
+import { rows } from './fakes/session.ts';
+import { allKey, callItems, callKey, callTitles, callResultRow, callRow, callStats, foldKey, itemKey, type CallItems, type CallMeasure, type CallProps } from '../plugins/handoff-compaction/src/call-row.ts';
+import { emptyHeld, listApply } from '../plugins/handoff-compaction/src/lists.ts';
 import type { RowNode } from '../plugins/handoff-compaction/src/wake-row.ts';
 
 const FORWARD = 'mcp__handoff-compaction__handoff_compaction';
@@ -9,7 +11,6 @@ const BEHIND = 'The newest messages after this call that fit are kept verbatim b
 
 /** A main chat's call past its notice point, as its result reads: every kind of change, two files to load. */
 const STORED = [
-  'objective replaced',
   'Added to decisions: [2], [3]',
   'Edited in done: [1], was: Cause found',
   'Removed from remaining: [3] the old step, which named [9] and [12]',
@@ -20,11 +21,14 @@ const STORED = [
   'Described notes.md',
   'Storage no longer lists old.md',
   'remaining.add[2] must be a text; got a number: skipped.',
-  'Frontier: 9,321 characters in 28 items (orders 18, decisions 2, done 1, remaining 1, findings 6)',
+  'Closed goal [2]: the docs — merged. Remove or edit every item only it needed, and each order given only for it.',
+  'Frontier: 9,321 characters in 29 items (orders 18, goals 1, decisions 2, done 1, remaining 1, findings 6)',
   'Storage: 2 files (map.md, notes.md)',
   `Frontier stored with 2 files to load. It installs at the end of this turn, or at Claude Code's next compaction ask if one comes first. ${BEHIND}, so finish the step in hand; you need not stop.`,
   END,
 ].join('\n');
+/** A call that closed two goals, one whose text holds a bracketed number. */
+const CLOSED = ['next unchanged', 'Closed goal [4]: ship [9] — merged. Remove or edit every item only it needed, and each order given only for it.', 'Closed goal [12]: docs — dropped. Remove or edit every item only it needed, and each order given only for it.', 'Frontier: 40 characters in 1 items (done 1)', 'Storage: none', `Frontier stored. It installs at the end of this turn, or at Claude Code's next compaction ask if one comes first. ${BEHIND}, so finish the step in hand; you need not stop.`, END].join('\n');
 /** A call below its notice point that changed nothing but `next`, which it sent as it was held. */
 const UPDATED = ['next unchanged', 'Frontier: 40 characters in 1 items (done 1)', 'Storage: none', 'Frontier updated. Nothing compacts: your context is still too small for a compaction to pay, and stays as it is. Carry on; a handoff-compaction notice asks for the call once it has grown enough.', END].join('\n');
 /** Results carrying the call's model and cache_1h lines: both changing at the compaction the call makes; a result written before such a call compacted, with a forced 5-minute cache; a name not taken, with the length already set; a sub-agent's, its length the main chat's. */
@@ -35,98 +39,333 @@ const REFUSED = SETS('model no-such-model: not taken (model_not_found, status 40
 const SUBAGENT = SETS('model opus: you continue on it from the first request after this compaction.', 'cache_1h: the prompt-cache length is one per Claude Code process, set by the main chat and shared by every sub-agent; a sub-agent cannot set its own, so nothing changes.');
 /** A main chat's call with reply past its ask point: it installs inside the turn, and its reply is delivered as the final message. */
 const REPLIED = ['next unchanged', 'Frontier: 40 characters in 1 items (done 1)', 'Storage: none', `Frontier stored. It installs before your next request, inside this turn: what you have read is gone then, and the rest of the turn, your reply to the user included, is written from the frontier. ${BEHIND}.`, 'Your reply is delivered word for word as your final message to the user, and your turn ends with it: write nothing after this call.', END].join('\n');
-/** A sub-agent's first call, with no objective, before Claude Code asked, as a build before the result's storage line wrote it. */
-const WAITING = ['next set', 'Frontier: 4 characters in 0 items', `Frontier stored, without objective: send it before it installs, or the wake names it missing. Claude Code has not asked to compact you yet: it installs at Claude Code's next ask, from about 67k context. ${BEHIND}. Carry on with your work.`, END].join('\n');
-/** A call whose done list overflows: its result names the split in a line of its own. */
-const SPLIT = ['next unchanged', 'Frontier: 63,704 characters in 57 items (done 57)', 'Done: 11 newest items stay in your wake, 46 earlier in /h/.local/state/handoff-compaction/proj/s1/done-earlier.md', 'Storage: none', 'Frontier updated. Nothing compacts: your context is still too small for a compaction to pay, and stays as it is. Carry on; a handoff-compaction notice asks for the call once it has grown enough.', END].join('\n');
+/** A sub-agent's first call, with no goal, before Claude Code asked, as a build before the result's storage line wrote it. */
+const WAITING = ['next set', 'Frontier: 4 characters in 0 items', `Frontier stored, without goals: send it before it installs, or the wake names it missing. Claude Code has not asked to compact you yet: it installs at Claude Code's next ask, from about 67k context. ${BEHIND}. Carry on with your work.`, END].join('\n');
 const FAILED = `handoff_compaction failed, nothing stored: disk full\n${END}`;
 
-const DIM = { dimColor: true };
-const T = (value: string, props: RowNode['props'] = {}): RowNode => ({ type: 'Text', props, children: [value] });
-const line = (label: string, ...cells: RowNode[]): RowNode => ({ type: 'Text', props: {}, children: [T(label.padEnd(11), DIM), ...cells.flatMap((c, i) => (i === 0 ? [c] : ['  ', c]))] });
-const drawn = (head: RowNode[], lines?: RowNode[]): RowNode => ({
-  type: 'Box', props: { flexDirection: 'column', marginTop: 1 },
-  children: [{ type: 'Text', props: {}, children: head }, ...(lines === undefined ? [] : [{ type: 'Box' as const, props: { flexDirection: 'row' }, children: [T('  ⎿  ', DIM), { type: 'Box' as const, props: { flexDirection: 'column' }, children: lines }] }])],
-});
-const DONE = [T('● ', { color: 'success' }), T('handoff_compaction', { bold: true })];
-const NOTHING: RowNode = { type: 'Box', props: { display: 'none' } };
-const EMPTY = T('0', DIM), SAME = T('unchanged', DIM), NONE = T('none', DIM);
-const UNKNOWN_SKILLS = line('skills', T('not known: the call came before a plugin reload or a resume', DIM));
-/** The model and cache rows of a call that sent neither. */
-const SETTINGS = [line('model', SAME), line('cache', SAME)];
+/** A row's tree as the lines a person sees, each styled stretch tagged with its style: `{dim:…}`, `{success:…}`, `{bold:…}`, `{1row:…}` a text cut at the surface's width, `{max3:…}` one of three rows at most; a toggle as `<key>…</>`, its key after the call's own; a bordered box as `╭ {its props}`, `│ ` before each of its lines, `╰`; a box's left margin as spaces, its top margin as a blank line. */
+function paint(node: RowNode | string | undefined): string[] {
+  if (node === undefined) return ['(the engine draws it)'];
+  if (typeof node === 'string') return [node];
+  const kids = (node.children ?? []).map(paint), { key, plain: _plain, flexDirection, flexShrink: _shrink, flexGrow: _grow, marginLeft, marginTop, display, borderStyle, ...style } = node.props;
+  if (node.type === 'Button') return [`<${String(key).replace(/^handoff-compaction:call:[0-9a-f]{8}:/, '')}>${kids.flat().join('')}</>`];
+  if (node.type === 'Text') {
+    const tags = Object.entries(style).map(([name, value]) => (name === 'dimColor' ? 'dim' : name === 'color' ? String(value) : name === 'wrap' && value === 'truncate-end' ? '1row' : name === 'maxLines' ? `max${value}` : value === true ? name : `${name}=${value}`));
+    return [tags.length === 0 ? kids.flat().join('') : `{${tags.join(',')}:${kids.flat().join('')}}`];
+  }
+  if (display === 'none') return ['(nothing)'];
+  const lines = flexDirection !== 'column' ? (() => { const tall = kids.findIndex((k) => k.length > 1), before = kids.slice(0, tall < 0 ? kids.length : tall).flat().join(''); return tall < 0 ? [before] : kids[tall]!.map((line, i) => (i === 0 ? before : ' '.repeat(before.length)) + line); })() : kids.flat();
+  const boxed = borderStyle === undefined ? lines : [`╭ ${JSON.stringify(style)}`, ...lines.map((line) => `│ ${line}`), '╰'];
+  return [...(marginTop === undefined ? [] : ['']), ...boxed.map((line) => ' '.repeat(Number(marginLeft ?? 0)) + line)];
+}
 
 const call = (over: Partial<CallProps> = {}): CallProps => ({ tool: FORWARD, input: { next: 'x' }, isRunning: false, isErrored: false, ...over });
+const NOTHING: RowNode = { type: 'Box', props: { display: 'none' } };
+const NOT_HELD = "{dim:its other items are not known, and a removed or edited item's old text is cut at 80 characters: the call came before a plugin reload or a resume}";
+const RULE = `{dim,1row:${'─'.repeat(64)}}`;
 
 describe('callRow: what a handoff_compaction call draws in place of its arguments and result', () => {
-  it.each<[string, CallProps, CallMeasure | undefined, RowNode | undefined]>([
-    ['a stored call draws every list with what it holds and each change by item number, both texts, the storage, the load files, the skills its wake drops and carries, what it wrote, the frontier and the context', call({ output: STORED }), { output: 2080, context: 218_300, skills: { drops: ['ultimate', 'dataviz'], carries: ['god-speed'] } }, drawn([...DONE, T('  frontier stored', { color: 'success' }), T(' · compacts at the end of this turn', DIM)], [
-      line('orders', T('18')),
-      line('decisions', T('2  '), T('+2 [2] [3]', { color: 'success' })),
-      line('done', T('1  '), T('~1 [1]', { color: 'warning' })),
-      line('remaining', T('1  '), T('-1 [3]', { color: 'error' })),
-      line('blocked', EMPTY),
-      line('findings', T('6  '), T('~1 [7]', { color: 'warning' }), T('-1 [6]', { color: 'error' })),
-      line('objective', T('replaced', { color: 'warning' })),
-      line('next', T('replaced', { color: 'warning' })),
-      line('storage', T('2 files: map.md, notes.md'), T('+map.md', { color: 'success' }), T('~notes.md', { color: 'warning' }), T('-old.md', { color: 'error' })),
-      line('load_files', T('2 read in at the install')),
-      ...SETTINGS, line('skills', T('drops 2: ultimate, dataviz', { color: 'error' }), T('·', DIM), T('carries 1: god-speed')),
-      line('wrote', T('12 chars of arguments · its request wrote 2,080 tokens')),
-      line('frontier', T('9,321 chars · 28 items')),
-      line('context', T('218k at the call')),
-    ])],
-    ['a call below its notice point says nothing compacts, and one that changed nothing still draws every part, the empty ones too', call({ output: UPDATED }), undefined, drawn([...DONE, T('  frontier updated', { color: 'warning' }), T(' · nothing compacts, the context is still small', DIM)], [
-      line('orders', EMPTY), line('decisions', EMPTY), line('done', T('1')), line('remaining', EMPTY), line('blocked', EMPTY), line('findings', EMPTY),
-      line('objective', SAME), line('next', SAME), line('storage', NONE), line('load_files', NONE), ...SETTINGS, UNKNOWN_SKILLS,
-      line('wrote', T('12 chars of arguments')),
-      line('frontier', T('40 chars · 1 item')),
-    ])],
-    ['a call with reply draws its length and that it is delivered as the final message below, never its text', call({ input: { next: 'x', reply: 'All done: three parsers ship.' }, output: REPLIED }), undefined, drawn([...DONE, T('  frontier stored', { color: 'success' }), T(' · compacts before the next request', DIM)], [
-      line('orders', EMPTY), line('decisions', EMPTY), line('done', T('1')), line('remaining', EMPTY), line('blocked', EMPTY), line('findings', EMPTY),
-      line('objective', SAME), line('next', SAME), line('storage', NONE), line('load_files', NONE), line('reply', T('29 chars'), T('delivered as the final message below', DIM)), ...SETTINGS, UNKNOWN_SKILLS,
-      line('wrote', T('52 chars of arguments')),
-      line('frontier', T('40 chars · 1 item')),
-    ])],
-    ["a sub-agent's call names Claude Code's ask and what the frontier lacks, and a result with no storage line says the storage is not reported", call({ tool: 'mcp__handoff-compaction-dev__handoff_compaction', output: WAITING }), { output: 300, skills: { drops: [], carries: [] } }, drawn([...DONE, T('  frontier stored', { color: 'success' }), T(" · compacts at Claude Code's next ask", DIM), T(' · without objective', { color: 'warning' })], [
-      line('orders', EMPTY), line('decisions', EMPTY), line('done', EMPTY), line('remaining', EMPTY), line('blocked', EMPTY), line('findings', EMPTY),
-      line('objective', T('missing', { color: 'error' })), line('next', T('set', { color: 'success' })), line('storage', T('not reported', DIM)), line('load_files', NONE), ...SETTINGS, line('skills', T('none loaded', DIM)),
-      line('wrote', T('12 chars of arguments · its request wrote 300 tokens')),
-      line('frontier', T('4 chars · 0 items')),
-    ])],
-    ['a call whose done list overflows draws the split, how many done items stay in the wake and how many are in the file, in a row of its own', call({ output: SPLIT }), undefined, drawn([...DONE, T('  frontier updated', { color: 'warning' }), T(' · nothing compacts, the context is still small', DIM)], [
-      line('orders', EMPTY), line('decisions', EMPTY), line('done', T('57')), line('remaining', EMPTY), line('blocked', EMPTY), line('findings', EMPTY),
-      line('objective', SAME), line('next', SAME), line('storage', NONE), line('load_files', NONE), ...SETTINGS, UNKNOWN_SKILLS,
-      line('wrote', T('12 chars of arguments')),
-      line('frontier', T('63,704 chars · 57 items')),
-      line('done split', T('11 newest in the wake · 46 earlier in done-earlier.md')),
-    ])],
-    ["a done split with one item left in the wake is read from its singular line, and a wake that drops no skill names only those it carries, the one the call's keep_skills carries marked apart", call({ output: SPLIT.replace('11 newest items stay', '1 newest item stays') }), { skills: { drops: [], carries: ['god-speed', 'ultimate'], kept: ['ultimate'] } }, drawn([...DONE, T('  frontier updated', { color: 'warning' }), T(' · nothing compacts, the context is still small', DIM)], [
-      line('orders', EMPTY), line('decisions', EMPTY), line('done', T('57')), line('remaining', EMPTY), line('blocked', EMPTY), line('findings', EMPTY),
-      line('objective', SAME), line('next', SAME), line('storage', NONE), line('load_files', NONE), ...SETTINGS, line('skills', T('carries 2: god-speed, ultimate (keep_skills)')),
-      line('wrote', T('12 chars of arguments')),
-      line('frontier', T('63,704 chars · 57 items')),
-      line('done split', T('1 newest in the wake · 46 earlier in done-earlier.md')),
-    ])],
-    ['a call still running draws its name alone', call({ isRunning: true }), undefined, drawn([T('● ', DIM), T('handoff_compaction', { bold: true }), T('  writing the frontier', DIM)])],
-    ['a failed call stays whole', call({ output: FAILED }), undefined, undefined],
-    ['a result that is no text stays whole', call({ output: { content: STORED } }), undefined, undefined],
-    ...([
-      ['a model and a cache length that change at the compaction the call makes, in green with when', CHANGING, line('model', T('opus', { color: 'success' }), T('from the first request after this compaction', DIM)), line('cache', T('1 hour', { color: 'success' }), T('from this compaction on', DIM))],
-      ['a model left waiting by a result written before such a call compacted, and a cache length a forced 5 minutes refuses', WAITS, line('model', T('opus', { color: 'warning' }), T("waits for main's next compaction", DIM)), line('cache', T('1 hour not taken', { color: 'error' }), T('FORCE_PROMPT_CACHING_5M=1 keeps 5 minutes', DIM))],
-      ['a model name not taken with why, and a cache length already set', REFUSED, line('model', T('no-such-model not taken', { color: 'error' }), T('model_not_found, status 404', DIM)), line('cache', T('5 minutes already so', DIM))],
-      ["a sub-agent's model switched like main's, and its cache length the main chat's process-wide one", SUBAGENT, line('model', T('opus', { color: 'success' }), T('from the first request after this compaction', DIM)), line('cache', T("the main chat's process-wide length", DIM))],
-    ] as [string, string, RowNode, RowNode][]).map(([name, output, model, cache]): [string, CallProps, CallMeasure | undefined, RowNode | undefined] => [name, call({ output }), undefined, drawn([...DONE, T('  frontier stored', { color: 'success' }), T(' · compacts at the end of this turn', DIM)], [
-      line('orders', EMPTY), line('decisions', EMPTY), line('done', T('1')), line('remaining', EMPTY), line('blocked', EMPTY), line('findings', EMPTY),
-      line('objective', SAME), line('next', SAME), line('storage', NONE), line('load_files', NONE), model, cache, UNKNOWN_SKILLS,
-      line('wrote', T('12 chars of arguments')),
-      line('frontier', T('40 chars · 1 item')),
-    ])]),
-    ['the expanded view keeps the arguments and the result whole', call({ output: STORED, isExpanded: true }), undefined, undefined],
-    ['a call that errored stays whole', call({ output: STORED, isErrored: true }), undefined, undefined],
-    ['a call an abort cut stays whole', call({ isInterrupted: true }), undefined, undefined],
-    ["another tool's row stays whole", call({ tool: 'mcp__handoff-compaction__look_back', output: STORED }), undefined, undefined],
-  ])('%s', (_name, props, measure, tree) => {
-    expect(callRow(props, measure)).toEqual(tree);
+  it.each<[string, CallProps, CallMeasure | undefined, string[]]>([
+    ['a stored call draws its next step, each list with what it holds and each change by number where this process holds no item to name it by, the lists that hold nothing on one line, what comes with it, and its sizes', call({ output: STORED }), { output: 2080, context: 218_300, skills: { drops: ['ultimate', 'dataviz'], carries: ['god-speed', 'pfm'], kept: ['pfm'] } }, [
+      '',
+      '{success:● }{bold:handoff_compaction}{success:  frontier stored}{dim: · compacts at the end of this turn}',
+      '{dim:  ⎿  }{dim:  next       }{warning:~ }{max3:x}',
+      '           {dim,1row:────────────────────────────────────────────────────────────────}',
+      '           <orders>{1row:{dim:▸ }{dim:orders     }18 }</>',
+      '           <goals>{1row:{dim:▸ }{dim:goals      }1    {error:- the docs — merged}}</>',
+      '           <decisions>{1row:{dim:▸ }{dim:decisions  }2    {success:+ [2] · [3]}}</>',
+      '           <done>{1row:{dim:▸ }{dim:done       }1    {warning:~ [1]}}</>',
+      '           <remaining>{1row:{dim:▸ }{dim:remaining  }1    {error:- [3]}}</>',
+      '           <findings>{1row:{dim:▸ }{dim:findings   }6    {warning:~ [7]}  {error:- [6]}}</>',
+      '           {dim:  empty      }{dim:blocked}',
+      '           {dim,1row:────────────────────────────────────────────────────────────────}',
+      '           {dim:  with       }storage 2 files {success:+map.md} {warning:~notes.md} {error:-old.md}{dim: · }loads 2 files{dim: · }{error:drops skills ultimate, dataviz}{dim: · }carries skills god-speed, pfm (keep_skills)',
+      '           {dim:  size       }{dim:frontier 9,321 chars in 29 items}{dim: · }{dim:call 12 chars, 2,080 tokens}{dim: · }{dim:context 218k}',
+    ]],
+    ['a call below its notice point says nothing compacts; one that sent the next step it held draws it unmarked, and draws no line for what does not come with it', call({ output: UPDATED }), undefined, [
+      '',
+      '{success:● }{bold:handoff_compaction}{warning:  frontier updated}{dim: · nothing compacts, the context is still small}',
+      '{dim:  ⎿  }{dim:  next       }{max3:x}',
+      '           {dim,1row:────────────────────────────────────────────────────────────────}',
+      '           <done>{1row:{dim:▸ }{dim:done       }1  }</>',
+      '           {dim:  empty      }{dim:orders · goals · decisions · remaining · blocked · findings}',
+      '           {dim,1row:────────────────────────────────────────────────────────────────}',
+      '           {dim:  size       }{dim:frontier 40 chars in 1 item}{dim: · }{dim:call 12 chars}',
+    ]],
+    ['a call that left the next step out draws the one the frontier kept', call({ input: { done: { add: ['a'] } }, output: UPDATED.replace('next unchanged', 'next kept: Run the gate') }), undefined, [
+      '',
+      '{success:● }{bold:handoff_compaction}{warning:  frontier updated}{dim: · nothing compacts, the context is still small}',
+      '{dim:  ⎿  }{dim:  next       }{max3:Run the gate}',
+      '           {dim,1row:────────────────────────────────────────────────────────────────}',
+      '           <done>{1row:{dim:▸ }{dim:done       }1  }</>',
+      '           {dim:  empty      }{dim:orders · goals · decisions · remaining · blocked · findings}',
+      '           {dim,1row:────────────────────────────────────────────────────────────────}',
+      '           {dim:  size       }{dim:frontier 40 chars in 1 item}{dim: · }{dim:call 22 chars}',
+    ]],
+    ['a call with reply draws its length and that it is the final message below, never its text', call({ input: { next: 'x', reply: 'All done: three parsers ship.' }, output: REPLIED }), undefined, [
+      '',
+      '{success:● }{bold:handoff_compaction}{success:  frontier stored}{dim: · compacts before the next request}',
+      '{dim:  ⎿  }{dim:  next       }{max3:x}',
+      '           {dim,1row:────────────────────────────────────────────────────────────────}',
+      '           <done>{1row:{dim:▸ }{dim:done       }1  }</>',
+      '           {dim:  empty      }{dim:orders · goals · decisions · remaining · blocked · findings}',
+      '           {dim,1row:────────────────────────────────────────────────────────────────}',
+      '           {dim:  with       }reply 29 chars, the final message below',
+      '           {dim:  size       }{dim:frontier 40 chars in 1 item}{dim: · }{dim:call 52 chars}',
+    ]],
+    ['each closed goal draws as a removed goal, the number in its text never read as one', call({ output: CLOSED }), undefined, [
+      '',
+      '{success:● }{bold:handoff_compaction}{success:  frontier stored}{dim: · compacts at the end of this turn}',
+      '{dim:  ⎿  }{dim:  next       }{max3:x}',
+      '           {dim,1row:────────────────────────────────────────────────────────────────}',
+      '           <goals>{1row:{dim:▸ }{dim:goals      }{dim:0  }  {error:- ship [9] — merged · docs — dropped}}</>',
+      '           <done>{1row:{dim:▸ }{dim:done       }1  }</>',
+      '           {dim:  empty      }{dim:orders · decisions · remaining · blocked · findings}',
+      '           {dim,1row:────────────────────────────────────────────────────────────────}',
+      '           {dim:  size       }{dim:frontier 40 chars in 1 item}{dim: · }{dim:call 12 chars}',
+    ]],
+    ['a model and a cache length that change draw green with when', call({ output: CHANGING }), undefined, [
+      '',
+      '{success:● }{bold:handoff_compaction}{success:  frontier stored}{dim: · compacts at the end of this turn}',
+      '{dim:  ⎿  }{dim:  next       }{max3:x}',
+      '           {dim,1row:────────────────────────────────────────────────────────────────}',
+      '           <done>{1row:{dim:▸ }{dim:done       }1  }</>',
+      '           {dim:  empty      }{dim:orders · goals · decisions · remaining · blocked · findings}',
+      '           {dim,1row:────────────────────────────────────────────────────────────────}',
+      '           {dim:  with       }{success:model opus}{dim: from the first request after this compaction}{dim: · }{success:cache 1 hour}{dim: from this compaction on}',
+      '           {dim:  size       }{dim:frontier 40 chars in 1 item}{dim: · }{dim:call 12 chars}',
+    ]],
+    ['a model that waits draws yellow, a cache length a forced 5 minutes keeps draws red with why', call({ output: WAITS }), undefined, [
+      '',
+      '{success:● }{bold:handoff_compaction}{success:  frontier stored}{dim: · compacts at the end of this turn}',
+      '{dim:  ⎿  }{dim:  next       }{max3:x}',
+      '           {dim,1row:────────────────────────────────────────────────────────────────}',
+      '           <done>{1row:{dim:▸ }{dim:done       }1  }</>',
+      '           {dim:  empty      }{dim:orders · goals · decisions · remaining · blocked · findings}',
+      '           {dim,1row:────────────────────────────────────────────────────────────────}',
+      '           {dim:  with       }{warning:model opus}{dim: waits for main\'s next compaction}{dim: · }{error:cache 1 hour not taken}{dim: FORCE_PROMPT_CACHING_5M=1 keeps 5 minutes}',
+      '           {dim:  size       }{dim:frontier 40 chars in 1 item}{dim: · }{dim:call 12 chars}',
+    ]],
+    ['a model not taken draws red with why, a cache length already so draws dim', call({ output: REFUSED }), undefined, [
+      '',
+      '{success:● }{bold:handoff_compaction}{success:  frontier stored}{dim: · compacts at the end of this turn}',
+      '{dim:  ⎿  }{dim:  next       }{max3:x}',
+      '           {dim,1row:────────────────────────────────────────────────────────────────}',
+      '           <done>{1row:{dim:▸ }{dim:done       }1  }</>',
+      '           {dim:  empty      }{dim:orders · goals · decisions · remaining · blocked · findings}',
+      '           {dim,1row:────────────────────────────────────────────────────────────────}',
+      '           {dim:  with       }{error:model no-such-model not taken}{dim: model_not_found, status 404}{dim: · }{dim:cache 5 minutes already so}',
+      '           {dim:  size       }{dim:frontier 40 chars in 1 item}{dim: · }{dim:call 12 chars}',
+    ]],
+    ["a sub-agent's cache length is the main chat's", call({ output: SUBAGENT }), undefined, [
+      '',
+      '{success:● }{bold:handoff_compaction}{success:  frontier stored}{dim: · compacts at the end of this turn}',
+      '{dim:  ⎿  }{dim:  next       }{max3:x}',
+      '           {dim,1row:────────────────────────────────────────────────────────────────}',
+      '           <done>{1row:{dim:▸ }{dim:done       }1  }</>',
+      '           {dim:  empty      }{dim:orders · goals · decisions · remaining · blocked · findings}',
+      '           {dim,1row:────────────────────────────────────────────────────────────────}',
+      '           {dim:  with       }{success:model opus}{dim: from the first request after this compaction}{dim: · }{dim:cache the main chat\'s process-wide length}',
+      '           {dim:  size       }{dim:frontier 40 chars in 1 item}{dim: · }{dim:call 12 chars}',
+    ]],
+    ['a first call with no goal says so in its head and draws goals as missing; a result with no storage line draws no storage', call({ output: WAITING }), undefined, [
+      '',
+      '{success:● }{bold:handoff_compaction}{success:  frontier stored}{dim: · compacts at Claude Code\'s next ask}{warning: · without goals}',
+      '{dim:  ⎿  }{dim:  next       }{success:+ }{max3:x}',
+      '           {dim,1row:────────────────────────────────────────────────────────────────}',
+      '           {dim:  goals      }{error:missing}',
+      '           {dim:  empty      }{dim:orders · decisions · done · remaining · blocked · findings}',
+      '           {dim,1row:────────────────────────────────────────────────────────────────}',
+      '           {dim:  size       }{dim:frontier 4 chars in 0 items}{dim: · }{dim:call 12 chars}',
+    ]],
+    ['a frontier_rewrite call draws under its own name', call({ tool: 'mcp__handoff-compaction__frontier_rewrite', output: UPDATED }), undefined, [
+      '',
+      '{success:● }{bold:frontier_rewrite}{warning:  frontier updated}{dim: · nothing compacts, the context is still small}',
+      '{dim:  ⎿  }{dim:  next       }{max3:x}',
+      '           {dim,1row:────────────────────────────────────────────────────────────────}',
+      '           <done>{1row:{dim:▸ }{dim:done       }1  }</>',
+      '           {dim:  empty      }{dim:orders · goals · decisions · remaining · blocked · findings}',
+      '           {dim,1row:────────────────────────────────────────────────────────────────}',
+      '           {dim:  size       }{dim:frontier 40 chars in 1 item}{dim: · }{dim:call 12 chars}',
+    ]],
+    ['a call still running draws its name alone', call({ isRunning: true }), undefined, [
+      '',
+      '{dim:● }{bold:handoff_compaction}{dim:  writing the frontier}',
+    ]],
+    ['a failed call stays whole', call({ output: FAILED }), undefined, ['(the engine draws it)']],
+    ['a result that is no text stays whole', call({ output: { content: STORED } }), undefined, ['(the engine draws it)']],
+    ['the expanded view keeps the arguments and the result whole', call({ output: STORED, isExpanded: true }), undefined, ['(the engine draws it)']],
+    ['a call that errored stays whole', call({ output: STORED, isErrored: true }), undefined, ['(the engine draws it)']],
+    ['a call an abort cut stays whole', call({ isInterrupted: true }), undefined, ['(the engine draws it)']],
+    ["another tool's call stays whole", call({ tool: 'Bash', output: STORED }), undefined, ['(the engine draws it)']],
+  ])('%s', (_name, props, measure, lines) => {
+    expect(paint(callRow(props, measure))).toEqual(lines);
+  });
+
+  /** The items a process holds of the STORED call: titled ones, one named by the label its text opens with, untitled ones short and long, a step that waits, an edited and a removed one. */
+  const HELD: CallItems = {
+    goals: [{ id: 1, text: 'Speed up the importer' }, { id: 2, text: 'the docs' }],
+    decisions: [{ id: 1, text: 'Batch size stays 1,000.', title: 'Batch size' }, { id: 2, text: 'Tests live in tests/; run `npm test` first. Never push.', title: 'Test home' }, { id: 3, text: 'Cause found: the cache held ten minutes' }],
+    done: [{ id: 1, text: 'Cause found and fixed in cache.go', was: 'Cause found', title: 'Cache fix' }],
+    remaining: [{ id: 2, text: 'Ask about the batch size', title: 'Ask', waits: 'user' }, { id: 3, text: 'the old step, which named [9] and [12]', title: 'Old step' }, { id: 4, text: 'An untitled step whose text runs well past the words its toggle holds' }],
+    findings: [{ id: 6, text: 'a wrong finding' }, { id: 7, text: 'new', was: 'old' }, { id: 8, text: 'short' }],
+  };
+  const input = { next: 'Run the gate; then land.' };
+  const under = (list: string, opened: string[], measure: CallMeasure | undefined = { items: HELD }, of: unknown = input): string[] => {
+    const lines = paint(callRow(call({ input: of, output: STORED }), measure, new Set(opened))), from = lines.findIndex((line) => line.includes(`<${list}>`)), to = lines.findIndex((line, i) => i > from && /^ {11}\S/.test(line));
+    return lines.slice(from, to).map((line) => line.slice(11));
+  };
+
+  it('names each change on a folded line by its item\'s title, its label, a goal\'s own text or its number, and a list the call left alone by what it holds', () => {
+    const lines = paint(callRow(call({ input, output: STORED }), { items: { ...HELD, orders: [{ id: 1, text: 'Never push.', title: 'No push' }, { id: 2, text: 'untitled order' }, { id: 3, text: 'Scope: this repo only' }] } }));
+    expect(lines.filter((line) => line.includes('</>'))).toEqual([
+      '           <orders>{1row:{dim:▸ }{dim:orders     }18   {dim:No push · Scope · +1 more}}</>',
+      '           <goals>{1row:{dim:▸ }{dim:goals      }1    {error:- the docs}}</>',
+      '           <decisions>{1row:{dim:▸ }{dim:decisions  }2    {success:+ Test home · Cause found}}</>',
+      '           <done>{1row:{dim:▸ }{dim:done       }1    {warning:~ Cache fix}}</>',
+      '           <remaining>{1row:{dim:▸ }{dim:remaining  }1    {error:- Old step}}</>',
+      '           <findings>{1row:{dim:▸ }{dim:findings   }6    {warning:~ [7]}  {error:- [6]}}</>',
+    ]);
+  });
+
+  it('cuts a folded line\'s names once they pass 56 characters, at least one drawn, and counts the rest', () => {
+    const many = (n: number, title: (i: number) => string): CallItems => ({ orders: Array.from({ length: n }, (_, i) => ({ id: i + 1, text: 't', title: title(i) })) });
+    const orders = (items: CallItems): string => paint(callRow(call({ input, output: STORED }), { items })).find((line) => line.includes('<orders>'))!;
+    expect([orders(many(3, () => 'x'.repeat(17))), orders(many(4, () => 'x'.repeat(17))), orders(many(2, () => 'y'.repeat(32)))]).toEqual([
+      '           <orders>{1row:{dim:▸ }{dim:orders     }18   {dim:xxxxxxxxxxxxxxxxx · xxxxxxxxxxxxxxxxx · +1 more}}</>',
+      '           <orders>{1row:{dim:▸ }{dim:orders     }18   {dim:xxxxxxxxxxxxxxxxx · xxxxxxxxxxxxxxxxx · +2 more}}</>',
+      '           <orders>{1row:{dim:▸ }{dim:orders     }18   {dim:yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy · +1 more}}</>',
+    ]);
+  });
+
+  it('draws an opened list as an index, one row an item: a bar in its change\'s colour, its number, its name in one column, who a step waits on, the start of its text; an untitled item\'s opening words in the name\'s place; then the line that opens them all', () => {
+    expect([under('decisions', [foldKey(input, 'decisions')]), under('remaining', [foldKey(input, 'remaining')]), under('findings', [foldKey(input, 'findings')]), under('done', [foldKey(input, 'done')])]).toEqual([
+      [
+        '<decisions>{1row:{dim:▾ }{dim:decisions  }2    {success:+ Test home · Cause found}}</>',
+        '   <decisions:1>{dim:▌}{dim: 1  }{bold:Batch size }</>{1row:  {dim:Batch size stays 1,000.}}',
+        '   <decisions:2>{success:▌}{dim: 2  }{bold:Test home  }</>{1row:  {dim:Tests live in tests/; run `npm test` first. Never push.}}',
+        '   <decisions:3>{success:▌}{dim: 3  }{bold:Cause found}</>{1row:  {dim:the cache held ten minutes}}',
+        '   <decisions:all>{dim,underline:open all 3}</>',
+      ],
+      [
+        '<remaining>{1row:{dim:▾ }{dim:remaining  }1    {error:- Old step}}</>',
+        '   <remaining:2>{dim:▌}{dim: 2  }{bold:Ask     }</>{1row:  {warning:⧖ user  }{dim:Ask about the batch size}}',
+        '   <remaining:3>{error:▌}{dim: 3  }{dim:Old step}</>{1row:  {dim:the old step, which named [9] and [12]}}',
+        '   <remaining:4>{dim:▌}{dim: 4  }An untitled step whose text</>{1row: runs well past the words its toggle holds}',
+        '   <remaining:all>{dim,underline:open all 3}</>',
+      ],
+      [
+        '<findings>{1row:{dim:▾ }{dim:findings   }6    {warning:~ [7]}  {error:- [6]}}</>',
+        '   <findings:6>{error:▌}{dim: 6  }{dim:a wrong finding}</>',
+        '   <findings:7>{warning:▌}{dim: 7  }new</>',
+        '   <findings:8>{dim:▌}{dim: 8  }short</>',
+        '   <findings:all>{dim,underline:open all 3}</>',
+      ],
+      [
+        '<done>{1row:{dim:▾ }{dim:done       }1    {warning:~ Cache fix}}</>',
+        '   <done:1>{warning:▌}{dim: 1  }{bold:Cache fix}</>{1row:  {dim:Cause found and fixed in cache.go}}',
+      ],
+    ]);
+  });
+
+  it('draws an opened item as a card bordered in its change\'s colour: its number, name and what the call did, who it waits on, its text a row a clause with code coloured, an edited one\'s change; a removed one dim; the turn-over line opens every item but one clicked since', () => {
+    const open = (list: 'decisions' | 'done' | 'remaining' | 'findings' | 'goals', ...ids: (number | 'all')[]): string[] => under(list, [foldKey(input, list), ...ids.map((id) => (id === 'all' ? allKey(input, list) : itemKey(input, list, id)))]);
+    expect([open('decisions', 2), open('done', 1), open('remaining', 'all', 4), open('findings', 8), open('goals', 2)]).toEqual([
+      [
+        '<decisions>{1row:{dim:▾ }{dim:decisions  }2    {success:+ Test home · Cause found}}</>',
+        '   <decisions:1>{dim:▌}{dim: 1  }{bold:Batch size }</>{1row:  {dim:Batch size stays 1,000.}}',
+        '   ╭ {"paddingX":1,"width":100,"borderColor":"success"}',
+        '   │ <decisions:2>{1row:{dim:2}  {bold:Test home}  {success:added}}</>',
+        '   │ Tests live in tests/',
+        '   │ {dim:· }run {suggestion:npm test} first.',
+        '   │ Never push.',
+        '   ╰',
+        '   <decisions:3>{success:▌}{dim: 3  }{bold:Cause found}</>{1row:  {dim:the cache held ten minutes}}',
+        '   <decisions:all>{dim,underline:open all 3}</>',
+      ],
+      [
+        '<done>{1row:{dim:▾ }{dim:done       }1    {warning:~ Cache fix}}</>',
+        '   ╭ {"paddingX":1,"width":100,"borderColor":"warning"}',
+        '   │ <done:1>{1row:{dim:1}  {bold:Cache fix}  {warning:edited}}</>',
+        '   │ Cause found and fixed in cache.go',
+        '   │ {dim:Cause found}{success: and fixed in cache.go}',
+        '   ╰',
+      ],
+      [
+        '<remaining>{1row:{dim:▾ }{dim:remaining  }1    {error:- Old step}}</>',
+        '   ╭ {"paddingX":1,"width":100,"borderDimColor":true}',
+        '   │ <remaining:2>{1row:{dim:2}  {bold:Ask}}</>',
+        '   │ {warning:⧖ waits on user}',
+        '   │ Ask about the batch size',
+        '   ╰',
+        '   ╭ {"paddingX":1,"width":100,"borderColor":"error"}',
+        '   │ <remaining:3>{1row:{dim:3}  {dim:Old step}  {error:removed}}</>',
+        '   │ {dim:the old step, which named [9] and [12]}',
+        '   ╰',
+        '   <remaining:4>{dim:▌}{dim: 4  }An untitled step whose text</>{1row: runs well past the words its toggle holds}',
+        '   <remaining:all>{dim,underline:close all 3}</>',
+      ],
+      [
+        '<findings>{1row:{dim:▾ }{dim:findings   }6    {warning:~ [7]}  {error:- [6]}}</>',
+        '   <findings:6>{error:▌}{dim: 6  }{dim:a wrong finding}</>',
+        '   <findings:7>{warning:▌}{dim: 7  }new</>',
+        '   ╭ {"paddingX":1,"width":100,"borderDimColor":true}',
+        '   │ <findings:8>{1row:{dim:8}}</>',
+        '   │ short',
+        '   ╰',
+        '   <findings:all>{dim,underline:open all 3}</>',
+      ],
+      [
+        '<goals>{1row:{dim:▾ }{dim:goals      }1    {error:- the docs}}</>',
+        '   <goals:1>{dim:▌}{dim: 1  }Speed up the importer</>',
+        '   ╭ {"paddingX":1,"width":100,"borderColor":"error"}',
+        '   │ <goals:2>{1row:{dim:2}  {error:closed}}</>',
+        '   │ {dim:the docs}',
+        '   ╰',
+        '   <goals:all>{dim,underline:open all 2}</>',
+      ],
+    ]);
+  });
+
+  it('draws the opened list of a call whose items this process no longer holds from its arguments and result: each added item with the title and waits it was sent with, by the result\'s numbers, an edited one with the text the result says it had, a removed one with the text the result shows, and says the rest is not known', () => {
+    const sent = { decisions: { add: [{ title: 'Batch size', text: 'Batch size stays 1,000.' }, 'A plain text'] }, findings: { edit: [{ id: 7, text: 'new' }] }, remaining: { add: [{ title: 'Ask', text: 'Ask about it', waits: ' user ' }, 5] }, next: 'x' };
+    expect([under('decisions', [foldKey(sent, 'decisions')], undefined, sent), under('findings', [foldKey(sent, 'findings'), itemKey(sent, 'findings', 7)], undefined, sent), under('remaining', [foldKey(sent, 'remaining'), itemKey(sent, 'remaining', '+0')], undefined, sent)]).toEqual([
+      [
+        '<decisions>{1row:{dim:▾ }{dim:decisions  }2    {success:+ Test home · Cause found}}</>',
+        '   <decisions:1>{dim:▌}{dim: 1  }{bold:Batch size }</>{1row:  {dim:Batch size stays 1,000.}}',
+        '   <decisions:2>{success:▌}{dim: 2  }{bold:Test home  }</>{1row:  {dim:Tests live in tests/; run `npm test` first. Never push.}}',
+        '   <decisions:3>{success:▌}{dim: 3  }{bold:Cause found}</>{1row:  {dim:the cache held ten minutes}}',
+        '   <decisions:all>{dim,underline:open all 3}</>',
+      ],
+      [
+        '<findings>{1row:{dim:▾ }{dim:findings   }6    {warning:~ [7]}  {error:- [6]}}</>',
+        '   <findings:6>{error:▌}{dim: 6  }{dim:a wrong finding}</>',
+        '   ╭ {"paddingX":1,"width":100,"borderColor":"warning"}',
+        '   │ <findings:7>{1row:{dim:7}  {warning:edited}}</>',
+        '   │ new',
+        '   │ {error:old}{dim: → }{success:new}',
+        '   ╰',
+        '   <findings:8>{dim:▌}{dim: 8  }short</>',
+        '   <findings:all>{dim,underline:open all 3}</>',
+      ],
+      [
+        '<remaining>{1row:{dim:▾ }{dim:remaining  }1    {error:- Old step}}</>',
+        '   <remaining:2>{dim:▌}{dim: 2  }{bold:Ask     }</>{1row:  {warning:⧖ user  }{dim:Ask about the batch size}}',
+        '   <remaining:3>{error:▌}{dim: 3  }{dim:Old step}</>{1row:  {dim:the old step, which named [9] and [12]}}',
+        '   <remaining:4>{dim:▌}{dim: 4  }An untitled step whose text</>{1row: runs well past the words its toggle holds}',
+        '   <remaining:all>{dim,underline:open all 3}</>',
+      ],
+    ]);
+    const whole = { tool: 'mcp__handoff-compaction__frontier_rewrite', input: { decisions: [{ title: 'Batch size', text: 'Batch size stays 1,000.' }, 'Second'], next: 'x' }, output: STORED };
+    expect(paint(callRow(call(whole), undefined, new Set([foldKey(whole.input, 'decisions')]))).filter((line) => line.includes('▌'))).toEqual([
+      '              <decisions:1>{dim:▌}{dim: 1  }{bold:Batch size}</>{1row:  {dim:Batch size stays 1,000.}}',
+      '              <decisions:2>{dim:▌}{dim: 2  }Second</>',
+    ]);
+  });
+
+  it('reads a closed goal\'s text and result, and the next step a call kept, from the result\'s lines', () => {
+    expect(callStats(STORED)?.lists.goals).toEqual({ added: [], edited: [], removed: [2], was: { 2: 'the docs — merged' } });
+    expect(callStats('next kept: Run the gate\nFrontier updated.')?.next).toBe('Run the gate');
   });
 
   it.each<[string, CallProps, RowNode | undefined]>([
@@ -139,40 +378,104 @@ describe('callRow: what a handoff_compaction call draws in place of its argument
   });
 });
 
+describe('callItems: each list\'s items as a call left them', () => {
+  it('keeps each item\'s title and who it waits on, an edited one with the text it had, and a removed one', () => {
+    const before = emptyHeld(), after = emptyHeld();
+    before.lists.remaining = listApply('remaining', before.lists.remaining, { add: [{ title: 'Ask', text: 'Ask it', waits: 'user' }, { title: 'Old', text: 'Old step' }, 'Plain'] }).list;
+    after.lists.remaining = listApply('remaining', before.lists.remaining, { remove: [2], edit: [{ id: 3, text: 'Plainer' }], add: [{ title: 'New', text: 'New step' }] }).list;
+    expect(callItems(before.lists, after.lists).remaining).toEqual([{ id: 1, text: 'Ask it', title: 'Ask', waits: 'user' }, { id: 2, text: 'Old step', title: 'Old' }, { id: 3, text: 'Plainer', was: 'Plain' }, { id: 4, text: 'New step', title: 'New' }]);
+    expect([callTitles(before.lists, after.lists), callTitles(emptyHeld().lists, before.lists)]).toEqual([{ added: 1, titled: 1, titleChars: 3, textChars: 8 }, { added: 3, titled: 2, titleChars: 6, textChars: 19 }]); // only the items the call added: a title's cost beside the text it names
+  });
+});
+
 describe('the adapter draws a handoff_compaction call as what it did', () => {
   let f: ReturnType<typeof fakeEngine> | undefined;
   afterEach(() => { f?.cleanup(); f = undefined; });
 
   const ENGINE = { type: 'engine', ref: 0 };
   const draw = (component: string, props: Record<string, unknown>): Promise<unknown> => f!.dispatch('ui.render', { surface: 'terminal', component, requestId: 'tu-1', props }, async () => ENGINE);
+  const shown = async (props: Record<string, unknown>): Promise<string[]> => paint((await draw('ToolUse', props)) as RowNode);
 
-  it('draws the real result of a call with the skills its wake drops as of the call, then the tokens its request wrote once Claude Code measured them, says the skills are not known for a call this process never answered, and leaves every other row to the engine', async () => {
+  it('draws the real result of a call with the skills its wake drops as of the call, then the tokens its request wrote once Claude Code measured them, opens a list and an item on a click and folds them on a second, draws a call this process never answered from its arguments, and leaves every other row to the engine', async () => {
     f = fakeEngine({ window: 1_000_000 });
     await f.dispatch('session.start', { reason: 'startup' }, async () => ({}));
     await f.dispatch('tool.call', { tool: 'Skill', tool_use_id: 'tu-s', skill: 'dataviz' }, async () => {
       await f!.dispatch('skill.prompt', { skill: 'dataviz', text: 'DATAVIZ BODY', frontmatter: {} }, async () => ({ text: 'DATAVIZ BODY' }));
       return { result: 'loaded' };
     });
-    const input = { objective: 'ship it', next: 'run the gate', done: { add: ['parser merged'] } };
+    const input = { goals: { add: ['ship it'] }, next: 'run the gate', done: { add: [{ title: 'Parser merge', text: 'parser merged; 41 tests pass' }] } };
     const answered = await f.dispatch('tool.call', { tool: FORWARD, tool_use_id: 'tu-1', ...input }, async () => ({ result: 'not ours' })) as { result: string };
     const props = { tool_use_id: 'tu-1', tool: FORWARD, input, output: answered.result, isRunning: false, isErrored: false, isInterrupted: false };
-    const head = [...DONE, T('  frontier stored', { color: 'success' }), T(' · compacts at the end of this turn', DIM)];
-    const changes = [line('orders', EMPTY), line('decisions', EMPTY), line('done', T('1  '), T('+1 [1]', { color: 'success' })), line('remaining', EMPTY), line('blocked', EMPTY), line('findings', EMPTY),
-      line('objective', T('set', { color: 'success' })), line('next', T('set', { color: 'success' })), line('storage', NONE), line('load_files', NONE), ...SETTINGS, line('skills', T('drops 1: dataviz', { color: 'error' }))];
-    expect(callKey(input)).toBe('fa45684b'); // FNV-1a of the input's JSON (wake-row.ts `rowKey`)
-    expect(await draw('ToolUse', props)).toEqual(drawn(head, [...changes, line('wrote', T('78 chars of arguments')), line('frontier', T('32 chars · 1 item'))]));
+    expect(callKey(input)).toBe('a71de5f7'); // FNV-1a of the input's JSON (wake-row.ts `rowKey`)
+    expect(foldKey(input, 'goals')).toBe('handoff-compaction:call:a71de5f7:goals');
+    expect(await shown(props)).toEqual([
+      '',
+      '{success:● }{bold:handoff_compaction}{success:  frontier stored}{dim: · compacts at the end of this turn}',
+      '{dim:  ⎿  }{dim:  next       }{success:+ }{max3:run the gate}',
+      '           {dim,1row:────────────────────────────────────────────────────────────────}',
+      '           <goals>{1row:{dim:▸ }{dim:goals      }1    {success:+ ship it}}</>',
+      '           <done>{1row:{dim:▸ }{dim:done       }1    {success:+ Parser merge}}</>',
+      '           {dim:  empty      }{dim:orders · decisions · remaining · blocked · findings}',
+      '           {dim,1row:────────────────────────────────────────────────────────────────}',
+      '           {dim:  with       }{error:drops skill dataviz}',
+      '           {dim:  size       }{dim:frontier 47 chars in 2 items}{dim: · }{dim:call 131 chars}',
+    ]);
     expect(f.invalidated).toEqual([]);
+    f.presses.get(foldKey(input, 'done'))!(); // a click on a list's line opens its index and redraws
+    expect(f.invalidated).toEqual(['ui.render']);
+    expect((await shown(props)).filter((line) => line.startsWith('             '))).toEqual([
+      '              <done:1>{success:▌}{dim: 1  }{bold:Parser merge}</>{1row:  {dim:parser merged; 41 tests pass}}',
+    ]);
+    f.presses.get(itemKey(input, 'done', 1))!(); // a click on an item's row opens its card
+    expect((await shown(props)).filter((line) => line.startsWith('             '))).toEqual([
+      '              ╭ {"paddingX":1,"width":100,"borderColor":"success"}',
+      '              │ <done:1>{1row:{dim:1}  {bold:Parser merge}  {success:added}}</>',
+      '              │ parser merged',
+      '              │ {dim:· }41 tests pass',
+      '              ╰',
+    ]);
 
     await f.dispatch('turn.step', { turnId: 't1', index: 0, model: 'claude-sonnet-4-5', messageCount: 4 }, async () => ({ turnId: 't1', index: 0, answer: '', toolUses: [{ name: 'Read', input: { file_path: '/x' } }, { name: FORWARD, input }], stopReason: 'tool_use', ...usage(50_000, 812) }));
-    expect(f.invalidated).toEqual(['ui.render']);
-    expect(await draw('ToolUse', props)).toEqual(drawn(head, [...changes, line('wrote', T('78 chars of arguments · its request wrote 812 tokens')), line('frontier', T('32 chars · 1 item')), line('context', T('51k at the call'))]));
+    expect(f.invalidated).toEqual(['ui.render', 'ui.render', 'ui.render']);
+    expect((await shown(props)).at(-1)).toBe('           {dim:  size       }{dim:frontier 47 chars in 2 items}{dim: · }{dim:call 131 chars, 812 tokens}{dim: · }{dim:context 51k}');
 
     const later = { ...input, next: 'a call made before a reload' };
-    expect(await draw('ToolUse', { ...props, input: later })).toEqual(drawn(head, [...changes.slice(0, -1), UNKNOWN_SKILLS, line('wrote', T('93 chars of arguments')), line('frontier', T('32 chars · 1 item'))]));
+    await draw('ToolUse', { ...props, input: later });
+    f.presses.get(foldKey(later, 'done'))!(); // a call this process never answered holds no items: its opened list draws what its arguments name
+    expect((await shown({ ...props, input: later })).filter((line) => line.startsWith('             '))).toEqual([
+      '              <done:1>{success:▌}{dim: 1  }{bold:Parser merge}</>{1row:  {dim:parser merged; 41 tests pass}}',
+      '              {dim:its other items are not known, and a removed or edited item\'s old text is cut at 80 characters: the call came before a plugin reload or a resume}',
+    ]);
+    f.presses.get(itemKey(input, 'done', 1))!(), f.presses.get(foldKey(input, 'done'))!(); // a second click closes the card, then the list
+    expect((await shown(props)).filter((line) => line.startsWith('             '))).toEqual([]);
+    const opensDone = async (tool_use_id: string, next: Record<string, unknown>): Promise<string[]> => { // a later call's `done`, opened with its item: what the adapter held of it
+      const said = await f!.dispatch('tool.call', { tool: FORWARD, tool_use_id, ...next }, async () => ({ result: 'not ours' })) as { result: string }, row = { ...props, tool_use_id, input: next, output: said.result };
+      await draw('ToolUse', row); f!.presses.get(foldKey(next, 'done'))!();
+      await draw('ToolUse', row); f!.presses.get(itemKey(next, 'done', 1))!();
+      return (await shown(row)).filter((line) => line.startsWith('             '));
+    };
+    expect(await opensDone('tu-2', { done: { edit: [{ id: 1, text: 'parser merged; 44 tests pass' }] }, next: 'run the gate' })).toEqual([
+      '              ╭ {"paddingX":1,"width":100,"borderColor":"warning"}',
+      '              │ <done:1>{1row:{dim:1}  {bold:Parser merge}  {warning:edited}}</>',
+      '              │ parser merged',
+      '              │ {dim:· }44 tests pass',
+      '              │ {dim:parser merged; }{error:41}{dim: → }{success:44}{dim: tests pass}',
+      '              ╰',
+    ]);
+    expect(await opensDone('tu-3', { done: { remove: [1] }, next: 'run the gate' })).toEqual([
+      '              ╭ {"paddingX":1,"width":100,"borderColor":"error"}',
+      '              │ <done:1>{1row:{dim:1}  {dim:Parser merge}  {error:removed}}</>',
+      '              │ {dim:parser merged}',
+      '              │ {dim:· }{dim:44 tests pass}',
+      '              ╰',
+    ]);
     expect(await draw('ToolResult', props)).toEqual(NOTHING);
     expect(await draw('ToolUse', { ...props, isExpanded: true })).toBe(ENGINE);
     expect(await draw('ToolResult', { ...props, isExpanded: true })).toBe(ENGINE);
     expect(await draw('ToolUse', { ...props, tool: 'Read' })).toBe(ENGINE);
     expect(f.unscripted).toEqual([]);
+    const log = (await rows(f)).filter((row) => row.party === 'main'); // the decision log holds what each call's titles cost and what Claude Code measured of its request
+    expect(log.filter((row) => row.event === 'stored').map((row) => row.titles)).toEqual([{ added: 2, titled: 1, titleChars: 12, textChars: 35 }, { added: 0, titled: 0, titleChars: 0, textChars: 0 }, { added: 0, titled: 0, titleChars: 0, textChars: 0 }]);
+    expect(log.filter((row) => row.event === 'measured').map(({ ts, version, ...row }) => row)).toEqual([{ event: 'measured', party: 'main', call: 'a71de5f7', argChars: 131, output: 812, context: 50_812 }]);
   });
 });

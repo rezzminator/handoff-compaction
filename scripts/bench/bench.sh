@@ -8,7 +8,7 @@
 #                   a wording arm adds its scenario (keep|storage), effort, and the base commit and wording its plugin snapshot runs
 #   scenario.mjs    the scenario for one seed: records with planted facts, truth.json, turns.json (filler from ../replay/filler.mjs);
 #                   the wording scenarios keep (keep_skills) and storage (storage and look_back) too
-#   wording.mjs     the wording arms: exact text edits applied to a plugin snapshot
+#   wording.mjs     the wording arms: exact text edits, or a whole goals-text.ts, applied to a plugin snapshot
 #   score-wording.mjs  a wording run's score from the decision log and transcript, and the wording table (--report)
 #   run-one.sh      one run: an interactive chat in its own tmux server, driven turn by turn, then metered and scored
 #   transcript.mjs  reads a run folder's records (transcript, turns.log, stops.txt)

@@ -1,6 +1,7 @@
 // The wake: what a compaction installs. [start…] [facts] [frontier] [tail…] — the facts and the frontier are built here from
 // typed values; a sub-agent's start and the tail are the engine's own messages, chosen in kept.ts and returned untouched.
 // Pure: files, agents and the clock arrive as inputs.
+import { NO_FRONTIER_WRITTEN } from './goals-text';
 import { andList, DEFAULT_TOOL, k as kilo } from './nudge';
 import { keptSaid, newestWithinWords } from './ledger';
 import { experimental, EXPERIMENTAL_OPENING } from './frontier';
@@ -28,7 +29,7 @@ const iso = (at: number): string => new Date(at).toISOString();
  */
 const SHARE = { arrived: 0.25, notices: 0.05, siblings: 0.1, commands: 0.05 } as const;
 /** The plugin version that builds a wake, named in its facts header so a chat on an old build is visible; tests/layout.test.ts pins it to plugin.json. */
-export const PLUGIN_VERSION = '3.1.0';
+export const PLUGIN_VERSION = '4.0.0';
 /** An image the user attached: a built wake message holds only text (`session.compact`'s messages), so each is named, never silently gone. */
 const IMAGE = /\[Image #\d+\]/g;
 const IMAGE_NOTE = '$& (image not carried: the wake cannot hold images)';
@@ -93,7 +94,7 @@ export type RecentFile = { path: string; lines?: string } & ({ content: string; 
 export function recentFiles(files: readonly { path: string }[]): string[] {
   return files.slice(0, RECENT_FILES_KEPT).map((f) => f.path);
 }
-export type AgentRow = { id: string; type: string; status: string; description: string; parentId?: string };
+export type AgentRow = { id: string; type: string; status: string; description: string; parentId?: string; /** The agent's name when it has one: a step's `waits` may name it (parties.ts `waitsOf`). */ name?: string };
 
 type Shared<M> = {
   /** The party's current `e.messages`. */
@@ -142,7 +143,7 @@ export type BuildWakeInput<M> = Shared<M> & { toolUseId: string; frontier: strin
 /** `trailing`: main's last assistant run and every message after it (fork.ts `forkTrailing`): what a model-written frontier keeps after its call, with the fork's call placed just before that run. */
 export type ForkWakeInput<M> = Shared<M> & { frontier: string; files?: readonly WakeFile[]; missing?: readonly string[]; trailing: number };
 export type MechanicalWakeInput<M> = Shared<M> & {
-  reason: { kind: 'ceiling'; ceiling: number } | { kind: 'reactive' };
+  reason: { kind: 'ceiling'; ceiling: number } | { kind: 'reactive' } | { kind: 'fork-failed' };
   /** The party's newest files, read at install (`recentFiles`); absent or empty, no section. */
   recent?: readonly RecentFile[];
 };
@@ -455,11 +456,11 @@ export function buildWake<M extends WakeMessage>(input: BuildWakeInput<M>): Wake
 
 /** The wake for a party with no frontier: the same facts, then the newest messages of `messages` that fit. */
 export function mechanicalWake<M extends WakeMessage>(input: MechanicalWakeInput<M>): Wake<M> {
-  const why = input.reason.kind === 'ceiling' ? `, past the ${kilo(input.reason.ceiling)} ceiling` : ', and Claude Code reported your request too long', source = sourceOf(input.party);
+  const why = input.reason.kind === 'ceiling' ? `, past the ${kilo(input.reason.ceiling)} ceiling` : input.reason.kind === 'fork-failed' ? ', at a /compact whose fork Claude Code refused and whose own frontier request failed' : ', and Claude Code reported your request too long', source = sourceOf(input.party);
   const frontier = input.frontier ?? '', reached = `${WAKE_OPENING.mechanical} Your context reached ${input.tokens === undefined ? 'a size not measured yet' : `${kilo(input.tokens)} tokens`}${why}, ${frontier === '' ? 'and you had not called handoff_compaction' : 'before a handoff_compaction call compacted it'}, so the plugin compacted it mechanically`; // a call made below its notice point changes the frontier and compacts nothing, so a held frontier does not say no call was made
   return assemble(input, input.messages, { siblings: [], files: [], recent: input.recent ?? [], mechanical: true }, ({ kept, dropped }) => experimental(
     frontier === ''
-      ? `${reached}: the facts above and your newest ${kept} transcript entries below, kept verbatim; ${dropped} older entries are gone (look_back finds an exact detail). No objective or next step was written. Re-establish them from ${source} and the messages below, then continue${within(input.orders)}; call ${input.tool ?? DEFAULT_TOOL} at your next milestone.`
+      ? `${reached}: the facts above and your newest ${kept} transcript entries below, kept verbatim; ${dropped} older entries are gone (look_back finds an exact detail). ${NO_FRONTIER_WRITTEN} Re-establish them from ${source} and the messages below, then continue${within(input.orders)}; call ${input.tool ?? DEFAULT_TOOL} at your next milestone.`
       : `${reached}: the facts above, your frontier below as handoff-compaction holds it, and your newest ${kept} transcript entries after this one, kept verbatim; ${dropped} older entries are gone (look_back finds an exact detail). The frontier is as your last call left it: what you did after that call is missing from its ## Done, ## Remaining and ## Next, and the facts above show it (files touched, shell commands run, messages). Continue from where the messages leave off, or from its ## Next less every step the facts show done${within(input.orders)}; at your next milestone ${input.oversized !== undefined ? MECHANICAL_REWRITE : `bring the frontier up to date with one ${input.tool ?? DEFAULT_TOOL} call: ${BY_NUMBER}`}${unchangedNote(frontier, ordersSection(input.orders ?? [], input.rounds))}\n\n${frontierShown(input, frontier)}`,
     input.logDir),
   'none');

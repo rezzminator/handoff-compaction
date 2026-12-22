@@ -2,7 +2,10 @@ import type { Landing } from './wake';
 import { ignoredBy, type RatioBase } from './window';
 import type { PlanSeen } from './plan';
 import type { LoadFile } from './frontier';
-import { emptyHeld, renderFrontier, roundPassed, type Held, type Item, type StorageEntry } from './lists';
+import { emptyHeld, roundPassed, type Held, type Item, type StorageEntry } from './lists';
+import { renderFrontier } from './goals';
+import { waitsShown, WAITS_GONE, WAITS_UNKNOWN } from './goals-text';
+import type { AgentRow } from './wake';
 import type { PartyFiles } from './disk';
 import type { ModelSwitch } from './model-switch';
 import { storageDir } from './storage';
@@ -24,7 +27,7 @@ export type StoredFrontier = {
   at?: number;
   /** Whether a door installs it (`Parties.compacts`): a call made before the party's context reached where a notice goes only changes its held frontier, and nothing compacts. */
   compacts: boolean;
-  /** The call ended at a broken field or left the frontier without its objective or next (decide.ts `callWaits`): one automatic ask is held before it installs (decide.ts `decide`), and `waited` ends the wait. */
+  /** The call ended at a broken field or left the frontier without its goals or next (decide.ts `callWaits`): one automatic ask is held before it installs (decide.ts `decide`), and `waited` ends the wait. */
   waits?: boolean;
   /** The loaded, unpinned skills and commands the call's keep_skills named (carry.ts `keepOutcome`): the wake that installs this frontier carries them whole; absent when it named none, and a later call's store replaces it. */
   keepSkills?: string[];
@@ -105,6 +108,10 @@ export type PartyState = {
   oversized?: boolean;
   /** The file the party's last frontier_rewrite saved the frontier it replaced to, absolute, until the wake that names it installs. */
   replaced?: string;
+  /** When the party's last frontier call stored its frontier, or its last wake installed ($.clock ms), whichever is later: the user's prompts after it are the notice's (nudge.ts `withPrompts`); kept across a restart. */
+  frontierAt?: number;
+  /** When the newest prompt the last prompts block of a notice showed came ($.clock ms): the call's result leaves out the prompts at or before it; cleared when a frontier call or wake sets `frontierAt`; kept across a restart. */
+  promptsShownAt?: number;
   /** Main's delivered reply left a joined message unanswered: it is raised again once the turn completed (decide.ts `replyStep`). */
   raise?: true;
 };
@@ -132,7 +139,7 @@ const isObj = (v: unknown, check: (o: Record<string, unknown>) => boolean): bool
  */
 const KEPT = {
   lasting: {
-    label: isStr, type: isStr, model: isStr, judged: (v: unknown) => v === 'managed' || v === 'ignored' || v === 'unknown', first: isNum, firstRatio: isNum, nudgeLevel: isNum, nudgedAt: isNum, nudges: isNum, finishTold: isBool, absorbNext: isBool, wokeAt: isNum, installs: isNum, windowed: isStr, oversized: isBool, replaced: isStr,
+    label: isStr, type: isStr, model: isStr, judged: (v: unknown) => v === 'managed' || v === 'ignored' || v === 'unknown', first: isNum, firstRatio: isNum, nudgeLevel: isNum, nudgedAt: isNum, nudges: isNum, finishTold: isBool, absorbNext: isBool, wokeAt: isNum, frontierAt: isNum, promptsShownAt: isNum, installs: isNum, windowed: isStr, oversized: isBool, replaced: isStr,
     base: (v: unknown) => isObj(v, (o) => isNum(o.chars) && isNum(o.tokens)),
     plan: (v: unknown) => isObj(v, (o) => isBool(o.mode)),
     landing: (v: unknown) => isObj(v, (o) => (o.kind === 'frontier' || o.kind === 'mechanical') && isStr(o.label)),
@@ -248,6 +255,7 @@ export class Parties {
     const state = this.get(key);
     const replaced = state.stored;
     state.stored = { ...frontier, seq: ++this.seq };
+    if (frontier.at !== undefined) (state.frontierAt = frontier.at), (state.promptsShownAt = undefined);
     return replaced;
   }
 
@@ -434,7 +442,7 @@ export class Parties {
    * stands until the next request measures one, whose landing line then goes out. A party holding any item has passed one more round: its count
    * moves, due in its file. Returns a landing still waiting from an earlier install.
    */
-  installed(key: string, landing?: Landing): Landing | undefined {
+  installed(key: string, landing?: Landing, at?: number): Landing | undefined {
     const earlier = this.get(key).landing;
     Object.assign(this.get(key), {
       stored: undefined,
@@ -450,6 +458,7 @@ export class Parties {
       base: undefined,
       replaced: undefined,
       landing,
+      ...(at !== undefined ? { frontierAt: at, promptsShownAt: undefined } : {}),
     });
     const state = this.get(key), passed = state.held === undefined ? undefined : roundPassed(state.held);
     state.installs += 1;
@@ -472,9 +481,15 @@ export class Parties {
   }
 }
 
-/** What a wake shows of a party's held frontier: its live orders, its storage listing (with no files, none) and its lists rendered, done split at `doneMaxChars` when done-earlier.md holds its earlier items (disk.ts `doneWake`), else whole. The rendering is noted in the party's files (disk.ts `wakeRendered`): done-earlier.md gives up an item only once the party has read a wake that shows it. */
-export function heldShown(party: { held?: Held; files?: PartyFiles }, doneMaxChars: number): { orders: Item[]; rounds: number; storage?: { dir: string; entries: StorageEntry[] }; frontier: string } {
-  const held = party.held ?? emptyHeld(), done = party.files?.doneWake(held, doneMaxChars), frontier = renderFrontier(held, done);
-  party.files?.wakeRendered(frontier, done);
+/** The state a step's `waits` names as the wake prints it: the user, or the status of the agent whose id or name it is in `agents`, gone when none is, unknown when the list could not be read. */
+export const waitsOf = (agents: readonly AgentRow[] | { error: string } | undefined) => (item: Item): string => {
+  if (item.waits === undefined) return '';
+  const w = item.waits.trim().toLowerCase(), agent = agents === undefined || 'error' in agents ? undefined : agents.find((a) => a.id.toLowerCase() === w || a.name?.toLowerCase() === w);
+  return waitsShown(item.waits, agents === undefined ? undefined : 'error' in agents ? WAITS_UNKNOWN : agent?.status ?? WAITS_GONE); // undefined: a wake that lists no agents (the error path) shows the waits alone
+};
+
+/** What a wake shows of a party's held frontier: its live orders, its storage listing (with no files, none) and its goals and lists rendered, each step's waits read against `agents`. */
+export function heldShown(party: { held?: Held; files?: PartyFiles }, agents?: readonly AgentRow[] | { error: string }): { orders: Item[]; rounds: number; storage?: { dir: string; entries: StorageEntry[] }; frontier: string } {
+  const held = party.held ?? emptyHeld(), frontier = renderFrontier(held, waitsOf(agents));
   return { orders: held.lists.orders.items, rounds: held.rounds ?? 0, ...(party.files !== undefined ? { storage: { dir: storageDir(party.files), entries: held.storage } } : {}), frontier };
 }

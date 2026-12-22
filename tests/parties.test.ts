@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { Parties, type StoredFrontier } from '../plugins/handoff-compaction/src/parties.ts';
+import { heldShown, Parties, type StoredFrontier } from '../plugins/handoff-compaction/src/parties.ts';
 import { nudgeLevel } from '../plugins/handoff-compaction/src/nudge.ts';
 import { PartyFiles } from '../plugins/handoff-compaction/src/disk.ts';
 import { emptyHeld } from '../plugins/handoff-compaction/src/lists.ts';
@@ -329,6 +329,36 @@ describe('compacts: a call compacts only from where the party\'s notice goes', (
   });
 });
 
+describe('frontierAt', () => {
+  it('is the time of the latest frontier call or install, each replacing the one before, and a restart keeps it', () => {
+    const parties = new Parties();
+    expect(parties.get('main').frontierAt).toBeUndefined();
+    parties.store('main', { ...frontier('t1'), at: 1_000 });
+    expect(parties.get('main').frontierAt).toBe(1_000);
+    parties.store('main', { ...frontier('t2'), at: 2_000 });
+    parties.installed('main', undefined, 3_000);
+    expect(parties.get('main').frontierAt).toBe(3_000);
+    parties.store('main', { ...frontier('t3'), at: 4_000 });
+    const restarted = new Parties();
+    restarted.restoreKept('main', parties.kept('main', (row) => row)!, () => 0);
+    expect(restarted.get('main').frontierAt).toBe(4_000);
+  });
+
+  it('promptsShownAt is the time a notice last showed the prompts: a restart keeps it, and the next frontier call or install clears it', () => {
+    const parties = new Parties();
+    parties.store('main', { ...frontier('t1'), at: 1_000 });
+    parties.get('main').promptsShownAt = 1_500;
+    const restarted = new Parties();
+    restarted.restoreKept('main', parties.kept('main', (row) => row)!, () => 0);
+    expect(restarted.get('main').promptsShownAt).toBe(1_500);
+    restarted.store('main', { ...frontier('t2'), at: 2_000 });
+    expect(restarted.get('main').promptsShownAt).toBeUndefined();
+    restarted.get('main').promptsShownAt = 2_500;
+    restarted.installed('main', undefined, 3_000);
+    expect(restarted.get('main').promptsShownAt).toBeUndefined();
+  });
+});
+
 describe('installed', () => {
   it('counts one more round for a party holding an item, its count due in its file, and none for a party holding no item', () => {
     const parties = new Parties(), files = new PartyFiles('/r'), held = emptyHeld();
@@ -520,5 +550,27 @@ describe('the floor a party\'s nudges are timed from', () => {
     parties.installed('main');
     floorAt(58_000);
     expect([floorAt(57_000), main.held?.settling, main.wokeAt]).toEqual([[58_000, ['floor']], undefined, 58_000]); // a lower second reading keeps the first, and the settled floor is due in its file
+  });
+});
+
+describe('heldShown: a step that waits on an agent or the user', () => {
+  const agent = (id: string, status: string, name?: string) => ({ id, type: 'flights:foreman', status, description: 'build', ...(name !== undefined ? { name } : {}) });
+  const held = emptyHeld();
+  held.lists.goals = { next_id: 2, items: [{ id: 1, text: 'ship it' }] };
+  held.lists.remaining = { next_id: 6, items: [['a1', 1], ['builder', 2], ['a9', 3], ['user', 4], [undefined, 5]].map(([waits, id]) => ({ id: id as number, text: `step ${id}`, ...(waits !== undefined ? { waits: waits as string } : {}) })) };
+  const steps = (frontier: string) => frontier.split('\n').filter((l) => l.startsWith('[') && l.includes(' step ')).join('\n');
+
+  it('prints beside each step the live state of the agent it names, by id or name, gone once the list lacks it, and the user', () => {
+    expect(steps(heldShown({ held }, [agent('a1', 'running'), agent('b2', 'completed', 'Builder')]).frontier)).toBe([
+      '[1] step 1 (waits on a1: running)', '[2] step 2 (waits on builder: completed)', '[3] step 3 (waits on a9: gone, not in the agent list)', '[4] step 4 (waiting on the user)', '[5] step 5',
+    ].join('\n'));
+  });
+
+  it('says the state is unknown when the agent list could not be read, and shows the waits alone on a wake that lists no agents', () => {
+    expect(steps(heldShown({ held }, { error: 'list failed' }).frontier)).toBe([
+      '[1] step 1 (waits on a1: state unknown, the agent list could not be read)', '[2] step 2 (waits on builder: state unknown, the agent list could not be read)',
+      '[3] step 3 (waits on a9: state unknown, the agent list could not be read)', '[4] step 4 (waiting on the user)', '[5] step 5',
+    ].join('\n'));
+    expect(steps(heldShown({ held }).frontier)).toBe('[1] step 1 (waits on a1)\n[2] step 2 (waits on builder)\n[3] step 3 (waits on a9)\n[4] step 4 (waiting on the user)\n[5] step 5');
   });
 });

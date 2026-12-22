@@ -90,6 +90,7 @@ export const ANSWERS: Record<(typeof PATHS)[number], { from: 'recorded'; subject
   'process.run': { from: 'harness' },
   'ui.log': { from: 'harness', sync: true },
   'ui.invalidate': { from: 'harness', sync: true },
+  'ui.resolve': { from: 'harness', sync: true }, // a draw's elements: draws are never replayed, so no replayed hook asks
   'tool.register': { from: 'harness' },
   // an effect: a new turn the plugin starts, whose answer it does not read
   'prompt.submit': { from: 'harness' },

@@ -17,15 +17,16 @@ import { emptyHeld, LISTS } from '../plugins/handoff-compaction/src/lists.ts';
 // The call contract: the model sends changes, never a whole frontier; nothing is refused, whatever cannot be read is one note.
 
 const notes = (input: unknown, cwd?: string): string[] => parseCall(input, cwd).notes;
-const FIELDS_NOTE = 'The fields are objective, next, orders, decisions, done, remaining, blocked, findings, storage and load_files.';
+const FIELDS_NOTE = 'The fields are next, orders, goals, decisions, done, remaining, blocked, findings, storage and load_files.';
 /** A call's input as Claude Code hands it over when the JSON the model wrote for the whole call did not parse. */
 const unparsed = (raw: string): unknown => ({ __unparsedToolInput: { raw, len: raw.length } });
 const UNPARSED_NOTE = "This call's arguments arrived as JSON that did not parse: repaired and read, this result's lines show what they changed.";
 
 describe('parseCall passes each change on as sent and names every argument it reads another way', () => {
   it('passes texts, lists, storage and model on untouched, and has no load files when the call sends none', () => {
-    const input = { objective: 'ship it', next: 'wire the hook', done: { add: ['parser'] }, remaining: 'not an object', storage: { add: [{ name: 'a.md' }] } };
-    expect(parseCall(input)).toEqual({ texts: { objective: 'ship it', next: 'wire the hook' }, lists: { done: { add: ['parser'] }, remaining: 'not an object' }, extra: {}, storage: { add: [{ name: 'a.md' }] }, loadAt: [], notes: [] });
+    const input = { goals: { add: ['ship it'] }, next: 'wire the hook', done: { add: ['parser'] }, remaining: 'not an object', storage: { add: [{ name: 'a.md' }] } };
+    expect(parseCall(input)).toEqual({ texts: { next: 'wire the hook' }, lists: { goals: { add: ['ship it'] }, done: { add: ['parser'] }, remaining: 'not an object' }, extra: {}, storage: { add: [{ name: 'a.md' }] }, loadAt: [], notes: [] });
+    expect(parseCall({ objective: 'ship it' })).toEqual({ texts: {}, lists: {}, extra: {}, loadAt: [], notes: [], objective: 'ship it' });
     expect(parseCall({ load_files: [] })).toMatchObject({ loadFiles: [], notes: [] });
     expect(parseCall({ next: 'go', model: 'opus' })).toEqual({ texts: { next: 'go' }, lists: {}, extra: {}, loadAt: [], notes: [], model: 'opus' });
     for (const input of ['## Objective', undefined, null]) expect(parseCall(input)).toEqual({ texts: {}, lists: {}, extra: {}, loadAt: [], notes: [] });
@@ -129,6 +130,11 @@ describe('parseCall passes each change on as sent and names every argument it re
     expect([call.reply, call.notes, call.extra]).toEqual([reply, notes, {}]);
   });
 
+  it('takes an older objective whole, and never one the call ended inside', () => {
+    expect([parseCall(unparsed('{"next": "go", "objective": "Ship the par')).objective, parseCall(unparsed('{"next": "go", "objective": "Ship the par')).notes]).toEqual([undefined, [UNPARSED_NOTE, 'objective is no field now: it arrived cut off where the call ended, ignored. Send goals.']]);
+    expect(parseCall(unparsed('{"objective": "Ship it.", "next": "go", "done": {"add": ["a')).objective).toBe('Ship it.');
+  });
+
   it.each([
     ['true', { cache_1h: true }, true, []],
     ['false', { cache_1h: false }, false, []],
@@ -150,14 +156,14 @@ describe('parseCall passes each change on as sent and names every argument it re
   });
 
   it('takes back out the parameters a broken call folded into a text after its closing tag, naming each', () => {
-    const out = parseCall({ objective: 'ship it</objective>\n<parameter name="done">{"add": ["parser"]}</done>\n<parameter name="next">wire the hook' });
-    expect([out.texts, out.lists, out.notes]).toEqual([{ objective: 'ship it', next: 'wire the hook' }, { done: { add: ['parser'] } }, [
-      'done arrived inside objective, after "</objective>": your call\'s markup closed objective early; taken back out as its own field.',
-      'next arrived inside objective, after "</objective>": your call\'s markup closed objective early; taken back out as its own field.',
+    const out = parseCall({ next: 'wire the hook</next>\n<parameter name="done">{"add": ["parser"]}</done>\n<parameter name="goals">{"add": ["ship it"]}' });
+    expect([out.texts, out.lists, out.notes]).toEqual([{ next: 'wire the hook' }, { done: { add: ['parser'] }, goals: { add: ['ship it'] } }, [
+      'done arrived inside next, after "</next>": your call\'s markup closed next early; taken back out as its own field.',
+      'goals arrived inside next, after "</next>": your call\'s markup closed next early; taken back out as its own field.',
     ]]);
     expect(parseCall({ next: 'a</next>\n<parameter name="done">parser, tested' }).lists).toEqual({ done: 'parser, tested' });
-    const sent = parseCall({ objective: 'a</objective>\n<parameter name="next">other', next: 'mine' });
-    expect([sent.texts, sent.notes]).toEqual([{ objective: 'a\n\n[next, as it arrived inside objective]\nother', next: 'mine' }, ['next arrived inside objective, after "</objective>", but the call also sent next: kept in objective as it arrived.']]);
+    const sent = parseCall({ next: 'a</next>\n<parameter name="done">other', done: 'mine' });
+    expect([sent.texts, sent.lists, sent.notes]).toEqual([{ next: 'a\n\n[done, as it arrived inside next]\nother' }, { done: 'mine' }, ['done arrived inside next, after "</next>", but the call also sent done: kept in next as it arrived.']]);
     const unknown = parseCall({ next: 'a</next>\n<parameter name="notes">keep this' });
     expect([unknown.texts, unknown.notes]).toEqual([{ next: 'a\n\n[notes, as it arrived inside next]\nkeep this' }, ['notes arrived inside next, after "</next>", but notes is no field: kept in next as it arrived.']]);
     const broken = parseCall({ next: 'a</next>\n<parameter name="storage">[{"name": "x"</storage>' });
@@ -202,13 +208,13 @@ describe('parseCall passes each change on as sent and names every argument it re
 });
 
 describe('applyCall changes the held frontier by item number', () => {
-  const first = applyCall(emptyHeld(), parseCall({ objective: 'ship it', next: 'wire the hook', done: { add: ['parser'] }, remaining: { add: ['adapter', 'docs'] }, extra: 'a note' }));
+  const first = applyCall(emptyHeld(), parseCall({ goals: { add: ['ship it'] }, next: 'wire the hook', done: { add: ['parser'] }, remaining: { add: ['adapter', 'docs'] }, extra: 'a note' }));
 
-  it('a first call of adds numbers each item from 1, objective first, next last, and an outside item after its list\'s own', () => {
-    expect(first.lines).toEqual(['objective set', 'Added to done: [1]', 'Added to remaining: [1], [2]', 'Added to findings: [1]', 'next set']);
+  it('a first call of adds numbers each item from 1, next last, an outside item after its list\'s own', () => {
+    expect(first.lines).toEqual(['Added to goals: [1]', 'Added to done: [1]', 'Added to remaining: [1], [2]', 'Added to findings: [1]', 'next set']);
     expect(first.notes).toEqual([`unknown field "extra" added to findings. ${FIELDS_NOTE}`]);
-    expect([first.held.objective, first.held.next, first.held.lists.remaining, first.held.lists.findings]).toEqual(['ship it', 'wire the hook', { next_id: 3, items: [{ id: 1, text: 'adapter' }, { id: 2, text: 'docs' }] }, { next_id: 2, items: [{ id: 1, text: '[extra, an argument handoff_compaction does not take]\na note' }] }]);
-    expect(first.changed.map((c) => c.key)).toEqual(['done', 'remaining', 'findings', 'objective', 'next']);
+    expect([first.held.lists.goals, first.held.next, first.held.lists.remaining, first.held.lists.findings]).toEqual([{ next_id: 2, items: [{ id: 1, text: 'ship it' }] }, 'wire the hook', { next_id: 3, items: [{ id: 1, text: 'adapter' }, { id: 2, text: 'docs' }] }, { next_id: 2, items: [{ id: 1, text: '[extra, an argument handoff_compaction does not take]\na note' }] }]);
+    expect(first.changed.map((c) => c.key)).toEqual(['goals', 'done', 'remaining', 'findings', 'next']);
     expect([first.missing, first.counts.remaining]).toEqual([[], { added: 2, removed: 0, edited: 0, skipped: 0 }]);
   });
 
@@ -226,9 +232,9 @@ describe('applyCall changes the held frontier by item number', () => {
     expect(applyCall(stamped.held, parseCall({ done: { edit: [{ id: 1, text: 'parser merged' }] } }), at + 60_000).held.lists.done.items).toEqual([{ id: 1, text: 'parser merged', added: '2026-10-27T14:53:00.000Z' }]);
   });
 
-  it('names each text still missing, and a replaced one leaves its old value', () => {
-    expect(applyCall(emptyHeld(), parseCall({ done: { add: ['x'] } })).missing).toEqual(['objective', 'next']);
-    expect(applyCall(first.held, parseCall({ objective: 'ship v2' })).changed).toEqual([{ key: 'objective', left: ['ship it'] }]);
+  it('names an open goal and next as missing while the frontier lacks them, and a replaced next leaves its old value', () => {
+    expect(applyCall(emptyHeld(), parseCall({ done: { add: ['x'] } })).missing).toEqual(['goals', 'next']);
+    expect(applyCall(first.held, parseCall({ next: 'run the gate' })).changed).toEqual([{ key: 'next', left: ['wire the hook'] }]);
   });
 });
 

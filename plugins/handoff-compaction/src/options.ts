@@ -46,12 +46,10 @@ export const DEFAULT_IGNORE_CEILING: Size = { tokens: 250_000 };
 export const DEFAULT_KEEP_SKILLS: readonly string[] = [];
 /** Agent types whose `handoff_compaction` call compacts at any size: none, every sub-agent's call is judged by its notice point. */
 export const DEFAULT_SUBAGENT_CALL_COMPACTS: readonly string[] = [];
-/** The frontier's size, in characters of every live item, the objective and next, past which the result of a call whose lists hold no item asks for a shorter objective and next (lists.ts `sizeLines`): 1.5 times the 8,000 a whole-rewrite frontier stayed near, a design budget to tune, never a measured size. */
+/** The frontier's size, in characters of every live item, the goals and next, past which the result of a call whose lists hold no item asks for a shorter goals and next (lists.ts `sizeLines`): 1.5 times the 8,000 a whole-rewrite frontier stayed near, a design budget to tune, never a measured size. */
 export const DEFAULT_FRONTIER_WARN_CHARS = 12_000;
 /** The frontier's size in tokens past which the wake and the notices ask for a whole rewrite through frontier_rewrite (frontier-rewrite.ts `oversized`): a design budget to tune, never a measured size; 0 turns the flow off. */
 export const DEFAULT_FRONTIER_MAX_TOKENS = 25_000;
-/** The characters of done item texts a wake shows, newest first, before the earlier ones go to done-earlier.md (lists.ts `doneSplit`): replayed on 117 stored done lists it split 4, the long chats only, and keeps about 11 newest items of the average 1,100 characters. */
-export const DEFAULT_DONE_MAX_CHARS = 12_000;
 /** The debug log (`debug.jsonl`): a row at every step. */
 export const DEFAULT_DEBUG = true;
 /** A /compact the user types in an idle main chat gets a frontier written by a fork of main (fork.ts): off, Claude Code's own summary runs, as for every other /compact. */
@@ -121,7 +119,6 @@ export const OPTION_ENV = {
   subagentCallCompacts: 'HANDOFF_COMPACTION_SUBAGENT_CALL_COMPACTS',
   frontierWarnChars: 'HANDOFF_COMPACTION_FRONTIER_WARN_CHARS',
   frontierMaxTokens: 'HANDOFF_COMPACTION_FRONTIER_MAX_TOKENS',
-  doneMaxChars: 'HANDOFF_COMPACTION_DONE_MAX_CHARS',
   debug: 'HANDOFF_COMPACTION_DEBUG',
   mainFork: 'HANDOFF_COMPACTION_MAIN_FORK',
   mainForkEffort: 'HANDOFF_COMPACTION_MAIN_FORK_EFFORT',
@@ -158,8 +155,6 @@ export type ResolvedOptions = {
   frontierWarnChars: number;
   /** The frontier's size in tokens past which it is over-sized and the model is told to rewrite it whole with frontier_rewrite (frontier-rewrite.ts `oversized`); 0 turns that flow off. */
   frontierMaxTokens: number;
-  /** The characters of done item texts a wake shows before the earlier items go to done-earlier.md (lists.ts `doneSplit`). */
-  doneMaxChars: number;
   debug: boolean;
   /** HANDOFF_COMPACTION_MAIN_FORK: a /compact the user types in an idle main chat gets a frontier written by a fork. */
   mainFork: boolean;
@@ -276,7 +271,7 @@ export function resolveOptions(env: OptionEnvironment = {}): ResolvedOptions {
     if (parsed === undefined) return fallback;
     return parsed.ok && 'tokens' in parsed.value ? parsed.value.tokens : (badEnv(option, parsed.ok ? `${what}, not a percentage: ${JSON.stringify(raw)}` : parsed.error, String(fallback)), fallback);
   };
-  const frontierWarnChars = chars('frontierWarnChars', DEFAULT_FRONTIER_WARN_CHARS), doneMaxChars = chars('doneMaxChars', DEFAULT_DONE_MAX_CHARS);
+  const frontierWarnChars = chars('frontierWarnChars', DEFAULT_FRONTIER_WARN_CHARS);
   // A token count, 0 the flow off: the one size whose 0 is a value.
   const frontierMaxTokens = /^0+$/.test(fromEnv('frontierMaxTokens') ?? '') ? 0 : chars('frontierMaxTokens', DEFAULT_FRONTIER_MAX_TOKENS, 'a token count');
   /** A comma list's entries as given, trimmed, the empty ones dropped. */
@@ -290,5 +285,5 @@ export function resolveOptions(env: OptionEnvironment = {}): ResolvedOptions {
   // The decision log lives in the plugin's log directory (PLUGIN_LOG_DIR, else under HOME); with neither, there is none.
   const base = pluginLogDir(env.pluginLogDir, env.home, 'handoff-compaction');
   const logFile = base === undefined ? undefined : `${base}/decisions/.jsonl`;
-  return { main, subagent, ceilingNative, ...(logFile ? { logFile } : {}), ignoreModels, ignoreCeiling, keepSkills, subagentCallCompacts, frontierWarnChars, frontierMaxTokens, doneMaxChars, debug, mainFork, ...(mainForkEffort !== undefined ? { mainForkEffort } : {}), errors };
+  return { main, subagent, ceilingNative, ...(logFile ? { logFile } : {}), ignoreModels, ignoreCeiling, keepSkills, subagentCallCompacts, frontierWarnChars, frontierMaxTokens, debug, mainFork, ...(mainForkEffort !== undefined ? { mainForkEffort } : {}), errors };
 }

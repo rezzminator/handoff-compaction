@@ -27,8 +27,8 @@ const RAISE_LINE = 'handoff-compaction raised a message that arrived while the r
 /** The props of a user-role transcript row that decide its drawing (`ui.render`'s UserMessage). */
 export type RowProps = { text: string; origin: { kind: string }; isExpanded: boolean };
 
-/** A node of the tree drawn in the row's place: a Box or a Text, strings as a Text's children. */
-export type RowNode = { type: 'Box' | 'Text'; props: Record<string, string | number | boolean>; children?: (RowNode | string)[] };
+/** A node of the tree drawn in the row's place: a Box or a Text, strings as a Text's children; a Button, by its `key`, is a fold's toggle, which the adapter gives its press (call-row.ts `withToggles`). */
+export type RowNode = { type: 'Box' | 'Text' | 'Button'; props: Record<string, string | number | boolean>; children?: (RowNode | string)[] };
 
 /**
  * The origins the engine stamps on a message the wake built: `unclassified` in the main view, `coordinator` in a
@@ -46,16 +46,13 @@ export const wakeHead = (messages: readonly unknown[]): string | undefined => wa
 /** The frontier as both wakes carry it, between its two marker lines. */
 export const frontierBlock = (frontier: string): string => `=== frontier ===\n${frontier}\n=== end of frontier ===`;
 
-/** Whether a transcript holds a wake rendered with `frontier`: one of its wake messages carries that frontier whole between its markers. The party has then read it; an empty frontier is held by none. */
-export const wakeHeld = (messages: readonly unknown[], frontier: string): boolean => frontier !== '' && wakeHeads(messages).some((text) => text.includes(frontierBlock(frontier)));
-
 /**
  * What an install's card draws, kept for the session by its row's key (`rowKey`): the readings before it and after it
  * (`after` once a request after it measured it, `estimate` until then), the party's window the bar is scaled to (unknown: the larger reading),
  * its frontier's items and characters (a mechanical wake has none), the facts sections, the storage files listed and the
  * skills carried whole by name.
  */
-export type WakeCard = { before?: number; after?: number; /** The after-size estimated at the install (window.ts `afterEstimate`), drawn `≈` until `after` is measured. */ estimate?: number; window?: number; items?: number; chars?: number; facts: number; storage: number; skills: string[]; /** The party whose first reading after the install is still to come: the card's `after`. */ party?: string };
+export type WakeCard = { before?: number; after?: number; /** The after-size estimated at the install (window.ts `afterEstimate`), drawn `≈` until `after` is measured. */ estimate?: number; window?: number; items?: number; /** The open goals among `items`. */ goals?: number; chars?: number; facts: number; storage: number; skills: string[]; /** The party whose first reading after the install is still to come: the card's `after`. */ party?: string };
 
 /** The key a row's text is kept under in the session's tables: FNV-1a, 32 bits, hex, so a key costs eight characters whatever the text's length; hand-written as no runtime hash reaches a hooks module. */
 export function rowKey(text: string): string {
@@ -99,7 +96,7 @@ function cardSkills(skills: readonly string[]): RowNode | undefined {
 function wakeCard(kind: 'frontier' | 'mechanical', card: WakeCard): RowNode {
   const plural = (n: number, one: string): string => `${num(n)} ${one}${n === 1 ? '' : 's'}`;
   const title = kind === 'frontier' ? cardRow(cell('handoff-compaction installed the frontier', { color: 'success' }), cell(' · ctrl+o shows it in full', DIM)) : cardRow(cell('handoff-compaction compacted mechanically', { color: 'warning' }), cell(' · ctrl+o shows its note in full', DIM));
-  const held = kind === 'mechanical' && card.items === undefined ? 'no frontier was written' : `frontier ${plural(card.items ?? 0, 'item')} · ${num(card.chars ?? 0)} chars${kind === 'mechanical' ? ' as last held' : ''}`;
+  const held = kind === 'mechanical' && card.items === undefined ? 'no frontier was written' : `frontier ${card.goals === undefined || card.goals === 0 ? '' : `${plural(card.goals, 'goal')} · `}${plural(card.items ?? 0, 'item')} · ${num(card.chars ?? 0)} chars${kind === 'mechanical' ? ' as last held' : ''}`;
   const sizes = cardRow(cell(`  ${held} · ${plural(card.facts, 'fact')}${card.storage === 0 ? '' : ` · ${plural(card.storage, 'storage file')}`}`, DIM));
   return { type: 'Box', props: { flexDirection: 'column', marginTop: 1 }, children: [title, cardBar(card), sizes, cardSkills(card.skills)].filter((r): r is RowNode => r !== undefined) };
 }

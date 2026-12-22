@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { doneFiled, doneLines, doneSizes, doneSplit, emptyHeld, emptyList, frontierSize, listApply, renderFrontier, roundPassed, sizeLines, textApply, unchangedNote, type Item, type List } from '../plugins/handoff-compaction/src/lists.ts';
+import { emptyHeld, emptyList, frontierSize, listApply, missingOf, roundPassed, sizeLines, textApply, type Item, type List, type ListName } from '../plugins/handoff-compaction/src/lists.ts';
 
 const list = (...texts: string[]): List => ({ next_id: texts.length + 1, items: texts.map((text, i) => ({ id: i + 1, text })) });
 const shown = (l: List): string[] => l.items.map((item) => `[${item.id}] ${item.text}`);
@@ -25,7 +25,7 @@ describe('listApply: one call\'s change to one list, by item number', () => {
     { name: 'an unknown operation and a non-object change are named', list: list('a'), change: { replace: 'x' }, list_: ['[1] a'], next: 2, lines: [], notes: ['decisions.replace is not add, remove or edit: ignored.'] },
     { name: 'an edit to the same text changes nothing', list: list('a'), change: { edit: [{ id: 1, text: 'a' }] }, list_: ['[1] a'], next: 2, lines: [], notes: ['decisions.edit[0]: [1] already reads so: unchanged.'] },
     { name: 'before is for remaining only', list: emptyList(), change: { add: [{ before: 1, text: 'x' }] }, list_: ['[1] x'], next: 2, lines: ['Added to decisions: [1]'], notes: ['decisions.add[0].before is for remaining only: added last.'] },
-    { name: 'an edit entry that is no {id, text} and an add entry with a key it does not take are each named', list: list('a'), change: { add: [{ id: 1, text: 'b' }], edit: [1] }, list_: ['[1] a', '[2] b'], next: 3, lines: ['Added to decisions: [2]'], notes: ['decisions.add[0].id is not text or before: ignored.', 'decisions.edit[0] must be {id, text}; got number: skipped.'] },
+    { name: 'an edit entry that is no {id, text} and an add entry with a key it does not take are each named', list: list('a'), change: { add: [{ id: 1, text: 'b' }], edit: [1] }, list_: ['[1] a', '[2] b'], next: 3, lines: ['Added to decisions: [2]'], notes: ['decisions.add[0].id is not title, text, before or waits: ignored.', 'decisions.edit[0] must be {id, text}; got number: skipped.'] },
   ];
   it.each(cases)('$name', ({ list: before, change, list_, next, lines, notes }) => {
     const out = listApply('decisions', before, change);
@@ -69,110 +69,95 @@ describe('listApply: one call\'s change to one list, by item number', () => {
   });
 });
 
-describe('doneSplit: the done items a wake shows, newest first while their texts fit the cap', () => {
-  const done = (...lengths: number[]): Item[] => lengths.map((n, i) => ({ id: i + 1, text: String.fromCharCode(97 + i).repeat(n) }));
+describe('textApply: next', () => {
   it.each([
-    { name: 'the newest items whose texts sum to the cap are shown, every older one earlier', items: done(4, 4, 4), max: 8, shown: [2, 3], earlier: [1] },
-    { name: 'one character under that sum shows one item fewer', items: done(4, 4, 4), max: 7, shown: [3], earlier: [1, 2] },
-    { name: 'one character over it shows no item more', items: done(4, 4, 4), max: 9, shown: [2, 3], earlier: [1] },
-    { name: 'a list that fits whole is all shown', items: done(4, 4, 4), max: 12, shown: [1, 2, 3], earlier: [] },
-    { name: 'the newest is shown even alone over the cap', items: done(4, 20), max: 10, shown: [2], earlier: [1] },
-    { name: 'a lone item over the cap is shown', items: done(20), max: 10, shown: [1], earlier: [] },
-    { name: 'the walk stops at the first item over the cap: an older one that would fit is earlier too', items: done(2, 20, 4), max: 10, shown: [3], earlier: [1, 2] },
-    { name: 'an empty list has none either side', items: [], max: 10, shown: [], earlier: [] },
-    { name: 'a list stored out of number order is walked by number: shown keeps the list\'s order, earlier is oldest first', items: [{ id: 5, text: 'eeee' }, { id: 2, text: 'bbbb' }, { id: 9, text: 'iiii' }, { id: 1, text: 'aaaa' }], max: 8, shown: [5, 9], earlier: [1, 2] },
-  ])('$name', ({ items, max, shown, earlier }) => {
-    const split = doneSplit(items, max);
-    expect([split.shown.map((item) => item.id), split.earlier.map((item) => item.id)]).toEqual([shown, earlier]);
-  });
-
-  it.each([
-    { name: 'the earlier items alone while the file held none', items: done(14, 14, 14), max: 20, through: 0, filed: [1, 2] },
-    { name: 'an item it held that the cap now shows, after the newest was removed', items: done(14, 14), max: 20, through: 2, filed: [1, 2] },
-    { name: 'an item it held that fits again, after an edit shortened the newest', items: done(14, 14, 2), max: 20, through: 2, filed: [1, 2] },
-    { name: 'the items it held under a raised cap that shows the whole list', items: done(14, 14, 14), max: 100, through: 2, filed: [1, 2] },
-    { name: 'the earlier items past what it held, once more became earlier', items: done(14, 14, 14, 14), max: 20, through: 1, filed: [1, 2, 3] },
-    { name: 'every live item while what it held is unknown', items: done(14, 14, 14), max: 20, through: Infinity, filed: [1, 2, 3] },
-    { name: 'no item for a list that fits, the file having held none', items: done(14, 14, 14), max: 100, through: 0, filed: [] },
-    { name: 'a list stored out of number order by number, oldest first', items: [{ id: 5, text: 'eeee' }, { id: 2, text: 'bbbb' }, { id: 9, text: 'iiii' }, { id: 1, text: 'aaaa' }], max: 8, through: 5, filed: [1, 2, 5] },
-  ])('doneFiled, what done-earlier.md holds: $name', ({ items, max, through, filed }) => {
-    expect(doneFiled(items, max, through).map((item) => item.id)).toEqual(filed);
-  });
-
-  const held = { ...emptyHeld(), rounds: 2, objective: 'ship it' };
-  held.lists.done = { next_id: 10, items: [{ id: 2, text: 'old' }, { id: 5, text: 'mid', round: 1 }, { id: 9, text: 'new', round: 2 }] };
-  const PATH = '/h/.local/state/handoff-compaction/proj/s1/done-earlier.md';
-  const rest = 'finished work like the items below, edited or removed by number like them. Read the file when a step or the final report may rest on one.';
-
-  it('renders done with the line naming the file, then the shown items with their numbers and rounds tags; one earlier item in the singular', () => {
-    expect(renderFrontier(held, { ...doneSplit(held.lists.done.items, 3), path: PATH })).toBe(`## Objective\nship it\n\n## Done\n2 earlier done items, [2] to [5], are in ${PATH}, each whole under its number: ${rest}\n[9] new`);
-    expect(renderFrontier(held, { ...doneSplit(held.lists.done.items, 6), path: PATH })).toBe(`## Objective\nship it\n\n## Done\n1 earlier done item, [2], is in ${PATH}, whole under its number: ${rest}\n[5] mid [1 round unchanged]\n[9] new`);
-  });
-
-  it('renders the whole done list with no line when nothing is earlier or no split is given', () => {
-    const whole = '## Objective\nship it\n\n## Done\n[2] old [2 rounds unchanged]\n[5] mid [1 round unchanged]\n[9] new';
-    expect([renderFrontier(held, { ...doneSplit(held.lists.done.items, 9), path: PATH }), renderFrontier(held)]).toEqual([whole, whole]);
-  });
-
-  it('gives the result its done line and the stored row its counts only for a split with earlier items', () => {
-    const split = { ...doneSplit(held.lists.done.items, 3), path: PATH };
-    expect([doneLines(split), doneLines({ ...doneSplit(held.lists.done.items, 6), path: PATH }), doneLines(undefined), doneLines({ ...doneSplit(held.lists.done.items, 9), path: PATH })]).toEqual([[`Done: 1 newest item stays in your wake, 2 earlier in ${PATH}`], [`Done: 2 newest items stay in your wake, 1 earlier in ${PATH}`], [], []]);
-    expect([doneSizes(held.lists.done, split), doneSizes(held.lists.done, undefined)]).toEqual([{ shown: 1, shownChars: 3, earlier: 2, earlierChars: 6 }, { shown: 3, shownChars: 9, earlier: 0, earlierChars: 0 }]);
-  });
-});
-
-describe('textApply: objective and next', () => {
-  it.each([
-    { name: 'set when none is stored', held: undefined, sent: 'x', out: { text: 'x', lines: ['objective set'], notes: [] } },
-    { name: 'replaced, the old one leaving', held: 'old', sent: 'new', out: { text: 'new', lines: ['objective replaced'], notes: [], left: 'old' } },
-    { name: 'unchanged when sent again', held: 'x', sent: 'x', out: { text: 'x', lines: ['objective unchanged'], notes: [] } },
-    { name: 'kept when left out', held: 'x', sent: undefined, out: { text: 'x', lines: [], notes: [] } },
-    { name: 'kept when blank', held: 'x', sent: ' ', out: { text: 'x', lines: [], notes: ['objective was blank: kept.'] } },
-    { name: 'kept when not a text', held: undefined, sent: ['x'], out: { lines: [], notes: ['objective must be a text; got array: nothing stored.'] } },
-  ])('objective $name', ({ held, sent, out }) => {
-    expect(textApply('objective', held, sent)).toEqual(out);
+    { name: 'set when none is stored', held: undefined, sent: 'x', out: { text: 'x', lines: ['next set'], notes: [] } },
+    { name: 'replaced, the old one leaving', held: 'old', sent: 'new', out: { text: 'new', lines: ['next replaced'], notes: [], left: 'old' } },
+    { name: 'unchanged when sent again', held: 'x', sent: 'x', out: { text: 'x', lines: ['next unchanged'], notes: [] } },
+    { name: 'kept when blank', held: 'x', sent: ' ', out: { text: 'x', lines: [], notes: ['next was blank: kept.'] } },
+    { name: 'kept when not a text', held: undefined, sent: ['x'], out: { lines: [], notes: ['next must be a text; got array: nothing stored.'] } },
+  ])('next $name', ({ held, sent, out }) => {
+    expect(textApply('next', held, sent)).toEqual(out);
   });
   it('says next is kept, with its text, when the call leaves it out', () => {
     expect(textApply('next', 'run the gate', undefined)).toEqual({ text: 'run the gate', lines: ['next kept: run the gate'], notes: [] });
   });
 });
 
-describe('the frontier rendered from the lists, and its size', () => {
+describe('the frontier\'s rounds, what it lacks, and its size', () => {
   const held = emptyHeld();
-  held.objective = 'ship it';
   held.next = 'wire the hook';
   held.lists.decisions = { next_id: 5, items: [{ id: 1, text: 'one' }, { id: 4, text: 'four' }] };
   held.lists.orders = { next_id: 2, items: [{ id: 1, text: 'never push' }] };
   held.lists.findings = { next_id: 2, items: [{ id: 1, text: 'f' }] };
 
-  it('shows each section with content under its heading, items as [n] text, an empty list with no heading, orders apart', () => {
-    expect(renderFrontier(held)).toBe('## Objective\nship it\n\n## Decisions\n[1] one\n[4] four\n\n## Next\nwire the hook\n\n## Findings\n[1] f');
-    expect(renderFrontier(emptyHeld())).toBe('');
-  });
-
-  it('ends each item with the rounds it has passed unchanged, none before its first, and says what the tag means only where one shows', () => {
-    const aged = { ...held, rounds: 3, lists: { ...held.lists, decisions: { next_id: 5, items: [{ id: 1, text: 'one' }, { id: 4, text: 'four', round: 2 }] }, findings: { next_id: 2, items: [{ id: 1, text: 'f', round: 3 }] } } };
-    expect(renderFrontier(aged)).toBe('## Objective\nship it\n\n## Decisions\n[1] one [3 rounds unchanged]\n[4] four [1 round unchanged]\n\n## Next\nwire the hook\n\n## Findings\n[1] f');
-    expect([unchangedNote(undefined, renderFrontier(aged)), unchangedNote(renderFrontier(held), undefined)]).toEqual([' An item tagged [N rounds unchanged] has passed N compactions with no change: keep it only while it is still true and still needed, and a standing order while it binds.', '']);
-  });
-
   it('counts a round for a frontier holding an item, and none for one holding no item', () => {
-    expect([roundPassed(held).rounds, roundPassed({ ...held, rounds: 2 }).rounds, roundPassed({ ...emptyHeld(), objective: 'x' }).rounds]).toEqual([1, 3, undefined]);
+    expect([roundPassed(held).rounds, roundPassed({ ...held, rounds: 2 }).rounds, roundPassed({ ...emptyHeld(), next: 'x' }).rounds]).toEqual([1, 3, undefined]);
   });
 
-  it('counts the characters of every live item, the objective and next', () => {
+  it('counts one more round for a frontier holding an item, and none for an empty one', () => {
+    const held = { ...emptyHeld(), lists: { ...emptyHeld().lists, goals: { next_id: 2, items: [{ id: 1, text: 'g1' }] } }, rounds: 2 };
+    expect([roundPassed(held).rounds, roundPassed(held).lists.goals.items, roundPassed(emptyHeld()).rounds]).toEqual([3, [{ id: 1, text: 'g1' }], undefined]);
+  });
+
+  it('names an open goal and next as missing while the frontier lacks them', () => {
+    const goal = { ...emptyHeld().lists, goals: { next_id: 2, items: [{ id: 1, text: 'g' }] } };
+    expect([missingOf(emptyHeld()), missingOf({ ...emptyHeld(), next: 'n' }), missingOf({ ...emptyHeld(), lists: goal }), missingOf({ ...emptyHeld(), lists: goal, next: 'n' }), missingOf({ ...emptyHeld(), lists: { ...goal, goals: { next_id: 2, items: [] } }, next: 'n' })]).toEqual([['goals', 'next'], ['goals'], ['next'], [], []]); // every goal closed: finished, nothing missing
+  });
+
+  it('counts the characters of every live item and next', () => {
     const size = frontierSize(held);
-    expect([size.chars, size.items]).toEqual([7 + 13 + 3 + 4 + 10 + 1, 4]);
-    expect(sizeLines(size, 12_000)).toEqual(['Frontier: 38 characters in 4 items (orders 1, decisions 2, findings 1)']);
+    expect([size.chars, size.items]).toEqual([13 + 3 + 4 + 10 + 1, 4]);
+    expect(sizeLines(size, 12_000)).toEqual(['Frontier: 31 characters in 4 items (orders 1, decisions 2, findings 1)']);
   });
 
-  it('asks for a shorter objective and next over the threshold, not at it, and asks nothing of a frontier whose lists hold items', () => {
-    const texts = frontierSize({ ...emptyHeld(), objective: 'x'.repeat(10), next: 'y'.repeat(10) });
-    expect(sizeLines(texts, 20)).toEqual(['Frontier: 20 characters in 0 items']);
+  it('asks for shorter goals and next over the threshold, not at it, and asks nothing of a frontier whose other lists hold items', () => {
+    const texts = frontierSize({ ...emptyHeld(), lists: { ...emptyHeld().lists, goals: { next_id: 2, items: [{ id: 1, text: 'x'.repeat(10) }] } }, next: 'y'.repeat(10) });
+    expect(sizeLines(texts, 20)).toEqual(['Frontier: 20 characters in 1 items (goals 1)']);
     expect(sizeLines(texts, 19)).toEqual([
-      'Frontier: 20 characters in 0 items',
-      'Frontier is 20 characters, over 19: in your next handoff_compaction call send a shorter objective and next.',
+      'Frontier: 20 characters in 1 items (goals 1)',
+      'Frontier is 20 characters, over 19: in your next handoff_compaction call send shorter goals and next.',
     ]);
-    expect(sizeLines(frontierSize(held), 37)).toEqual(['Frontier: 38 characters in 4 items (orders 1, decisions 2, findings 1)']);
+    expect(sizeLines(frontierSize(held), 30)).toEqual(['Frontier: 31 characters in 4 items (orders 1, decisions 2, findings 1)']);
+  });
+});
+
+describe('listApply: an item\'s waits, a goals change', () => {
+  const cases: { name: string; list: ListName; change: unknown; items: Item[]; notes: string[] }[] = [
+    { name: 'a step keeps its waits, trimmed; a waits that is no text is ignored with a note', list: 'remaining', change: { add: [{ text: 's', waits: ' builder ' }, { text: 't', waits: 4 }] }, items: [{ id: 1, text: 's', waits: 'builder' }, { id: 2, text: 't' }], notes: ['remaining.add[1].waits must be a text; got number: ignored.'] },
+    { name: 'waits on another list is ignored with a note', list: 'decisions', change: { add: [{ text: 'a', waits: 'x' }] }, items: [{ id: 1, text: 'a' }], notes: ['decisions.add[0].waits is for remaining only: ignored.'] },
+    { name: 'only goals close', list: 'decisions', change: { close: [{ id: 3, result: 'r' }] }, items: [], notes: ['decisions.close[0]: only goals close: ignored.'] },
+    { name: 'an unknown goals operation is named with close among those taken', list: 'goals', change: { finish: [1] }, items: [], notes: ['goals.finish is not add, edit or close: ignored.'] },
+    { name: 'an edit naming before or a key no edit takes is named', list: 'remaining', change: { edit: [{ id: 1, text: 'x', before: 2, at: 3 }] }, items: [], notes: ['remaining.edit[0].before is for add only: ignored.', 'remaining.edit[0].at is not id, title, text or waits: ignored.', 'remaining.edit[0]: [1] is not a live item: skipped.'] },
+    { name: 'an added item keeps its title on one line, without a closing colon or period, cut at 32 characters; a blank one is none and one that is no text is ignored with a note', list: 'findings', change: { add: [{ title: '  Voice \n gallery: ', text: 'a' }, { title: 5, text: 'b' }, { title: ' . ', text: 'c' }, { title: 'x'.repeat(32), text: 'd' }, { title: 'y'.repeat(33), text: 'e' }] }, items: [{ id: 1, text: 'a', title: 'Voice gallery' }, { id: 2, text: 'b' }, { id: 3, text: 'c' }, { id: 4, text: 'd', title: 'x'.repeat(32) }, { id: 5, text: 'e', title: `${'y'.repeat(31)}…` }], notes: ['findings.add[1].title must be a text; got number: ignored.'] },
+  ];
+  it.each(cases)('$name', ({ list: name, change, items, notes }) => {
+    const out = listApply(name, emptyList(), change);
+    expect([out.list.items, out.notes]).toEqual([items, notes]);
+  });
+
+  it('reads a goals change: adds, an edit, each close with its result, a remove refused with a note', () => {
+    const out = listApply('goals', list('ship'), { add: ['fix', 'docs'], remove: [1], close: [{ id: 1, result: ' merged ' }, { id: 'x' }, 'two'], edit: [{ id: 1, text: 'ship it' }] });
+    expect([shown(out.list), out.closes, out.notes]).toEqual([
+      ['[1] ship it', '[2] fix', '[3] docs'],
+      [{ id: 1, result: 'merged', at: 'goals.close[0]' }],
+      ['goals.remove[0]: a goal leaves only by close, with its result: nothing removed.', 'goals.close[1] must be {id, result}; got id string: skipped.', 'goals.close[2] must be {id, result}; got string: skipped.'],
+    ]);
+  });
+
+  it('edits an item\'s waits without its text, keeps it through a text edit, and clears waits sent blank', () => {
+    const before: List = { next_id: 3, items: [{ id: 1, text: 's', waits: 'builder' }, { id: 2, text: 't' }] };
+    const out = listApply('remaining', before, { edit: [{ id: 1, waits: '' }, { id: 2, waits: 'user' }, { id: 1, text: 'S' }] });
+    expect([out.list.items, out.lines, out.notes]).toEqual([[{ id: 1, text: 'S' }, { id: 2, text: 't', waits: 'user' }], ['Edited in remaining: [1]', 'Edited in remaining: [2]', 'Edited in remaining: [1], was: s'], []]);
+  });
+
+  it('edits an item\'s title without its text or its round, keeps it through a text edit, and clears a title sent blank', () => {
+    const before: List = { next_id: 4, items: [{ id: 1, text: 'a', title: 'Old name', round: 1 }, { id: 2, text: 'b', title: 'Stays' }, { id: 3, text: 'c', title: 'Goes' }] };
+    const out = listApply('done', before, { edit: [{ id: 1, title: 'New name' }, { id: 2, text: 'B' }, { id: 3, title: '' }, { id: 2, title: 'Stays' }] }, 4);
+    expect([out.list.items, out.lines, out.notes]).toEqual([
+      [{ id: 1, text: 'a', title: 'New name', round: 1 }, { id: 2, text: 'B', title: 'Stays', round: 4 }, { id: 3, text: 'c' }],
+      ['Edited in done: [1]', 'Edited in done: [2], was: b', 'Edited in done: [3]'],
+      ['done.edit[3]: [2] already reads so: unchanged.'],
+    ]);
   });
 });

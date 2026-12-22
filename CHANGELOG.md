@@ -2,6 +2,29 @@
 
 Every release of handoff-compaction, named sub-agent-compact before 1.0.0. Versions follow [semantic versioning](https://semver.org); each release is the `main` commit tagged `handoff-compaction--v<version>` (`forward-compaction--v<version>` through 2.14.0, `sub-agent-compact--v<version>` before 1.0.0), with a GitHub release carrying the section below.
 
+## [4.0.0] — 2026-12-22
+
+### Changed
+
+- **Breaking: a `goals` list replaces the single objective.** A new ask is added beside the open goals, a goal is a short name, and it leaves only by `close` with its result, which leaves one done line `Goal N closed: name — result`. A remaining step may carry `waits`, naming the agent or the user it waits on. The wake prints `## Goals` as a numbered list, and `frontier_rewrite` takes `goals`. Migrate: a stored or sent `objective` loads as goal 1; a caller sends `goals` in place of `objective`.
+- **The user's messages are quoted back at each frontier call.** The notice asking for a frontier call ends with the user's messages since the last one, the main chat's call result with the ones no notice showed, and a prompt delivered while a fork compaction runs lands under "Arrived after you wrote your frontier".
+- **A `handoff_compaction` call's row reads as an index.** The row draws the next step's text, each list on one line with what the call added, edited and removed by name, the empty lists on one line, then one `with` line of what the call brings and one `size` line, in place of the eight lines that drew every setting changed or not. A click on a list opens one row an item; a click on an item opens a bordered card with its whole text set one clause or sentence a row, code coloured; `open all` opens every card.
+
+### Added
+
+- **The decision log records what titles cost.** A `stored` row carries `titles` (the items the call added, how many carry a title, the characters of those titles and of the added texts), and a `measured` row records, under the call's key, the output tokens and context Claude Code reported for the request that made the call.
+
+- **Items carry a title.** The model names each item it adds with `title`, two or three words, e.g. `{"title": "Parser merge", "text": "Parser merged, 41 tests pass"}`; `edit` may change it and `frontier_rewrite` keeps it. It is kept on disk and drawn in the call's row only, never in a wake or any text a model reads. A plain text is still accepted, and an untitled item is named by the label its text opens with.
+
+### Removed
+
+- **Breaking: the done split is gone.** A wake and a fork prompt show the whole done list, bounded only by the over-sized-frontier rewrite; `HANDOFF_COMPACTION_DONE_MAX_CHARS`, `done-earlier.md` and the call row's done-split line are removed. Migrate: drop the variable from your settings; files already in session folders are left as they are.
+
+### Fixed
+
+- **A `/compact` whose fork Claude Code refuses still ends in the frontier wake.** On a reopened chat before its first turn the plugin sends the transcript itself and stores the reply as a fork's; when that request fails the chat wakes on its stored frontier, which is no longer dropped, and with no stored frontier Claude Code's own summary runs.
+- **The model switch's screen line is said as the switch's first request leaves**, not held for that request's answer.
+
 ## [3.1.0] — 2026-12-19
 
 ### Added

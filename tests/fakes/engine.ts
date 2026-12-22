@@ -12,7 +12,7 @@ export type ScreenCall = { text: string; opts?: unknown };
 export type FileEntry = { content: string; kind?: 'file' | 'dir' | 'other'; mtimeMs?: number };
 
 /** A `$.model.complete` request as the plugin sends it. */
-type TrialRequest = { model: string; prompt: unknown; maxTokens?: number; timeoutMs?: number };
+type TrialRequest = { model: string; prompt: unknown; maxTokens?: number; timeoutMs?: number; effort?: string };
 
 export type Script = {
   env?: Record<string, string>;
@@ -54,7 +54,7 @@ export type Script = {
   /** What `$.model.fork` answers each request (a ModelForkResult), or throws; null, a Claude Code without `$.model.fork`; unscripted, a call fails the test. */
   fork?: ((request: { prompt: string; effort?: string }) => unknown) | null;
   /** What `$.model.complete` answers each request (a ModelCompleteResult), or throws, as Claude Code rejects a request it refuses to send; unscripted, a call fails the test. */
-  complete?: (request: TrialRequest) => unknown;
+  complete?: (request: TrialRequest, options?: { signal?: AbortSignal }) => unknown;
   /** The `/config` rows `$.config.list()` answers (none by default); null, a Claude Code without `$.config`. */
   configRows?: Record<string, unknown>[] | null;
   /** What `$.config.set` answers (`{ value }` by default), or throws. */
@@ -89,6 +89,7 @@ export function fakeEngine(script: Script = {}) {
   const unscripted: string[] = [];
   const configSets: { key: string; value: unknown }[] = [];
   const invalidated: string[] = [];
+  const presses = new Map<string, () => void>(); // Each Button a render hook drew, by its key: a test presses it as a click does.
   const compactCalls: unknown[][] = [];
   const forkCalls: { prompt: string; effort?: string }[] = [];
   const completeCalls: TrialRequest[] = [];
@@ -190,7 +191,7 @@ export function fakeEngine(script: Script = {}) {
       },
     },
     clock: { now: async () => (await script.beforeNow?.(), now), after: (ms: number, fn: () => void) => { const t = setTimeout(fn, ms); return { cancel: () => clearTimeout(t) }; } },
-    ui: { log: (text: string, opts?: unknown) => void screen.push(opts === undefined ? { text } : { text, opts }), invalidate: (event: string, loop?: { agentId?: string }) => void invalidated.push(loop?.agentId === undefined ? event : `${event} ${loop.agentId}`) },
+    ui: { resolve: () => ({ Button: (p: { key: string; plain?: true; children?: unknown[]; onPress: () => void }) => (presses.set(p.key, p.onPress), { type: 'Button', props: { key: p.key, plain: p.plain }, children: p.children }) }), log: (text: string, opts?: unknown) => void screen.push(opts === undefined ? { text } : { text, opts }), invalidate: (event: string, loop?: { agentId?: string }) => void invalidated.push(loop?.agentId === undefined ? event : `${event} ${loop.agentId}`) },
     agent: { list: async () => (script.agents ? script.agents() : []) },
     prompt: { submit: async (request: { text: string }) => (submitCalls.push(request), { text: request.text, origin: { kind: 'plugin', name: 'handoff-compaction' } }) },
     state: {
@@ -208,10 +209,10 @@ export function fakeEngine(script: Script = {}) {
         if (script.fork == null) { unscripted.push('model.fork'); throw new Error('unscripted $ call model.fork'); }
         return script.fork(request);
       },
-      complete: async (request: TrialRequest) => {
+      complete: async (request: TrialRequest, options?: { signal?: AbortSignal }) => {
         completeCalls.push(request);
         if (script.complete === undefined) { unscripted.push('model.complete'); throw new Error('unscripted $ call model.complete'); }
-        return script.complete(request);
+        return script.complete(request, options);
       },
     },
     tool: { register: (spec: { name: string }) => (hangs('tool.register') ? never : registerFailure() !== undefined ? Promise.reject(new Error(registerFailure())) : Promise.resolve({ tool: `mcp__handoff-compaction__${spec.name}` })) },
@@ -257,7 +258,7 @@ export function fakeEngine(script: Script = {}) {
   }
 
   return {
-    $, home, vars, screen, configSets, unscripted, invalidated, compactCalls, forkCalls, completeCalls, submitCalls, yielded, fetches, hooks, dispatch,
+    $, home, vars, screen, configSets, unscripted, invalidated, presses, compactCalls, forkCalls, completeCalls, submitCalls, yielded, fetches, hooks, dispatch,
     advance: (ms: number) => void (now += ms),
     texts: () => screen.map((c) => c.text),
     cleanup: () => rmSync(home, { recursive: true, force: true }),
@@ -268,4 +269,4 @@ export function fakeEngine(script: Script = {}) {
 export const usage = (input: number, output?: number) => ({ usage: { input_tokens: input, cache_read_input_tokens: 0, cache_creation_input_tokens: 0, ...(output !== undefined ? { output_tokens: output } : {}) } });
 
 /** A nudge's call words for a fake's main party while it holds no frontier: its storage folder under the fake's `home`, the session `session-1` in the session root `home`. */
-export const nudgeArgs = (f: { home: string }): string => `with objective, next and what the rest of the work needs added to orders, decisions, done, remaining and findings; what only a later step reads goes in storage, and so does every brief you sent an agent, whole, and any command recipe or result table you may need again word for word (write it as a .md file in ${join(f.home, '.local/state/handoff-compaction', basename(f.home), 'session-1', 'storage')}/, then storage.add its name and description); load_files only what the next step reads, a long file by its line range`;
+export const nudgeArgs = (f: { home: string }): string => `with goals, next and what the rest of the work needs added to orders, decisions, done, remaining and findings; what only a later step reads goes in storage, and so does every brief you sent an agent, whole, and any command recipe or result table you may need again word for word (write it as a .md file in ${join(f.home, '.local/state/handoff-compaction', basename(f.home), 'session-1', 'storage')}/, then storage.add its name and description); load_files only what the next step reads, a long file by its line range`;

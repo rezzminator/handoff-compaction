@@ -2,13 +2,12 @@
 // `$HOME/.local/state/handoff-compaction/{project}/{session id}/` (a sub-agent's under `agents/{agent id}/`):
 // `frontier.json`, every list and text whole; `state.json`, the party's floor, its count of compactions installed, its
 // model switch (model-switch.ts) and the plugin's own values for it (`PartyFiles.keep`); the storage listing and files; the
-// history every value that left is appended to; `done-earlier.md`, the done items a wake names instead of showing, with
-// `done-earlier.json`, the highest number that file holds; the facts journal (ledger-journal.ts). They are the plugin's one
+// history every value that left is appended to; the facts journal (ledger-journal.ts). They are the plugin's one
 // source of truth: a new process or a reloaded plugin reads them back. Every whole-file write goes to a temporary file
 // beside its name, then is renamed over it (`writeWhole`), so no reader finds one part written.
 // The plugin alone writes them; a session's whole folder goes only by state-retention.ts, 30 days after its last change. A file that cannot be written loses no change: it stays dirty
 // in memory and the next call writes it again. Pure but for the file calls, which arrive as `Fs`.
-import { doneFiled, doneSplit, emptyHeld, listApply, LISTS, TEXTS, type DoneWake, type Held, type Item, type Left, type List, type ListName, type StorageEntry, type TextName } from './lists';
+import { emptyHeld, listApply, LISTS, TEXTS, titleOf, type Held, type Item, type Left, type List, type ListName, type StorageEntry, type TextName } from './lists';
 import { switchRead } from './model-switch';
 
 /** The file calls the adapter hands in: `$.fs.read`, `$.fs.write` (which creates directories), `$.fs.exists`, `$.fs.rename` (one step, over a file at its target), `$.fs.remove` and `mtime`, `$.fs.stat`'s `mtimeMs` (rejecting for a missing path). The API has no append: a file that grows is written whole. */
@@ -33,20 +32,20 @@ export async function writeWhole(fs: Fs, path: string, text: string): Promise<vo
 
 /** Where every session's folder lives, under the home directory. */
 export const STATE_DIR = '.local/state/handoff-compaction';
-/** What a change marks due: a list, a text, the storage listing, and the parts of `state.json`. */
-export type FileKey = ListName | TextName | 'storage' | 'rounds' | 'floor' | 'modelSwitch' | 'kept';
+/** What a change marks due: a list, a text, the storage listing, and the parts of `state.json`; `objective`, the text goals replaced, is only read (`load`). */
+export type FileKey = ListName | TextName | 'objective' | 'storage' | 'rounds' | 'floor' | 'modelSwitch' | 'kept';
 /** Every list and text, whole, with each list's next number. */
 export const FRONTIER_FILE = 'frontier.json';
 /** The party's floor, round count and model switch, and the plugin's own values for it (`PartyFiles.keep`). */
 export const STATE_FILE = 'state.json';
 /** The file each key lives in, relative to the party's folder. */
-export const fileOf = (key: FileKey): string => (key === 'storage' ? 'storage.json' : hasHistory(key) ? FRONTIER_FILE : STATE_FILE);
+export const fileOf = (key: FileKey): string => (key === 'storage' ? 'storage.json' : hasHistory(key) || key === 'objective' ? FRONTIER_FILE : STATE_FILE);
 /** The layout before `frontier.json` and `state.json`, one file per key: read once when the new file is absent, then moved to `LEGACY_DIR` once the new one is written (`PartyFiles.load`). */
 /** Where a migration moves the old layout's files, under the same names: never read again; moving them back to the folder's root rolls the folder back for the earlier build. */
 export const LEGACY_DIR = 'history/legacy-layout';
 const OLD_FILE: Record<Exclude<FileKey, 'storage' | 'kept'>, string> = {
   orders: 'orders.json',
-  ...(Object.fromEntries([...LISTS.filter((l) => l !== 'orders'), ...TEXTS].map((k) => [k, `data/${k}.json`])) as Record<Exclude<ListName | TextName, 'orders'>, string>),
+  ...(Object.fromEntries([...LISTS.filter((l) => l !== 'orders'), ...TEXTS, 'objective'].map((k) => [k, `data/${k}.json`])) as Record<Exclude<ListName | TextName | 'objective', 'orders'>, string>),
   rounds: 'rounds.json',
   floor: 'floor.json',
   modelSwitch: 'model-switch.json',
@@ -54,16 +53,8 @@ const OLD_FILE: Record<Exclude<FileKey, 'storage' | 'kept'>, string> = {
 /** A list or a text: each value that left it is appended to `history/`; the others are written over. */
 const hasHistory = (key: FileKey): key is ListName | TextName => (LISTS as readonly string[]).includes(key) || (TEXTS as readonly string[]).includes(key);
 export const STORAGE_DIR = 'storage';
-/** The done items a wake names instead of showing (lists.ts `doneSplit`), relative to the party's folder: beside storage.json, not in storage/ and no storage entry. */
-export const DONE_EARLIER_FILE = 'done-earlier.md';
-/** What done-earlier.md is recorded to hold, relative to the party's folder: `{through}`, the highest done number in it. Kept as data and never read back out of the file's text, so a restarted party's rewrite drops no item the file held. */
-export const DONE_EARLIER_RECORD = 'done-earlier.json';
-/** The two files of the done items a wake names: a failed write of either loses nothing, the wake then showing the whole done list. */
-export const DONE_EARLIER_FILES: readonly string[] = [DONE_EARLIER_FILE, DONE_EARLIER_RECORD];
 /** What a file that could not be read at load means for the party, as the line naming it ends. */
-export const unreadMeans = (file: string): string => (file === DONE_EARLIER_RECORD ? `what ${DONE_EARLIER_FILE} held is unknown, so it holds every live done item until the party has read a wake that shows them` : 'it is shown empty and left as it is until a call changes it');
-/** What done-earlier.md holds: each of its items whole as `[n] text`, oldest first, with no rounds tag and no date; with none, one line saying so. */
-export const doneEarlierText = (earlier: readonly Item[]): string => (earlier.length === 0 ? 'No earlier done items: every live done item is in the wake.\n' : `${earlier.map((item) => `[${item.id}] ${item.text}`).join('\n')}\n`);
+export const UNREAD_MEANS = 'it is shown empty and left as it is until a call changes it';
 /** One history file per list and text, one JSON line appended per value that left. */
 export const historyFile = (key: ListName | TextName): string => `history/${key}.jsonl`;
 
@@ -109,7 +100,7 @@ function asList(v: unknown): List | undefined {
   if (typeof v !== 'object' || v === null) return undefined;
   const { next_id, items } = v as Record<string, unknown>;
   if (!isInt(next_id) || !Array.isArray(items) || !items.every((i) => typeof i === 'object' && i !== null && isInt(i.id) && typeof i.text === 'string')) return undefined;
-  const kept = items.map(({ id, text, round, added }) => ({ id: id as number, text: text as string, ...(isInt(round) ? { round } : {}), ...(isAdded(added) ? { added } : {}) }));
+  const kept = items.map(({ id, text, round, added, waits, title }) => ({ id: id as number, text: text as string, ...(isInt(round) ? { round } : {}), ...(isAdded(added) ? { added } : {}), ...(typeof waits === 'string' && waits.trim() !== '' ? { waits } : {}), ...(titleOf(title) !== undefined ? { title: titleOf(title)! } : {}) }));
   return { next_id: Math.max(next_id, ...kept.map((i) => i.id + 1)), items: kept };
 }
 /** The highest number an unparsable live list's text still names: its items' ids and, less one, its next number. */
@@ -146,20 +137,6 @@ export class PartyFiles {
   ordersAbsent = false;
   /** Neither a frontier file nor a state file, of either layout, was found at load: the party is new to this folder. */
   fresh = false;
-  /** What done-earlier.md is known to hold: the text last written, '' when it is known absent; undefined until it is written or checked, and after a write failed. */
-  private doneEarlier?: string;
-  /** The done list could not be read at load: done-earlier.md, written from the list it held, is copied to `history/unreadable/` before the first write over it. */
-  private doneEarlierUnread = false;
-  /** The highest done number done-earlier.md holds, 0 with none: a rewrite keeps every live item up to it (lists.ts `doneFiled`). Infinity while its record could not be read: the file then holds every live done item. */
-  private doneThrough = 0;
-  /** What `DONE_EARLIER_RECORD` says on disk, 0 with no such file; undefined when it could not be read, and after a write of it failed. */
-  private doneRecorded: number | undefined = 0;
-  /** `DONE_EARLIER_RECORD` could not be read at load: its text is copied to `history/unreadable/` before the first write over it. */
-  private doneRecordUnread = false;
-  /** The wake last rendered: its frontier, and the highest done number it left to the file, 0 when it showed the whole list. */
-  private doneRendered?: { frontier: string; through: number };
-  /** The write of done-earlier.md and its record now running, which the next one waits for: two flushes at once (a call's, a reading's) never write the pair in mixed order. */
-  private doneWriting: Promise<FileProblem | undefined> = Promise.resolve(undefined);
   /** The flush now running, which the next one waits for: two at once never write one file in mixed order or mark a change written that neither wrote. */
   private flushing: Promise<FileProblem[]> = Promise.resolve([]);
   /** A list or text of `frontier.json` that is no list or text, as read: written back as it is until a call changes it. */
@@ -216,22 +193,27 @@ export class PartyFiles {
       return { of: (key) => old.get(key) ?? { value: record?.[key], raw: whole.raw, file }, missing: whole.missing === true && old.size === 0 };
     };
     const bad = (key: FileKey, file: string, what: string, value?: unknown): void => void (unread([key], file, `${key} is not ${what}`), file === FRONTIER_FILE && this.badValues.set(key, value));
-    const frontier = await values(FRONTIER_FILE, [...LISTS, ...TEXTS]);
+    const frontier = await values(FRONTIER_FILE, [...LISTS, ...TEXTS, 'objective']);
     this.ordersAbsent = frontier.missing;
     for (const name of LISTS) {
       const read = frontier.of(name), value = read.value; // an old list file held the list itself, as frontier.json holds it under its name
       const list = value === undefined ? undefined : asList(value);
       if (list === undefined && value !== undefined) bad(name, read.file, 'a list of {next_id, items}', value);
-      const past = Math.max(await this.historyMax(fs, name), list === undefined ? rawMax(read.raw) : 0) + 1;
+      const past = Math.max(await this.historyMax(fs, name), list === undefined && (value !== undefined || this.unreadable.has(name)) ? rawMax(read.raw) : 0) + 1; // a list the file never held (goals, in an earlier build's file) starts at 1
       held.lists[name] = list === undefined ? { next_id: past, items: [] } : { ...list, next_id: Math.max(list.next_id, past) };
     }
-    this.doneEarlierUnread = this.unreadable.has('done');
     for (const name of TEXTS) {
       const read = frontier.of(name);
       if (read.value === undefined || read.value === null) continue; // null: frontier.json holds no such text
       const text = read.file === FRONTIER_FILE ? (typeof read.value === 'string' ? read.value : undefined) : asText(read.value); // an old text file held `{text}`
       if (text !== undefined) held[name] = text;
       else bad(name, read.file, read.file === FRONTIER_FILE ? 'a text' : 'a {text}', read.value);
+    }
+    const objective = frontier.of('objective'), was = typeof objective.value === 'string' ? objective.value : asText(objective.value); // an earlier build's objective: goal 1
+    if (was !== undefined && was.trim() !== '' && held.lists.goals.items.length === 0) {
+      const goal = held.lists.goals.next_id;
+      held.lists.goals = { next_id: goal + 1, items: [{ id: goal, text: was }] };
+      this.dirty.add('goals');
     }
     const read = await readJson('storage.json', ['storage']);
     if (read.value !== undefined) {
@@ -257,28 +239,12 @@ export class PartyFiles {
     else if (switched.modelSwitch !== undefined) held.modelSwitch = switched.modelSwitch;
     const kept = state.of('kept');
     if (kept.file === STATE_FILE && typeof kept.value === 'object' && kept.value !== null) this.kept = kept.value as Record<string, unknown>;
-    const record = await this.doneRecordLoad(fs);
-    if (record !== undefined) problems.push(record);
     return { held, problems, migrated };
   }
 
   /** Whether old-layout files were found at load and not yet moved (`load`). */
   get migrating(): boolean {
     return this.oldFiles.size > 0;
-  }
-
-  /** What done-earlier.md is recorded to hold (`DONE_EARLIER_RECORD`). With no such file nothing was ever written: none held. One that cannot be read, or is no `{through}`, is never read as none: the file then holds every live done item, and the problem is returned. */
-  private async doneRecordLoad(fs: Fs): Promise<FileProblem | undefined> {
-    try {
-      const through = (JSON.parse(await fs.read(`${this.root}/${DONE_EARLIER_RECORD}`)) as { through?: unknown } | null)?.through;
-      if (!isInt(through) && through !== 0) throw new Error('not a {through}');
-      this.doneThrough = this.doneRecorded = through;
-    } catch (error) {
-      if (absent(error)) return undefined;
-      (this.doneThrough = Infinity), (this.doneRecorded = undefined), (this.doneRecordUnread = true);
-      return { file: DONE_EARLIER_RECORD, error: message(error) };
-    }
-    return undefined;
   }
 
   /** A file's text copied to `history/unreadable/` under a free name, before the first write over it; false when it cannot be read, so there is nothing to keep. */
@@ -308,67 +274,6 @@ export class PartyFiles {
     const lines = left.map((l) => JSON.stringify(typeof l === 'string' ? { text: l } : l));
     const file = historyFile(key);
     this.history.set(file, [...(this.history.get(file) ?? []), ...lines]);
-  }
-
-  /** A wake's done list at `maxChars` (lists.ts `doneSplit`) with the file named, when done-earlier.md holds its earlier items (lists.ts `doneFiled`: it may hold later ones too); undefined, the whole list shown, when none is earlier or the file is not known to hold what it should (not yet written, or its write failed): nothing is lost. */
-  doneWake(held: Held, maxChars: number): DoneWake | undefined {
-    const done = held.lists.done.items, split = doneSplit(done, maxChars);
-    return split.earlier.length > 0 && this.doneEarlier === doneEarlierText(doneFiled(done, maxChars, this.doneThrough)) ? { ...split, path: `${this.root}/${DONE_EARLIER_FILE}` } : undefined;
-  }
-
-  /** A wake rendered with `frontier`, its done list as `done` split it (undefined: the whole list shown). Noted only: rendered is not yet read by the party (`doneReached`). */
-  wakeRendered(frontier: string, done: DoneWake | undefined): void {
-    this.doneRendered = { frontier, through: done?.earlier.at(-1)?.id ?? 0 };
-  }
-
-  /**
-   * The party's transcript holds the wake last rendered (`held` answers for its frontier): it has read every done item that
-   * wake showed, so done-earlier.md gives those up at the next flush and is the earlier items alone again. A render alone
-   * drops nothing: the wake is handed to Claude Code, whose ask can be abandoned, and whose handling can fail after it.
-   */
-  doneReached(held: (frontier: string) => boolean): void {
-    const wake = this.doneRendered;
-    if (wake === undefined || !held(wake.frontier)) return;
-    (this.doneThrough = Math.min(this.doneThrough, wake.through)), (this.doneRendered = undefined);
-  }
-
-  /**
-   * done-earlier.md brought to what it holds at `maxChars` (lists.ts `doneFiled`): written when its text changed; with no
-   * item, a file that exists rewritten to say so. Its record is written first when the file gains an item and last when it
-   * gives one up, so the record never names less than the file holds. While the done list is unreadable both are left as
-   * they are, like the frontier file, and the file's old text is copied to `history/unreadable/` before the first write over
-   * it. A failure is returned, never thrown, and what failed is written again at the next flush.
-   */
-  private async doneEarlierWrite(fs: Fs, held: Held, maxChars: number): Promise<FileProblem | undefined> {
-    if (this.unreadable.has('done')) return undefined; // the list shown empty is not the list the file was written from: no call changed done yet
-    const filed = doneFiled(held.lists.done.items, maxChars, this.doneThrough), text = doneEarlierText(filed), through = filed.at(-1)?.id ?? 0, path = `${this.root}/${DONE_EARLIER_FILE}`;
-    const written = this.doneEarlier === text || (filed.length === 0 && this.doneEarlier === '');
-    if (written && this.doneRecorded === through) return undefined;
-    let file = DONE_EARLIER_RECORD;
-    try {
-      if (this.doneRecorded === undefined || this.doneRecorded < through) await this.doneRecordWrite(fs, through);
-      file = DONE_EARLIER_FILE;
-      if (!written && filed.length === 0 && !(await fs.exists(path))) this.doneEarlier = '';
-      else if (!written) {
-        if (this.doneEarlierUnread) (await this.keepUnreadable(fs, DONE_EARLIER_FILE), (this.doneEarlierUnread = false)); // copied once, whatever the write below does
-        await writeWhole(fs, path, text);
-        this.doneEarlier = text;
-      }
-      (this.doneThrough = through), (file = DONE_EARLIER_RECORD);
-      if (this.doneRecorded !== through) await this.doneRecordWrite(fs, through);
-    } catch (error) {
-      if (file === DONE_EARLIER_FILE) this.doneEarlier = undefined;
-      return { file, error: message(error) };
-    }
-    return undefined;
-  }
-
-  /** `DONE_EARLIER_RECORD` set to `through`; what it says is unknown from the first write call until one lands. One that could not be read at load is copied to `history/unreadable/` first, once. */
-  private async doneRecordWrite(fs: Fs, through: number): Promise<void> {
-    this.doneRecorded = undefined;
-    if (this.doneRecordUnread) (await this.keepUnreadable(fs, DONE_EARLIER_RECORD), (this.doneRecordUnread = false));
-    await writeWhole(fs, `${this.root}/${DONE_EARLIER_RECORD}`, `${JSON.stringify({ through }, null, 2)}\n`);
-    this.doneRecorded = through;
   }
 
   /** What `state.json` kept of the plugin's own values for the party (`keep`), as read at load or kept since. */
@@ -403,16 +308,16 @@ export class PartyFiles {
    * Writes everything due: storage values (a write held back while the save before it for the same name fails), the
    * history lines, then the live files changed (an unreadable one's old text first copied to `history/unreadable/`,
    * once): what left is in its history before the live file that no longer holds it is written, which waits while that
-   * append fails. With `doneMaxChars`, done-earlier.md and its record last (`doneEarlierWrite`).
+   * append fails.
    * What fails stays due for the next flush; each failure is returned, never thrown. With `only`, that live file alone.
    * Flushes run one at a time (`flushing`), each live file's due keys taken in the same step its value is built.
    */
-  flush(fs: Fs, held: Held, doneMaxChars?: number, only?: string): Promise<FileProblem[]> {
-    const run = (): Promise<FileProblem[]> => this.flushNow(fs, held, doneMaxChars, only);
+  flush(fs: Fs, held: Held, only?: string): Promise<FileProblem[]> {
+    const run = (): Promise<FileProblem[]> => this.flushNow(fs, held, only);
     return (this.flushing = this.flushing.then(run, run));
   }
 
-  private async flushNow(fs: Fs, held: Held, doneMaxChars?: number, only?: string): Promise<FileProblem[]> {
+  private async flushNow(fs: Fs, held: Held, only?: string): Promise<FileProblem[]> {
     const problems: FileProblem[] = [];
     const blocked = new Set<string>(), unsaved = new Set<string>();
     for (const op of only === undefined ? [...this.storage] : []) {
@@ -465,9 +370,7 @@ export class PartyFiles {
         problems.push({ file: (error as { file?: string }).file ?? file, error: message(error) });
       }
     }
-    if (doneMaxChars === undefined) return problems;
-    const write = (): Promise<FileProblem | undefined> => this.doneEarlierWrite(fs, held, doneMaxChars), earlier = await (this.doneWriting = this.doneWriting.then(write, write));
-    return earlier === undefined ? problems : [...problems, earlier];
+    return problems;
   }
 }
 

@@ -7,7 +7,7 @@ import { fakeEngine, usage, type Script } from './fakes/engine.ts';
 // What a wake carries whole and what it lists: a skill's text only when pinned; every other skill by name.
 
 const FORWARD = 'mcp__handoff-compaction__handoff_compaction';
-const SECTIONS = { objective: 'Ship U5.', done: { add: ['The fake.'] }, remaining: { add: ['The adapter.'] }, next: 'Wire session.compact.' };
+const SECTIONS = { goals: { add: ['Ship U5.'] }, done: { add: ['The fake.'] }, remaining: { add: ['The adapter.'] }, next: 'Wire session.compact.' };
 const A1 = 'a1b2c3d4e5';
 const PIN = { [FRONTMATTER_KEEP]: true };
 const SKILLS_NOTE = 'Their text is not in your context: load one again with the Skill tool before doing work it governs.';
@@ -156,14 +156,14 @@ describe('a sub-agent\'s skills through the hooks', { timeout: 30_000 }, () => {
   ])('stores a call that still passes %s, ignoring it with a note, and lists the skill as before', async (field, value, note) => {
     const f = await begin();
     const { receipt, wake } = await cycle(f, { [field]: value });
-    expect(receipt.split('\n').slice(0, 5)).toEqual(['objective set', 'Added to done: [1]', 'Added to remaining: [1]', 'next set', note]);
+    expect(receipt.split('\n').slice(0, 5)).toEqual(['Added to goals: [1]', 'Added to done: [1]', 'Added to remaining: [1]', 'next set', note]);
     expect(wake).toContain(`## Skills not carried\n${SKILLS_NOTE}\n- notes (user, /s/notes/SKILL.md): Notes on the work.\n\n`);
     expect(wake).not.toContain('NOTES SKILL BODY');
   });
   it('carries a skill its call names in keep_skills whole in that wake, told apart from a pinned one, and lists it in the next wake, whose call does not name it', async () => {
     const f = await begin();
     const kept = await cycle(f, { keep_skills: ['notes'] });
-    expect(kept.receipt.split('\n').slice(0, 5)).toEqual(['objective set', 'Added to done: [1]', 'Added to remaining: [1]', 'next set', 'keep_skills: the compaction this call feeds carries notes whole.']);
+    expect(kept.receipt.split('\n').slice(0, 5)).toEqual(['Added to goals: [1]', 'Added to done: [1]', 'Added to remaining: [1]', 'next set', 'keep_skills: the compaction this call feeds carries notes whole.']);
     expect(kept.wake).toContain('## Skills in force, as loaded\n### god-speed (user, /s/god-speed/SKILL.md, pinned)\nGOD SPEED BODY\n### notes (user, /s/notes/SKILL.md, named in your keep_skills)\nNOTES SKILL BODY\n\n');
     expect(kept.wake).not.toContain('## Skills not carried');
     const after = await cycle(f, {}, [20_000, 20_000, 90_000]); // the first two readings after the install settle its floor: the call is made past it

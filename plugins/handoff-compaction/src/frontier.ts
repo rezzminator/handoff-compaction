@@ -2,8 +2,10 @@
 // frontier the plugin holds (lists.ts), and what the result says. A call is never refused: whatever cannot be read is one note.
 
 import { k, andList } from './nudge';
+import { goalNotes } from './goals-text';
 import type { WakeFile } from './wake';
-import { kind, LISTS, listApply, textApply, TEXTS, type Held, type Left, type ListCount, type ListName, type TextName } from './lists';
+import { kind, LISTS, listApply, missingOf, textApply, TEXTS, type Close, type Held, type Left, type ListCount, type ListName, type TextName } from './lists';
+import { closeGoals, objectiveChange } from './goals';
 import { repairJson, unparsedCall } from './repair';
 import { callWaits } from './decide';
 import { keepNamesOf, type KeepName } from './carry';
@@ -42,6 +44,8 @@ export type ParsedCall = {
   /** The call's `reply` as sent, byte for byte, when it is a text that is not blank: the party's final message of its turn, which the plugin delivers by answering its next request (decide.ts `replyStep`); absent otherwise. */
   reply?: string;
   keepSkills?: KeepName[]; // its keep_skills names as read (carry.ts `keepNamesOf`), for `keepOutcome`; absent when the call sent none
+  /** The call's `objective` as sent, an older field no schema names now, taken as a goals change (goals.ts `objectiveChange`); absent when the call sent none. */
+  objective?: unknown;
 };
 
 /** Fields an older call shape held: each read one way or ignored, with a note. */
@@ -203,7 +207,8 @@ export function parseCall(input: unknown, cwd?: string): ParsedCall {
   for (const key of Object.keys(fields)) {
     if (FIELDS.includes(key)) continue;
     const value = fields[key];
-    if (key === 'model') call.model = value; // main's model switch (model-switch.ts): a schema field FIELDS_ARE never names, so no note invites it
+    if (key === 'objective') { if (!(cut && last === key)) call.objective = value; else notes.push(goalNotes.objective('it arrived cut off where the call ended, ignored')); } // the older text goals replaced: taken by applyCall, never a finding; one the call ended inside is never taken, as its end may be missing
+    else if (key === 'model') call.model = value; // main's model switch (model-switch.ts): a schema field FIELDS_ARE never names, so no note invites it
     else if (key === KEEP_FIELD) call.keepSkills = keepNamesOf(value, notes);
     else if (key === 'cache_1h') { const flag = flagOf(key, value); if (flag.on !== undefined) call.cache1h = flag.on; if (flag.note !== undefined) notes.push(flag.note); } // like model, a schema field FIELDS_ARE never names
     else if (key === 'reply') { if (typeof value === 'string' && value.trim() !== '' && !(cut && last === key)) call.reply = value; else notes.push(`${typeof value !== 'string' ? `reply must be text; got ${kind(value)}` : value.trim() === '' ? 'reply held no text' : 'reply arrived cut off where the call ended'}: ignored, so nothing is delivered and your turn goes on.`); } // like model, a schema field FIELDS_ARE never names; a reply the call ended inside is delivered never, as its end may be missing
@@ -252,34 +257,39 @@ export function parseCall(input: unknown, cwd?: string): ParsedCall {
   return call;
 }
 
-/** What one call did to the held frontier: the frontier after it, the result's lines and notes, each list and text changed with the values that left (for disk.ts), each list's counts, and the texts still missing. */
-export type Applied = { held: Held; lines: string[]; notes: string[]; changed: { key: ListName | TextName; left: Left[] | string[] }[]; counts: Partial<Record<ListName, ListCount>>; missing: TextName[] };
+/** What one call did to the held frontier: the frontier after it, the result's lines and notes, each list and text changed with the values that left (for disk.ts), each list's counts, what it still lacks (lists.ts `missingOf`) and the storage change to apply (storage.ts `storageApply`): the call's own. */
+export type Applied = { held: Held; lines: string[]; notes: string[]; changed: { key: ListName | TextName; left: Left[] | string[] }[]; counts: Partial<Record<ListName, ListCount>>; missing: string[]; storage?: unknown };
 
-/** Applies a call's texts and list changes to `held`, objective first, each list in LISTS order, an item joined from outside its list (`extra`) after the list's own change; each item added takes `now`, the adapter's clock, as its `added` (ISO 8601 UTC). Storage is storage.ts's. */
+/** Applies a call's lists and next to `held`, each list in LISTS order, an item joined from outside its list (`extra`) after the list's own change; each item added takes `now`, the adapter's clock, as its `added` (ISO 8601 UTC). Goals close last (goals.ts `closeGoals`). Storage is storage.ts's. */
 export function applyCall(held: Held, call: ParsedCall, now?: number): Applied {
   const addedAt = now === undefined ? undefined : new Date(now).toISOString();
   const out: Applied = { held: { ...held, lists: { ...held.lists } }, lines: [], notes: [...call.notes], changed: [], counts: {}, missing: [] };
-  const objective = textApply('objective', held.objective, call.texts.objective);
+  const objective = call.objective === undefined ? undefined : objectiveChange(held, call.objective);
+  if (objective !== undefined) out.notes.push(objective.note);
+  const closes: Close[] = [];
+  const apply = (name: ListName, change: unknown): void => {
+    const r = listApply(name, out.held.lists[name], change, held.rounds, addedAt);
+    out.held.lists[name] = r.list;
+    out.lines.push(...r.lines), out.notes.push(...r.notes), closes.push(...r.closes);
+    const c = out.counts[name] ?? { added: 0, removed: 0, edited: 0, skipped: 0 };
+    out.counts[name] = { added: c.added + r.count.added, removed: c.removed + r.count.removed, edited: c.edited + r.count.edited, skipped: c.skipped + r.count.skipped };
+    if (r.count.added + r.count.removed + r.count.edited > 0) out.changed.push({ key: name, left: r.left });
+  };
   for (const name of LISTS) {
-    const changes = [call.lists[name], ...(call.extra[name] !== undefined ? [{ add: call.extra[name] }] : [])].filter((c) => c !== undefined);
-    if (name === 'orders') out.lines.push(...objective.lines), out.notes.push(...objective.notes);
-    for (const change of changes) {
-      const r = listApply(name, out.held.lists[name], change, held.rounds, addedAt);
-      out.held.lists[name] = r.list;
-      out.lines.push(...r.lines), out.notes.push(...r.notes);
-      const c = out.counts[name] ?? { added: 0, removed: 0, edited: 0, skipped: 0 };
-      out.counts[name] = { added: c.added + r.count.added, removed: c.removed + r.count.removed, edited: c.edited + r.count.edited, skipped: c.skipped + r.count.skipped };
-      if (r.count.added + r.count.removed + r.count.edited > 0) out.changed.push({ key: name, left: r.left });
-    }
+    const changes = [call.lists[name], ...(name === 'goals' && objective?.change !== undefined ? [objective.change] : []), ...(call.extra[name] !== undefined ? [{ add: call.extra[name] }] : [])].filter((c) => c !== undefined);
+    for (const change of changes) apply(name, change);
   }
+  const closed = closeGoals(out.held, closes, held.rounds, addedAt);
+  out.held = closed.held, out.lines.push(...closed.lines), out.notes.push(...closed.notes);
+  for (const [key, left] of Object.entries(closed.left) as [ListName, Left[]][]) out.changed.push({ key, left });
+  if (closed.lines.length > 0) out.changed.push({ key: 'done', left: [] });
+  out.storage = call.storage;
   const next = textApply('next', held.next, call.texts.next);
   out.lines.push(...next.lines), out.notes.push(...next.notes);
-  for (const [name, r] of [['objective', objective], ['next', next]] as const) {
-    if (r.text === undefined) delete out.held[name];
-    else out.held[name] = r.text;
-    if (r.text !== undefined && r.text !== held[name]) out.changed.push({ key: name, left: r.left === undefined ? [] : [r.left] });
-    if (r.text === undefined) out.missing.push(name);
-  }
+  if (next.text === undefined) delete out.held.next;
+  else out.held.next = next.text;
+  if (next.text !== undefined && next.text !== held.next) out.changed.push({ key: 'next', left: next.left === undefined ? [] : [next.left] });
+  out.missing = missingOf(out.held);
   return out;
 }
 

@@ -11,7 +11,8 @@ import { ANSWERS, SYNTHETIC_HANDLE, SYNTHETIC_MODEL, loadFixture, invocations, r
 import { DRAWN, ENV_NAMES, PATHS, PART_CHARS, RECORDED, STATE_KEYS, register as recorder, rowFiles, type Row } from '../scripts/replay/recorder.ts';
 import { contextTokens } from '../plugins/handoff-compaction/src/decide.ts';
 import { applyCall, parseCall, toolInput } from '../plugins/handoff-compaction/src/frontier.ts';
-import { emptyHeld, renderFrontier, roundPassed } from '../plugins/handoff-compaction/src/lists.ts';
+import { emptyHeld, roundPassed } from '../plugins/handoff-compaction/src/lists.ts';
+import { renderFrontier } from '../plugins/handoff-compaction/src/goals.ts';
 import { WAKE_OPENING, type WakeCard } from '../plugins/handoff-compaction/src/wake-row.ts';
 import { resolveOptions, subagentWindow } from '../plugins/handoff-compaction/src/options.ts';
 import { askPointOf, partyMarks } from '../plugins/handoff-compaction/src/window.ts';
@@ -43,6 +44,18 @@ const frontierOf = (view: View, call: Invocation): string => {
   return renderFrontier(view
     .filter((t) => t.seq <= call.seq && party(t.input) === party(call.input) && ((t.hook === 'tool.call' && isForward(t.input?.tool)) || wakeOf(t) !== undefined))
     .reduce((held, t) => (t.hook === 'tool.call' ? applyCall(held, parseCall(toolInput(t.input))).held : roundPassed(held)), emptyHeld()));
+};
+/**
+ * Whether a wake carries `frontier` verbatim. A recorded wake was rendered by the build that recorded it, before the
+ * frontier was shown as `## Goals` (2.1.336: `## Objective`, then each list in its own order): it must carry the same
+ * sections, each whole, in any order, its objective read as goal 1, the goal a stored objective loads as.
+ */
+const carriesFrontier = (wake: string, frontier: string, recorded: boolean): boolean => {
+  if (!recorded) return wake.includes(`=== frontier ===\n${frontier}\n=== end of frontier ===`);
+  const from = wake.indexOf('=== frontier ===\n'), to = wake.indexOf('\n=== end of frontier ===', from);
+  if (from < 0 || to < 0) return false;
+  const sections = (text: string): string[] => text.split(/\n\n(?=## )/).map((s) => s.replace(/^## Objective\n/, '## Goals\n[1] ')).sort();
+  return JSON.stringify(sections(wake.slice(from + '=== frontier ===\n'.length, to))) === JSON.stringify(sections(frontier));
 };
 /** What a delivery reaching a sub-agent mid-turn (`session.append` door `delivery`) says: its row's text blocks. */
 const delivered = (inv: Invocation): string => (inv.input?.message?.content ?? []).filter((b: any) => b?.type === 'text' && typeof b.text === 'string').map((b: any) => b.text).join('\n');
@@ -97,7 +110,7 @@ export const INVARIANTS: Record<Name, (view: View, recorded: boolean) => Verdict
     const subjects = view.filter((i) => i.hook === 'session.compact' && i.input?.trigger === 'precompute');
     return { subjects: subjects.length, failures: subjects.filter((i) => typeof i.end?.result?.skip !== 'string').map((i) => `I2 ${at(i)}: a precompute was not skipped`) };
   },
-  I3(view) {
+  I3(view, recorded) {
     const failures: string[] = [];
     let subjects = 0;
     for (const c of view) {
@@ -108,7 +121,7 @@ export const INVARIANTS: Record<Name, (view: View, recorded: boolean) => Verdict
       const call = [...view].reverse().find((t) => t.seq < c.seq && t.hook === 'tool.call' && isForward(t.input?.tool) && party(t.input) === party(c.input) && tailAfterAnchor(ask, t.input.tool_use_id) !== undefined);
       if (!call) { failures.push(`I3 ${at(c)}: no handoff_compaction call of this party is in the ask's messages`); continue; }
       const h = wake.findLastIndex((m) => m.handle === undefined);
-      if (h < 0 || !String(wake[h].text).includes(`=== frontier ===\n${frontierOf(view, call)}\n=== end of frontier ===`)) failures.push(`I3 ${at(c)}: the last hook-built message lacks the frontier of tool.call #${call.id} verbatim`);
+      if (h < 0 || !carriesFrontier(String(wake[h].text), frontierOf(view, call), recorded)) failures.push(`I3 ${at(c)}: the last hook-built message lacks the frontier of tool.call #${call.id} verbatim`);
       const tail = wake.slice(h + 1).map((m) => m.handle);
       const after = tailAfterAnchor(ask, call.input.tool_use_id)!;
       if (tail.some((x) => typeof x !== 'string')) failures.push(`I3 ${at(c)}: a tail message carries no handle`);
@@ -497,7 +510,7 @@ describe('replay gate (D19)', { timeout: 120_000 }, () => {
 
   it('classifies every $ path the adapter calls, and the utility paths are the harness\'s', () => {
     expect(new Set(Object.keys(ANSWERS))).toEqual(new Set(PATHS));
-    expect(Object.entries(ANSWERS).filter(([, how]) => how.from === 'harness').map(([path]) => path).sort()).toEqual(['clock.after', 'clock.now', 'clock.sleep', 'config.list', 'config.set', 'fs.exists', 'fs.remove', 'fs.rename', 'fs.write', 'plugin.root', 'process.run', 'prompt.submit', 'session.id', 'session.root', 'state.get', 'state.set', 'tool.register', 'ui.invalidate', 'ui.log']);
+    expect(Object.entries(ANSWERS).filter(([, how]) => how.from === 'harness').map(([path]) => path).sort()).toEqual(['clock.after', 'clock.now', 'clock.sleep', 'config.list', 'config.set', 'fs.exists', 'fs.remove', 'fs.rename', 'fs.write', 'plugin.root', 'process.run', 'prompt.submit', 'session.id', 'session.root', 'state.get', 'state.set', 'tool.register', 'ui.invalidate', 'ui.log', 'ui.resolve']);
   });
 
   it('replays concurrent parties on the recorded timeline: a step that starts inside another party\'s open step runs after the steps recorded before it', async () => {

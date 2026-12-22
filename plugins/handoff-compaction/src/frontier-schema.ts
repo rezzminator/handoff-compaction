@@ -1,39 +1,41 @@
 // The handoff_compaction tool as the model sees it: its name, description and input schema, each field's description
 // the model-facing contract. frontier.ts reads what a call sends against it.
 
-import { REWRITE_LIST_DESCRIPTION, REWRITE_NEXT_DESCRIPTION, REWRITE_OBJECTIVE_DESCRIPTION } from './frontier-rewrite-text';
+import { REWRITE_LIST_DESCRIPTION, REWRITE_NEXT_DESCRIPTION } from './frontier-rewrite-text';
+import { ADD_DESCRIPTION, EDIT_DESCRIPTION, GOALS_ADD, GOALS_CLOSE, GOALS_DESCRIPTION, ORDERS_DESCRIPTION, REMOVE_DESCRIPTION, REWRITE_GOALS_DESCRIPTION } from './goals-text';
 import type { ListName } from './lists';
+
+/** The lists whose items are texts the model numbers by item: every list but goals. */
+type ItemList = Exclude<ListName, 'goals'>;
 
 /** The tool's name as registered; the model sees `mcp__handoff-compaction__handoff_compaction`. */
 export const FORWARD_TOOL = 'handoff_compaction';
 
 export const FORWARD_TOOL_DESCRIPTION =
-  'Compacts your context — call it when a handoff-compaction notice asks, and when the user asks for another model ("change the model", "jump into opus"): a call with `model` is the switch and always compacts; any other call on a small context only updates your frontier. A compaction drops what you have read; the frontier stays: numbered lists, so send only changes: add texts, remove or edit by number; what you leave out stays. One fact or step per item. MANDATORY: keep it clean: each call removes what is finished, lifted or wrong, edits what changed. Always stores. Example: handoff_compaction({"next": "Run the gate", "done": {"add": ["Parser merged, 41 tests pass"]}, "remaining": {"remove": [3]}}). Exact text you stored → Read its storage file; one you did not foresee → look_back.';
+  'Compacts your context — call it when a handoff-compaction notice asks, and when the user asks for another model ("change the model", "jump into opus"): a call with `model` is the switch and always compacts; any other call on a small context only updates your frontier. A compaction drops what you have read; the frontier stays: numbered lists, so send only changes: add items, remove or edit by number; what you leave out stays. One fact or step per item, each added with a title of two or three words: the user reads the frontier by its titles. MANDATORY: keep it clean: each call removes what is finished, lifted or wrong, edits what changed. Always stores. Example: handoff_compaction({"next": "Run the gate", "done": {"add": [{"title": "Parser merge", "text": "Parser merged, 41 tests pass"}]}, "remaining": {"remove": [3]}}). Exact text you stored → Read its storage file; one you did not foresee → look_back.';
 
 /** What each list holds, as its field's description says it. */
-const LIST_DESCRIPTION: Record<ListName, string> = {
+const LIST_DESCRIPTION: Record<ItemList, string> = {
   decisions: "Every ruling the user gave on how something gets done, in the user's words, each with its undo when one exists. A question the user put on hold goes to blocked.",
   done: 'Finished pieces, each with how it was verified; every figure with the command that produced it.',
   remaining: 'Every step left, in order. An added step lands last, or before a step it names: {"before": 4, "text": "..."}.',
   blocked: "Every question or choice on hold until the user answers, in the user's words; removed once answered.",
   findings: 'Everything the work found out: each cause, measurement and result of an investigation, audit or test, one per item with its figure and where it came from, kept until it is acted on or disproved; then your own choices with why, errors verbatim, the commands and recipes you will need again.',
-  orders:
-    "Every rule of the user's that binds the rest of the work (a prohibition, a limit, a rule), in the user's words; several may share one item. An instruction for one part of the work is no order: it goes to remaining. A rule the user changes is edited. You lift a rule given only for an objective now reached; every other rule only the user lifts. A lifted rule leaves entirely, never kept as a LIFTED note: remove its item, or edit the item down to its other rules. Example: [2] reads 'Never push. Tests go in tests/. One CHANGELOG line per fix.' and the user drops the CHANGELOG rule. Wrong: {\"edit\": [{\"id\": 2, \"text\": \"Never push. Tests go in tests/. LIFTED: one CHANGELOG line per fix.\"}]}. Right: {\"edit\": [{\"id\": 2, \"text\": \"Never push. Tests go in tests/.\"}]}.",
+  orders: ORDERS_DESCRIPTION,
 };
 
-/** One list field: its three operations, each optional. */
-const listSchema = (name: ListName) => ({
+/** An edit entry: the number, and the text or waits it replaces (goals-text.ts `EDIT_DESCRIPTION`). */
+const EDIT = { type: 'array', description: EDIT_DESCRIPTION, items: { type: 'object', required: ['id'] } } as const;
+
+/** One list field: its three operations, each optional; an added item is an object with its title and text, a step's waits and place too, or a plain text (goals-text.ts `ADD_DESCRIPTION`). */
+const listSchema = (name: ItemList) => ({
   type: 'object',
   additionalProperties: false,
   description: LIST_DESCRIPTION[name],
   properties: {
-    add: {
-      type: 'array',
-      description: 'New items, one text each; the result gives each its number. Your first call has only adds.',
-      items: name === 'remaining' ? { anyOf: [{ type: 'string' }, { type: 'object', additionalProperties: false, required: ['text'], properties: { before: { type: 'integer' }, text: { type: 'string' } } }] } : { type: 'string' },
-    },
-    remove: { type: 'array', description: 'Numbers of items to drop, as the wake shows them: [2, 5].', items: { type: 'integer' } },
-    edit: { type: 'array', description: 'Replaces one item\'s whole text: [{"id": 4, "text": "..."}].', items: { type: 'object', additionalProperties: false, required: ['id', 'text'], properties: { id: { type: 'integer' }, text: { type: 'string' } } } },
+    add: { type: 'array', description: ADD_DESCRIPTION[name] }, // an item is an object or a text: its description says which
+    remove: { type: 'array', description: REMOVE_DESCRIPTION, items: { type: 'integer' } },
+    edit: EDIT,
   },
 });
 
@@ -44,7 +46,16 @@ export const FORWARD_INPUT_SCHEMA = {
   required: ['keep_skills'],
   properties: {
     reply: { type: 'string', description: "Your final message of this turn, whole and word for word: the main chat's reply to the user (a final report, a question, a wait on agents) or a sub-agent's message to its parent. Pass it only when no tool call is left this turn: the call ends your turn and delivers this text as your message, so write nothing after it. next then names what follows the reply, never the reply itself." },
-    objective: { type: 'string', description: 'What the work is for and what done means. Send it on your first call, then only when it changes. Once it is reached, the call that sends the next one reviews every order.' },
+    goals: {
+      type: 'object',
+      additionalProperties: false,
+      description: GOALS_DESCRIPTION,
+      properties: {
+        add: { type: 'array', description: GOALS_ADD, items: { type: 'string' } },
+        edit: EDIT,
+        close: { type: 'array', description: GOALS_CLOSE, items: { type: 'object', required: ['id'] } },
+      },
+    },
     next: { type: 'string', description: 'Every call: the first concrete action after the wake.' },
     decisions: listSchema('decisions'),
     done: listSchema('done'),
@@ -85,13 +96,13 @@ export const FORWARD_INPUT_SCHEMA = {
   },
 } as const;
 
-/** The frontier_rewrite tool's input: the same fields as handoff_compaction's, objective, next and each list sent whole (a list a plain array of texts); its words are frontier-rewrite-text.ts's. */
-const rewriteList = (name: ListName) => ({ type: 'array', description: REWRITE_LIST_DESCRIPTION[name], items: { type: 'string' } });
+/** The frontier_rewrite tool's input: the same fields as handoff_compaction's, goals, next and each list sent whole (goals a plain array of texts, every other list's items a text or one with its title, a step's with its waits); its words are frontier-rewrite-text.ts's and goals-text.ts's. */
+const rewriteList = (name: ItemList) => ({ type: 'array', description: REWRITE_LIST_DESCRIPTION[name] });
 export const REWRITE_INPUT_SCHEMA = {
   ...FORWARD_INPUT_SCHEMA,
   properties: {
     ...FORWARD_INPUT_SCHEMA.properties,
-    objective: { type: 'string', description: REWRITE_OBJECTIVE_DESCRIPTION },
+    goals: { type: 'array', description: REWRITE_GOALS_DESCRIPTION, items: { type: 'string' } },
     next: { type: 'string', description: REWRITE_NEXT_DESCRIPTION },
     decisions: rewriteList('decisions'),
     done: rewriteList('done'),

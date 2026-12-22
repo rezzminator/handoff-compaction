@@ -3,7 +3,7 @@
 // call, and the rows and lines that record it. Pure: the adapter awaits the fork and hands its reply in.
 import { FORWARD_INPUT_SCHEMA } from './frontier-schema';
 import { repairJson } from './repair';
-import { doneEarlierLine, itemLines, LISTS, num, type DoneWake, type Held, type StorageEntry } from './lists';
+import { itemLines, LISTS, num, TEXTS, type Held, type StorageEntry } from './lists';
 import type { WakeMessage } from './kept';
 
 /**
@@ -16,8 +16,8 @@ export function forkIdle(messages: readonly WakeMessage[]): boolean {
   return last >= 0 && messages[last]!.role === 'assistant' && messages[last]!.toolUses.length === 0;
 }
 
-/** Why a fork wrote no frontier: the result's own reason, a reply with no JSON object in it, a call that rejected or threw, a reply the store did not take, or a Claude Code without `$.model.fork`. */
-export type ForkFailure = 'nothing-to-fork' | 'aborted' | 'api-error' | 'empty-reply' | 'no-json' | 'threw' | 'store-failed' | 'no-fork';
+/** Why a fork wrote no frontier: the result's own reason, a reply with no JSON object in it, a call that rejected or threw, a reply the store did not take, a Claude Code without `$.model.fork`, or a transcript too large for the plugin's own request (`nothing-to-fork` and `no-fork` are the refusals that request answers). */
+export type ForkFailure = 'nothing-to-fork' | 'aborted' | 'api-error' | 'empty-reply' | 'no-json' | 'threw' | 'store-failed' | 'no-fork' | 'too-large';
 
 /** The reply read as a call's arguments, with a note for each way it was read; or why it holds none. */
 export type ForkReply = { ok: true; args: Record<string, unknown>; notes: string[] } | { ok: false; error: string };
@@ -66,6 +66,36 @@ export function forkTrailing(messages: readonly WakeMessage[]): number {
   return messages.length - last;
 }
 
+/** The transcript as text for the plugin's own request: each message under its role, its tool calls and tool results in full. */
+export function forkTranscript(messages: readonly WakeMessage[]): string {
+  const entries = messages.flatMap((m) => [
+    ...(m.text === '' ? [] : [`[${m.role}]\n${m.text}`]),
+    ...m.toolUses.map((use) => `[${m.role} tool call ${use.tool_use_id}${use.tool === undefined ? '' : ` ${use.tool}`}]\n${use.input === undefined ? (use.text ?? '') : JSON.stringify(use.input)}`),
+    ...(m.toolResults ?? []).map((result) => `[${m.role} tool result ${result.tool_use_id}]\n${result.text ?? ''}`),
+  ]);
+  return `[handoff-compaction: the conversation so far, as text]\n\n${entries.join('\n\n')}\n\n[end of the conversation]`;
+}
+
+/** The prompt of the plugin's own request, sent where Claude Code refused the fork: the transcript as text, then the fork prompt. */
+export const completePrompt = (messages: readonly WakeMessage[], prompt: string): string => `${forkTranscript(messages)}\n\n${prompt}`;
+
+/** Characters per token the own request's size check assumes; shortcut: a fixed figure, upgrade to main's measured ratio if a transcript that fits is refused. */
+export const COMPLETE_CHARS_PER_TOKEN = 3;
+
+/** The reply cap of the own request: room for a whole frontier, under every current model's output limit. */
+export const COMPLETE_MAX_TOKENS = 32_000;
+
+/** Whether the own request's prompt and reply fit `window` as the plugin knows it; an unknown window never refuses. */
+export const completeFits = (promptChars: number, window: number | undefined): boolean => window === undefined || Math.ceil(promptChars / COMPLETE_CHARS_PER_TOKEN) + COMPLETE_MAX_TOKENS <= window;
+
+/** The own request for `model` (main's, once known) or why none is sent: the transcript and the fork prompt as its prompt, `effort` when set. */
+export function completeRequest({ model, messages, prompt, window, effort }: { model: string | undefined; messages: readonly WakeMessage[]; prompt: string; window: number | undefined; effort?: string }): { request: { model: string; prompt: string; maxTokens: number; effort?: string } } | { failure: 'threw' | 'too-large'; error: string } {
+  const text = completePrompt(messages, prompt);
+  if (model === undefined) return { failure: 'threw', error: "main's model is not known yet" };
+  if (!completeFits(text.length, window)) return { failure: 'too-large', error: `the transcript and prompt, ${num(text.length)} characters, do not fit main's ${num(window!)}-token window with a ${num(COMPLETE_MAX_TOKENS)}-token reply` };
+  return { request: { model, prompt: text, maxTokens: COMPLETE_MAX_TOKENS, ...(effort !== undefined ? { effort } : {}) } };
+}
+
 /** A JSON schema node as far as the fields section reads it. */
 export type SchemaNode = { description?: string; properties?: Readonly<Record<string, SchemaNode>>; items?: SchemaNode };
 
@@ -75,15 +105,11 @@ export function forkFields(schema: SchemaNode = FORWARD_INPUT_SCHEMA as SchemaNo
   return Object.entries(properties).filter(([name]) => depth > 0 || name !== 'reply').flatMap(([name, node]) => [...(node.description === undefined ? [] : [`${'  '.repeat(depth)}- \`${name}\`: ${node.description}`]), ...forkFields(node, depth + 1)]);
 }
 
-/** The frontier as stored, every text and list under its name, items numbered as a wake shows them, `done` split as the wake splits it. */
-function storedFrontier(held: Held, done: DoneWake | undefined): string {
+/** The frontier as stored, every text and list under its name, items numbered as a wake shows them. */
+function storedFrontier(held: Held): string {
   const block = (name: string, lines: readonly string[]): string => `### ${name}\n${lines.length === 0 ? '(empty)' : lines.join('\n')}`;
-  const texts = (['objective', 'next'] as const).map((name) => block(name, held[name] === undefined ? [] : [held[name]!]));
-  const lists = LISTS.map((name) => {
-    const list = held.lists[name];
-    if (name !== 'done' || done === undefined || done.earlier.length === 0) return block(name, itemLines(list));
-    return block(name, [doneEarlierLine(done.earlier, done.path), ...itemLines({ ...list, items: done.shown })]);
-  });
+  const texts = TEXTS.map((name) => block(name, held[name] === undefined ? [] : [held[name]!]));
+  const lists = LISTS.map((name) => block(name, held.lists[name].items.map((item) => `[${item.id}] ${item.text}${item.waits === undefined ? '' : ` (waits on ${item.waits})`}`)));
   return [...texts, ...lists].join('\n\n');
 }
 
@@ -91,11 +117,11 @@ function storedFrontier(held: Held, done: DoneWake | undefined): string {
 const FORK_STAND = "The turn has ended: that last message was sent to the user as it stands, and the next thing to arrive is the user's next message.";
 
 /** `schema`: the tool's input schema the fields section is generated from, the registered tool's own by default; `instructions`: the text the user typed after /compact. */
-export type ForkPromptInput = { held: Held; done?: DoneWake; storage: readonly StorageEntry[]; tool: string; schema?: SchemaNode; instructions?: string };
+export type ForkPromptInput = { held: Held; storage: readonly StorageEntry[]; tool: string; schema?: SchemaNode; instructions?: string };
 
 /** The prompt `$.model.fork` is sent, and each section's characters for the debug row. */
-export function forkPrompt({ held, done, storage, tool, schema, instructions }: ForkPromptInput): { text: string; sizes: Record<string, number> } {
-  const frontier = storedFrontier(held, done);
+export function forkPrompt({ held, storage, tool, schema, instructions }: ForkPromptInput): { text: string; sizes: Record<string, number> } {
+  const frontier = storedFrontier(held);
   const files = storage.length === 0 ? 'none' : storage.map((entry) => `- ${entry.name}: ${entry.description}`).join('\n');
   const typed = instructions?.trim() ?? '';
   const fields = forkFields(schema).join('\n');
@@ -126,8 +152,11 @@ export function forkPrompt({ held, done, storage, tool, schema, instructions }: 
 /** A fork's usage as its row keeps it, every count the API gave, null where it gave none. */
 export type ForkUsage = { input_tokens?: number | null; output_tokens?: number | null; cache_read_input_tokens?: number | null; cache_creation_input_tokens?: number | null } | null | undefined;
 
+/** Where the frontier came from: `fork` Claude Code's fork of main, `complete` the plugin's own request after a fork it refused (`refused`). */
+export type ForkRoute = 'fork' | 'complete';
+
 export type ForkRowInput = {
-  outcome: 'applied' | ForkFailure; ms: number; effort?: string; usage?: ForkUsage;
+  route?: ForkRoute; refused?: ForkFailure; outcome: 'applied' | ForkFailure; ms: number; effort?: string; usage?: ForkUsage;
   promptChars: number; replyChars?: number; trailing: number; notes?: readonly string[]; status?: number | null; error?: string;
 };
 
@@ -135,7 +164,7 @@ export type ForkRowInput = {
 export function forkRow(input: ForkRowInput): Record<string, unknown> {
   const u = input.usage ?? undefined;
   return {
-    event: 'fork', party: 'main', trigger: 'manual', outcome: input.outcome, ms: input.ms, effort: input.effort ?? null,
+    event: 'fork', party: 'main', trigger: 'manual', route: input.route ?? 'fork', ...(input.refused !== undefined ? { refused: input.refused } : {}), outcome: input.outcome, ms: input.ms, effort: input.effort ?? null,
     usage: u === undefined ? null : { input: u.input_tokens ?? null, cacheRead: u.cache_read_input_tokens ?? null, cacheWritten: u.cache_creation_input_tokens ?? null, output: u.output_tokens ?? null },
     promptChars: input.promptChars, replyChars: input.replyChars ?? null, trailing: input.trailing,
     ...(input.notes !== undefined && input.notes.length > 0 ? { notes: [...input.notes] } : {}),
@@ -143,12 +172,20 @@ export function forkRow(input: ForkRowInput): Record<string, unknown> {
   };
 }
 
-/** The line said when a fork starts. */
-export const forkStartLine = (tokens: number | undefined): string => `handoff-compaction: /compact${tokens === undefined ? '' : ` at ${num(tokens)} tokens`}: a fork is writing main's frontier.`;
+/** The line said when a fork starts, or, with `refused`, when the plugin's own request starts after Claude Code refused the fork. */
+export const forkStartLine = (tokens: number | undefined, refused?: ForkFailure): string => `handoff-compaction: /compact${tokens === undefined ? '' : ` at ${num(tokens)} tokens`}: ${refused === undefined ? "a fork is writing main's frontier." : `Claude Code refused the fork (${refused}); the plugin's own request is writing main's frontier.`}`;
 
-/** The line said when a fork ends: the frontier written, or why not, that Claude Code's own compaction ran instead and, `dropped`, that main's stored frontier that compacts was dropped: the failure's one screen line. */
-export function forkEndLine(outcome: 'applied' | ForkFailure, ms: number, dropped = false): string {
+/**
+ * The line said when a fork ends: the frontier written, or why not, that Claude Code's own compaction ran instead and,
+ * `dropped`, that main's stored frontier that compacts was dropped: the failure's one screen line. `own`: the ending of
+ * the plugin's own request after a refused fork, `woke` saying the chat wakes on its last stored frontier instead of Claude Code's summary.
+ */
+export function forkEndLine(outcome: 'applied' | ForkFailure, ms: number, dropped = false, own?: { refused: ForkFailure; woke: boolean }): string {
   const took = `${(ms / 1000).toFixed(1)} s`;
+  if (own !== undefined) {
+    if (outcome === 'applied') return `handoff-compaction: /compact: the plugin's own request (the fork was refused: ${own.refused}) wrote main's frontier in ${took}; it installs now.`;
+    return `handoff-compaction: /compact: the fork was refused (${own.refused}) and the plugin's own request wrote no frontier (${outcome}, ${took}); ${own.woke ? "main woke on its last stored frontier" : `Claude Code's own compaction ran instead${dropped ? " and main's stored frontier was dropped" : ''}`}.`;
+  }
   if (outcome === 'applied') return `handoff-compaction: /compact: the fork wrote main's frontier in ${took}; it installs now.`;
   return `handoff-compaction: /compact: the fork wrote no frontier (${outcome}, ${took}); Claude Code's own compaction ran instead${dropped ? " and main's stored frontier was dropped" : ''}.`;
 }

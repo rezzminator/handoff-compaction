@@ -5,11 +5,12 @@ This is the full behaviour of the plugin: every rule, limit and edge case the co
 ## What a compaction keeps
 
 - ✍️ **The model writes the frontier, change by change.** `handoff_compaction`
-  takes `objective` and `next` as texts and `orders`, `decisions`, `done`,
+  takes `next` as a text and `orders`, `goals`, `decisions`, `done`,
   `remaining`, `blocked` and `findings` as numbered lists the model changes
-  by item number; whatever a call leaves out stays. The plugin holds the
-  frontier in files on disk, never summarized, and renders the wake from it;
-  one with no objective or next, or one whose call ended at a field repaired
+  by item number; whatever a call leaves out stays. Several goals can be open
+  at once. The plugin holds the
+  frontier in files on disk, never summarized, and renders the wake from it,
+  flat; one with no open goal or no next, or one whose call ended at a field repaired
   from broken JSON, waits one request before it installs, and installs as it
   stands, its wake naming what it lacks.
 - 🧾 **Facts are recorded, never reconstructed.** The user's messages (main
@@ -120,7 +121,7 @@ and no ceiling, and an automatic ask from it with nothing stored is held as
    model. A nudge prints no list. A party holding a frontier is asked for
    only what changed since its last one, by item number: remove what is
    finished, lifted or wrong, edit what changed, add what is new; a party
-   holding none is asked for a first frontier (objective, next, and what the
+   holding none is asked for a first frontier (goals, next, and what the
    rest of the work needs in orders, decisions, done, remaining and
    findings). Every line also routes material: what only a later step reads
    goes in `storage`, and `load_files` carries only what the next step reads.
@@ -197,14 +198,14 @@ and no ceiling, and an automatic ask from it with nothing stored is held as
    of main, so the call compacts at any size, and so does each later call of
    main's the model writes while that switch or length still waits for its
    compaction (`switchCompacts`, `cacheCompacts`): a call held for its missing
-   `objective` or `next` passes it on, and the later call's result repeats the
+   goals or `next` passes it on, and the later call's result repeats the
    asking call's line. Its `stored` row carries `forced: true`. The
    `start` decision row carries `subagentCallCompacts`. The stored
    call carries `compacts` (`StoredFrontier.compacts`), and the `stored`
    decision row logs `compacts: true|false` (`true` at any `tokens` for such a
    party); a later call from the notice
    point on applies on top of the earlier one and compacts. A second call
-   before the install applies on top of the first. A frontier with no objective or next, or a call that ended at a field repaired from
+   before the install applies on top of the first. A frontier with no open goal or no next, or a call that ended at a field repaired from
    broken JSON, waits one request (see Installing) and then installs as it
    stands, its wake naming what it lacks.
 3. **Installing.** A stored call that compacts installs at the next door Claude Code
@@ -212,7 +213,7 @@ and no ceiling, and an automatic ask from it with nothing stored is held as
    Code to compact) or at an automatic ask if one comes first; for a
    sub-agent at Claude Code's next automatic ask. No summarizer request runs.
    A call that waits (`callWaits(missing, endedBroken)`: it leaves the frontier
-   without `objective` or `next`, or its last argument was repaired from broken
+   without an open goal or `next`, or its last argument was repaired from broken
    JSON or its whole unparsed input reads as cut, `ParsedCall.endedBroken`) stores `StoredFrontier.waits`; the first automatic ask after it is
    skipped (`compact` row, decision `skip`, why `unfinished`, built in `decide`
    from `DecideInput.waits`), so the party's next request can send the rest of
@@ -257,18 +258,43 @@ and no ceiling, and an automatic ask from it with nothing stored is held as
 
 ### The tool
 
-`handoff_compaction({reply, objective, next, orders, decisions, done, remaining, blocked, findings, storage, load_files, keep_skills, model, cache_1h})`,
+`handoff_compaction({reply, next, orders, goals, decisions, done, remaining, blocked, findings, storage, load_files, keep_skills, model, cache_1h})`,
 with its schema in the prompt's tool list (not deferred), so a nudged model
-needs no ToolSearch. The plugin holds each party's frontier as two texts and
-six numbered lists, and a call sends only changes: whatever it leaves out
+needs no ToolSearch. The plugin holds each party's frontier as one text and
+seven numbered lists, and a call sends only changes: whatever it leaves out
 stays.
 
-- `objective`, `next`: texts — what the work is for and what done means; the
-  first concrete action after the wake. A text sent replaces the stored one,
-  which goes to its history; one left out keeps it. The result says
-  `objective set`, `objective replaced` or `objective unchanged` (the same for
-  `next`), and `next kept: {text}` when the call left `next` out over a
-  stored one. A blank text or one that is no string is skipped with a note.
+- `next`: a text — the first concrete action after the wake. A text sent
+  replaces the stored one, which goes to its history; one left out keeps it.
+  The result says `next set`, `next replaced` or `next unchanged`, and
+  `next kept: {text}` when the call left `next` out over a stored one. A blank
+  text or one that is no string is skipped with a note.
+- `goals`: a list — one goal per separate piece of work the user asked for,
+  its text a short name for it; a new ask is a new goal,
+  never an edit of another. It takes `{add, edit, close}`: no `remove`, as a
+  goal leaves only by `close: [{id, result}]`, the result saying whether it
+  was finished or dropped. A close removes the goal from `goals` and adds
+  one done item, `Goal {id} closed: {text} — {result}`; the items of the other
+  lists stay as they are, and the result line asks the model to remove or edit
+  every item only that goal needed and review the orders given only for it, as
+  the plugin lifts none. A `remove`, a close of a goal not
+  open or a close with no result is a note, never a refusal (a close with no
+  result closes with `(no result given)`).
+- In `remaining`, an `add` or `edit` entry may carry `"waits"`: an agent's id or
+  name, or `user` ([The wake](#the-wake) prints its live state).
+- An `add` or `edit` entry of any list may carry `"title"`, two or three words
+  naming the item for the person reading the call's row; it is kept with the
+  item on disk, on one line, without a closing colon or period, cut at 32
+  characters (`titleOf`, `TITLE_MAX_CHARS`, `lists.ts`). An edit that sends
+  none keeps it, one that sends it blank clears it, and an edit of the title
+  alone leaves the item's round as it was; a title that is no text is ignored
+  with a note. No text the plugin hands a model (wake, result, fork prompt)
+  carries a title. A `frontier_rewrite` item may be `{"title", "text"}`, and an
+  item sent again with the text it had (compared without case and spacing)
+  keeps the title it had. A plain text is still read as an item with no title.
+- A call that still sends `objective`, a text no schema names now, is taken
+  and never refused: with no open goal it adds one, with one it edits that
+  goal, with several it adds one; one note says which.
 - `orders`, `decisions`, `done`, `remaining`, `blocked`, `findings`: lists —
   the user's orders that bind the rest of the work, in the user's words; every
   ruling the user gave on how something gets done; the finished pieces, each
@@ -282,17 +308,17 @@ stays.
 - An item's number is per list, starts at 1, never shifts and is never
   reused, across restarts too. In one call a list's removes and edits apply to
   the numbers the model saw, then its adds; a number both removed and edited
-  is removed, with a note. An edit replaces the item's whole text and keeps
-  its number and its place; an edit to the text it already holds is a note.
+  is removed, with a note. Goals close last. An edit replaces the item's whole
+  text and keeps its number and its place; an edit to the text and
+  waits it already holds is a note.
   An added text equal to a live item of the same list, compared with its
   spacing collapsed and in lower case, is skipped as `already [n]`.
 - An order is removed by its number in `orders.remove`, with no proof asked.
   The live orders open every wake ([The wake](#the-wake)). The model removes
-  one the user lifted and, by itself, one given only for an objective now
-  reached: the `objective` field's description has the call that sends the
-  next objective review every order, and the `orders` field's leaves every
-  other order to the user. The plugin ties no order to an objective and
-  removes none itself.
+  one the user lifted and, by itself, one given only for a goal now closed:
+  the result of a close asks the model to review the orders given only for
+  that goal, and the `orders` field's description leaves every other order to
+  the user. An order carries no goal, and the plugin removes none itself.
 - A managed party's call is never refused ([Ignored models](#ignored-models)). A plain text sent to a list is one added item (a text that is only an
   operation's name excepted, below), and an array sent straight to a list its adds; a single number or `{id,
   text}` where an array was due is read as one; a number that is not live, a
@@ -455,31 +481,22 @@ installs:
   storage entry} ({the error, the path of a list's, text's or history file
   replaced by …, a storage file's keeping its place in the folder}); it is held
   and saved again at your next call.` The change stays applied in memory,
-  the error is logged and shown on screen, and the next call writes it again.
-  `done-earlier.md` or its record `done-earlier.json` not written is logged
-  and shown on screen only: the result names nothing, and while the file does
-  not hold what it should the result has no done line and the wake shows the
-  whole done list;
+  the error is logged and shown on screen, and the next call writes it again;
 - `Frontier: {n} characters in {m} items ({list} {n}, …)`, counting every
-  live item, the objective and next, listing the lists that hold items;
-  past `HANDOFF_COMPACTION_FRONTIER_WARN_CHARS`, a frontier with no list
-  item also gets `Frontier is {n} characters, over {threshold}: in your next
-  handoff_compaction call send a shorter objective and next.`; one whose
-  lists hold items is asked nothing. Nothing is cut and no call is refused;
-- `Done: {S} newest items stay in your wake, {N} earlier in {absolute path}`
-  (`1 newest item stays` for one),
-  after the size line(s) when done holds items its wake names instead of
-  showing ([The wake](#the-wake)) and `done-earlier.md` holds them; the size
-  line still counts the whole frontier;
+  live item, the goals among them, and next, listing the lists that hold
+  items; past `HANDOFF_COMPACTION_FRONTIER_WARN_CHARS`, a frontier with no
+  item but its goals also gets `Frontier is {n} characters, over {threshold}:
+  in your next handoff_compaction call send shorter goals and next.`; one whose
+  other lists hold items is asked nothing. Nothing is cut and no call is refused;
 - `Storage: none`, `Storage: 1 file (notes.md)` or `Storage: 2 files (survey.md,
-  gate-recipe.md)`, on every call after the size and done lines and before the receipt
+  gate-recipe.md)`, on every call after the size line(s) and before the receipt
   sentence: the listed storage files by name, in listed order;
 - a call that does not compact: `Frontier updated{…}. Nothing compacts: your
   context is still too small for a compaction to pay, and stays as it is. Carry
   on; a handoff-compaction notice asks for the call once it has grown enough.`
 - `Frontier stored`, with `with {n} files to load` when it carries any, and
-  `, without {objective|next}: send it before it installs, or the wake names
-  it missing` when the frontier holds no objective or next; `A broken field can
+  `, without {goals|next}: send it before it installs, or the wake names
+  it missing` when the frontier holds no open goal or no next; `A broken field can
   end a call early: if the lines above lack something you meant to send, send
   it before it installs.` when the call ended at a repaired field; then when it
   installs — for the main chat at or past Claude Code's ask point, inside
@@ -509,7 +526,7 @@ installs:
   for word as your final message to your parent, and your run ends with it:
   write nothing after this call.`
 
-A frontier with no objective or next installs at the same doors as a complete
+A frontier with no open goal or no next installs at the same doors as a complete
 one, one request later (see Installing): the frontier message names what it lacks and says to re-establish it
 from the user's messages (main) or the brief (sub-agent) and send it in the
 next call, and a warning row names it. The decision log's `stored` row and
@@ -544,8 +561,9 @@ within 80 columns, coloured by the theme's tokens: what happened
 (`handoff-compaction installed the frontier`, green, or `handoff-compaction
 compacted mechanically`, yellow) and `· ctrl+o shows it in full`; a bar of
 the context before → after, scaled to the party's window
-(` 312k → 41k of 1M context`); the frontier's items and characters (or `no
-frontier was written`), the facts sections and the storage files listed;
+(` 312k → 41k of 1M context`); the frontier's open goals, items (the goals
+among them) and characters (`frontier 2 goals · 14 items · 3,120 chars`, the
+goals left out when none is open; or `no frontier was written`), the facts sections and the storage files listed;
 the skills carried whole, by name, as many as fit the row and the rest
 counted. The sizes are the party's last reading before the install and its
 first after it, as Claude Code reported them; a missing reading before is
@@ -591,94 +609,109 @@ copy is then the one instance on screen and draws as Claude Code draws it.
 
 A `handoff_compaction` call's own row is drawn the same way (`callRow`,
 `callResultRow`, `call-row.ts`). Outside the expanded view the call's row draws
-what the call did in place of its raw arguments, and the result block under it
-draws nothing. The block draws every part of the frontier on every call,
-changed or not, empty or not (`statLines`, `callStats`):
+what the call did in place of its raw arguments, as an index, and the result
+block under it draws nothing (`statLines`, `callStats`). What Claude Code
+measured of the call's request is kept per call in the session's `$.state`
+(`calls`), so a plugin reload draws the row the same.
 
 ```text
 ● handoff_compaction  frontier updated · nothing compacts, the context is still small
-  ⎿  orders     0
-     decisions  0
-     done       1    +1 [1]
-     remaining  0
-     blocked    0
-     findings   1    +1 [1]
-     objective  set
-     next       set
-     storage    1 file: notes.md  +notes.md
-     load_files none
-     model      unchanged
-     cache      unchanged
-     skills     drops 1: dataviz  ·  carries 0
-     wrote      221 chars of arguments · its request wrote 208 tokens
-     frontier   70 chars · 2 items
-     context    73k at the call
-```
-
-and a call that leaves the frontier as it was:
-
-```text
-● handoff_compaction  frontier updated · nothing compacts, the context is still small
-  ⎿  orders     0
-     decisions  0
-     done       1
-     remaining  0
-     blocked    0
-     findings   1
-     objective  unchanged
-     next       replaced
-     storage    1 file: notes.md
-     load_files none
-     model      unchanged
-     cache      unchanged
-     skills     drops 1: dataviz  ·  carries 0
-     wrote      15 chars of arguments · its request wrote 62 tokens
-     frontier   61 chars · 2 items
-     context    74k at the call
+  ⎿    next       ~ Start step 1: batch the inserts in `importer/loader.py`, then run `pytest tests/test_loader.py -q`.
+     ────────────────────────────────────────────────────────────────
+     ▸ orders     1    Push and tests
+     ▸ goals      1    Speed up the shop's CSV importer
+     ▸ decisions  1    + Batch size
+     ▸ done       2    Baseline measured · Hotspots profiled
+     ▾ remaining  3    - Stream parsing
+        ▌ 1  Batch inserts     Rewrite the row insert loop in `importer/loader.py` to use `executemany` in…
+        ▌ 2  Stream parsing    Replace `csv.DictReader` plus `list()` in `importer/reader.py` with a gener…
+        ▌ 3  Add benchmark     Create `tests/bench/test_import_speed.py` that imports the 200k-row fixture…
+        ╭──────────────────────────────────────────────────────────────────────────────────────────────╮
+        │ 4  Review with user                                                                          │
+        │ ⧖ waits on user                                                                              │
+        │ Show the timing table and the diff of importer/loader.py and importer/reader.py to the user  │
+        │ · wait for their answer on whether to commit                                                 │
+        │ · do not push                                                                                │
+        ╰──────────────────────────────────────────────────────────────────────────────────────────────╯
+        open all 4
+     ▸ findings   3    ~ Insert cost
+       empty      blocked
+     ────────────────────────────────────────────────────────────────
+       with       storage 1 file · reply 550 chars, the final message below
+       size       frontier 1,594 chars in 11 items · call 1,082 chars, 1,494 tokens · context 58k
 ```
 
 A call that compacts has the same block under the head `frontier stored ·
-compacts {when}`.
+compacts {when}`. The head line reads `writing the frontier` while the call
+runs; `frontier stored · compacts {when}` with the receipt's own words for
+when; `frontier updated · nothing compacts, the context is still small`; and
+`· without {goals|next}` when the receipt names one missing.
 
-- The head line: `writing the frontier` while the call runs; `frontier stored ·
-  compacts {when}` with the receipt's own words for when; `frontier updated ·
-  nothing compacts, the context is still small`; and `· without {objective|next}`
-  when the receipt names one missing.
-- The six lists `orders`, `decisions`, `done`, `remaining`, `blocked`,
-  `findings` come first, in that order, each with the number of items it holds
-  (a dim `0` when empty), then its changes when the call made any: `+` added
-  (green), `~` edited (yellow), `-` removed (red), each with its count and item
-  numbers.
-- `objective` and `next` read `set`, `replaced`, `unchanged` (dim) or `missing`
-  (red, when the receipt names it missing).
-- `storage` reads `none` (dim) or `{n} file(s): {names}`, followed by `+name`
-  stored, `~name` described, `-name` no longer listed, and `not reported`
-  (dim) for a result written by a build before the storage line. `load_files`
-  reads `none` (dim) or `{n} read in at the install`. `reply`, after
-  `load_files`, is drawn only when the call sent it, as its length and
-  `delivered as the final message below` (dim), never its text. What Claude
-  Code measured of the call's request is kept per call in the session's
-  `$.state` (`calls`), so a plugin reload draws the row the same.
-- `model` and `cache` are drawn on every call: `unchanged` (dim) when the call
-  sent none; else the model name or the length (`1 hour`, `5 minutes`), green
-  with when it begins (`from the first request after this compaction`, `from
-  this compaction on`), yellow with `waits for main's next compaction` for a
-  result written by a build before such a call compacted at any size, `{value}
-  not taken` (red) with why for a name its trial did not answer or a `true`
-  under a forced 5-minute cache, and dim for one already so or ignored.
-- `skills` names, as of the call, the loaded skills the party's coming wake
-  drops (red: listed as not carried) and those it carries whole, split by the
-  wake's own rule (`skillSplit`, carry.ts), a skill this call's `keep_skills`
-  carries marked `(keep_skills)`; `none loaded` (dim) when the party
-  loaded none, and `not known` (dim) for a call this process did not answer (a
-  plugin reload, a resumed chat).
-- `wrote` is the characters of the call's arguments as JSON, plus the output
-  tokens of the request that made the call when Claude Code reported them;
-  `frontier` is `{n} chars · {m} items`; `done split`, a row of its own drawn
-  only when the result has its done line, is `{S} newest in the wake · {N}
-  earlier in done-earlier.md`; `context` is that request's context
-  reading. The two token figures are Claude Code's readings for the request
-  (`turn.step` usage), never estimates, and are absent until the step reports.
+The block has three parts with a dim line between them (64 characters, cut at
+the surface's width):
+
+1. `next`: the next step's text as the frontier holds it after the call, up to
+   three rows: the text the call sent, marked green `+` when it is the first
+   and yellow `~` when it replaced one, unmarked when it equals the one held;
+   the text the frontier kept when the call sent none (read from the result's
+   `next kept:` line); red `missing` when the frontier holds none.
+2. One line for each list that holds or changed an item, a toggle (`▸`, opened
+   `▾`): the list's name, how many items it holds, then by name what the call
+   added (green `+`), edited (yellow `~`) and removed or closed (red `-`); a
+   list the call left alone draws dim the names of the items it holds. A name
+   is the item's title; for an untitled item the label its text opens with (one
+   to four words before a colon and a space, `labelOf`, `item-page.ts`), for a
+   goal its own text cut at a title's length, else its number as `[n]`. Names
+   are drawn up to 56 characters per kind of change, at least one, then `+N
+   more`. Lists that hold nothing and did not change share one dim line `empty`
+   naming them; a list the frontier lacks (goals on a first call without one)
+   draws red `missing`.
+3. `with`: only what the call brings, ` · ` between: the storage's file count
+   with the files it stored (green `+name`), described (yellow `~name`) and
+   unlisted (red `-name`); `loads N files`; the skills its wake drops (red) and
+   carries, one the call's keep_skills carries marked `(keep_skills)`; `reply N
+   chars, the final message below`; the model and the prompt-cache length when
+   the call sent one (changes green with when, one that waits yellow, one not
+   taken red with why, already so or ignored dim). The line is absent when the
+   call brings none of them. Then `size`, always: `frontier N chars in N items
+   · call N chars, N tokens · context Nk`, the tokens and the context absent
+   until Claude Code reports them.
+
+A click on a list's line opens its index under it: one row an item
+(`indexRow`), a toggle holding a bar `▌` in the change's colour (dim for an
+item the call left alone), the item's number and its name in a column as wide
+as the list's widest name; beside it, cut at the surface's width, who a step
+waits on (`⧖ user`) and the start of its text, dim. An untitled item's row
+holds its opening words (up to 28 characters, whole words) in the name's
+place. A removed or closed item stays in the index, dim, with a red bar.
+
+A click on an item's row opens its card (`card`): a round-bordered box in the
+change's colour (dim border for an untouched item), at most 100 columns wide
+and narrower where the surface is; its head, a toggle that closes it, holds
+the number, the name and what the call did in a word (`added`, `edited`,
+`removed`, a goal `closed`); then who a step waits on; then its whole text set
+as rows by `pageOf` (`item-page.ts`): a line break in the text is a row break,
+each clause after a semicolon is a bullet row (`· `), a period before a
+capital, a quote or a code span ends a row, nothing inside brackets, a code
+span or double quotes splits, and no word is changed (only the separator a row
+break replaces and a code span's backticks leave); code spans are coloured.
+Under an edited item's text its change stays on one line (words lost red, an
+arrow, words gained green, between the nearest unchanged words). A removed
+item's card is dim.
+
+Under an index of two or more items the line `open all N` turns every item of
+the list over (opened ones closed, closed ones opened; it then reads `close
+all N`).
+
+The items are held with the call's measures for the newest 20 calls; an older
+call, or one made before a plugin reload, draws what its arguments and its
+result name (an added item with the title and waits it was sent with, a
+removed or edited item's old text cut at 80 characters) and says its other
+items are not known. Which folds are open is held in memory, so a reload or a
+restart folds them. Fold keys: a list's
+`handoff-compaction:call:{call key}:{list}` (`foldKey`), an item's the same
+plus `:{item number}` (`itemKey`), the turn-over's plus `:all` (`allKey`).
+
 - A call that failed, errored or was interrupted, the expanded view, and every
   other tool keep Claude Code's own drawing. The stored result the model reads
   is unchanged.
@@ -689,7 +722,7 @@ it; a sub-agent's with a kept start adds `Your brief is the first message
 above, kept verbatim.` It holds, each section only when it has content:
 
 - the standing orders, first, under `## Standing orders — each binds until
-  the user lifts it or the objective it was given for is reached`: each live
+  the user lifts it or the goal it was given for is closed`: each live
   order on its own line as `[n] text`, with the
   unchanged tag the frontier message describes, carried whole, outside the
   budget. A mechanical wake carries them the same way,
@@ -849,45 +882,15 @@ frontier as handoff-compaction holds it: continue from its ## Next`, with
 `, within the standing orders above` while an order is live, then `When a
 notice next asks for a handoff_compaction call, send only changes, by item
 number; whatever you leave out stays.` The frontier follows, rendered from the lists, never from
-text the model wrote whole: `## Objective`, `## Decisions`, `## Done`,
-`## Remaining`, `## Next`, `## Blocked`, `## Findings`, each list's live
-items one per line as `[n] text`, a list with no item left out. Done shows
-only its newest items while their texts fit `HANDOFF_COMPACTION_DONE_MAX_CHARS`
-(default 12,000 characters): walking from the highest number down, an item is
-shown while the shown items' texts sum to at most the cap, the newest always,
-even alone over it; every older item is earlier. The earlier items stand whole
-in `done-earlier.md` in the party's folder, each as `[n] text`, oldest first,
-with no tag, and Done opens with one line naming it, before its shown items:
-`{N} earlier done items, [{lowest}] to [{highest}], are in {absolute path},
-each whole under its number: finished work like the items below, edited or
-removed by number like them. Read the file when a step or the final report
-may rest on one.`, or with one, `1 earlier done item, [{n}], is in {absolute
-path}, whole under its number: …`. The split is made at each rendering, the
-frontier wake and the mechanical wake alike: `frontier.json` keeps every
-item, so `edit` and `remove` reach an earlier item by its number as they
-reach a shown one, and only done is split. The plugin writes the file
-whenever what it holds may have changed (each call, each compaction ask,
-each floor write) and before a wake names it. The file always holds the earlier items, and a call
-takes no live item out of it: its rewrite holds the earlier items and every
-live item the file already held, oldest first, each at its current text, and
-only a removed item leaves. An item the party's wake named and did not show
-so stays readable there when a later call leaves it no longer earlier (the
-newest item removed, an item edited shorter, the cap raised). The file is the
-earlier items alone again once the party has read a wake that shows the rest.
-A rendered wake is not yet one the party read: it is handed to Claude Code,
-whose ask can be abandoned, and the handling of an ask can fail after the
-rendering. So the file gives up the items a wake showed only when a later
-compaction ask's transcript holds that wake, at the party's next write after
-it. `done-earlier.json` beside the file records the highest done number the
-file holds (`{"through": N}`), written before the file gains an item and
-after it gives one up, so the record never names less than the file holds and
-a restarted party's rewrite drops nothing. With no record the file holds
-none; a record that cannot be read is logged and never read as none: the file
-then holds every live done item until the party has read a wake that shows
-them. A wake shows the split only while the file is known to hold what it
-should, and the whole done list when the file or its record could not be
-written. With no item to hold, a file that exists is rewritten to say it
-holds none. An item of
+text the model wrote whole, flat: `## Goals` with one `[id] {text}` line per open
+goal, then `## Remaining`, `## Blocked`, `## Decisions`, `## Findings` and
+`## Done`, then `## Next`.
+Each list's live items show one per line as `[n] text`, and an empty list is left out. A remaining step that waits is followed by
+`(waits on {name}: {state})`, its state the agent's status in the agent list
+the wake builds (`running`, `completed`, …), `gone, not in the agent list`
+when the list holds no agent of that id or name, or `state unknown, the agent
+list could not be read`; one waiting on `user` by `(waiting on the user)`; a
+mechanical wake after an error lists no agents, and shows the waits alone. An item of
 any list, an order included, ends with `[N rounds unchanged]` (` [1 round
 unchanged]`) once N compactions were installed since it was added or last
 edited, and with nothing before its first. The plugin counts the rounds, the model writes
@@ -895,14 +898,14 @@ none, and a tag sent back at the end of an add or edit text is stripped.
 Where a tag shows, the opening line adds `An item tagged [N
 rounds unchanged] has passed N compactions with no change: keep it only
 while it is still true and still needed, and a standing order while it
-binds.` The objective, the next and the storage entries carry no tag. A
-frontier with no objective or next names what it lacks; then the message says how
+binds.` The next and the storage entries carry no tag. A
+frontier with no open goal or no next names what it lacks; then the message says how
 many later messages follow. No model-facing text names the path of a list's
-file or of the history; `done-earlier.md` and the storage folder are the
+file or of the history; the storage files are the
 files of the party's folder a wake names. A mechanical wake replaces it with a message saying
 how many of the newest messages were kept and how many are gone. With no
 frontier held it says the party had not called `handoff_compaction`, and to
-re-establish the objective and next step from the user's messages or the brief.
+re-establish the goals and next step from the user's messages or the brief.
 With a frontier held it says the context reached the ceiling before a
 `handoff_compaction` call compacted it, and shows the frontier as the party's
 last call left it: what the party did after that call is missing from its Done,
@@ -965,8 +968,8 @@ the option off, and sub-agents and ignored models never fork.
 - The ask (`decide`, decision `fork`, why `manual`) awaits `$.model.fork`
   with a fixed prompt (`forkPrompt`): the turn-end stand, the text typed
   after `/compact` when the ask carries it (`The user typed this with
-  /compact: …`), the stored frontier, every list numbered as a wake shows it,
-  `done` split as the wake splits it; the storage entries; the fields of the
+  /compact: …`), the stored frontier, every list numbered as a wake shows it;
+  the storage entries; the fields of the
   tool's own schema; and how to write the changes. The stored frontier is not
   dropped: the fork brings it up to date. The fork names
   `HANDOFF_COMPACTION_MAIN_FORK_EFFORT` when it is set.
@@ -979,15 +982,34 @@ the option off, and sub-agents and ignored models never fork.
   (`forkTrailing`) and every one after it kept verbatim, fitted as the
   messages after a call are, the fork's `load_files` read in, and the same
   closing instruction.
-- A failure never holds the `/compact`: nothing to fork, an abort, an API
-  error, an empty reply, a reply holding no JSON object, a call that threw, a
-  reply the store did not take, or a Claude Code without `$.model.fork` (its
-  `TypeError`, outcome `no-fork`) each end in Claude Code's own summary with
-  the stored frontier dropped; the `compact` row carries `fork:` with the
-  outcome, and one screen line says the fork failed and Claude Code's own
-  compaction ran, and that the stored frontier was dropped when one that
-  compacts was (its `dropped` row a warning).
-- Each fork writes a `fork` row: trigger `manual`, the outcome (`applied` or
+- Claude Code refuses a fork when it holds no snapshot of main's thread (a
+  reopened chat, until one turn has run): outcome `nothing-to-fork`, or
+  `no-fork` for a Claude Code without `$.model.fork` (its `TypeError`). No
+  fork request was made, so the plugin makes the request itself with
+  `$.model.complete`: main's current model, `maxTokens` 32000, the effort
+  `HANDOFF_COMPACTION_MAIN_FORK_EFFORT` names when set, and as the prompt the
+  `session.compact` input's messages rendered as text (`forkTranscript`, each
+  message under its role, tool calls and tool results whole) followed by the
+  same fork prompt. A transcript and prompt that cannot fit main's window with
+  that reply (`completeFits`, three characters a token), or a main whose model
+  is not known, skip the request. Its reply goes through `forkReply`, the
+  same store door and the same fork wake; the `fork` row has `route:
+  "complete"` and `refused:` the refusal, a fork's `route: "fork"`, and the
+  screen lines say the frontier came from the plugin's own request.
+- A failure never holds the `/compact`: an abort, an API error, an empty
+  reply, a reply holding no JSON object, a call that threw, a reply the store
+  did not take, or a transcript too large for the own request (`too-large`)
+  each end in Claude Code's own summary with the stored frontier dropped; the
+  `compact` row carries `fork:` with the outcome, and one screen line says the
+  fork or the own request failed and Claude Code's own compaction ran, and
+  that the stored frontier was dropped when one that compacts was (its
+  `dropped` row a warning). When the fork was refused, the own request
+  failed (not an abort) and main holds a frontier (an item or next), no
+  summary runs: main gets its mechanical wake carrying that frontier, held as
+  it is; the `compact` row has decision `mechanical`, why `fork-failed` and
+  `fork:` the outcome, and one screen line says the fork was refused, the own
+  request failed and why, and that main woke on its last stored frontier.
+- Each fork writes a `fork` row: trigger `manual`, the route, the outcome (`applied` or
   the failure), its wall time, the effort sent, the reply's usage whole
   (input, cache read, cache written, output), the prompt's and the reply's
   characters; a failure is an error row, its start and an applied fork info
@@ -1093,10 +1115,13 @@ the option off, and sub-agents and ignored models never fork.
   another (`/model`, a relaunch, or Claude Code's own fallback) ends it for
   good, pending or active, with one screen line: `the switch to {model}
   ended: Claude Code now gives main {given}.`
+- A switch is said once on screen as it begins, before its first rewritten
+  request is answered: `main switches to {model} from this request; Claude
+  Code's header and /model still show {from}.` (a sub-agent's, begun by its
+  call: `agent {id} switches to {model} from its next request; …`).
 - The first rewritten request settles it by the model that answered (the
-  response's `usage.model`). Another model than `from` means it took, said
-  once: `main continues on {answered} (asked {model}); Claude Code's header
-  and /model still show {from}.` Its id is kept as `answered` in
+  response's `usage.model`). Another model than `from` means it took, a log
+  row only. Its id is kept as `answered` in
   `state.json`'s `modelSwitch`, replaced whenever a later answer is another model.
   A switch that begins in place of an earlier one that took keeps `was` (that
   one's `answered`, else its `model`) in its `active` until this first answer
@@ -1297,11 +1322,11 @@ With the defaults, on a 200k sub-agent max context (on 1M the ceiling is
 
 | Path | What | Retention |
 | --- | --- | --- |
-| `~/.local/state/handoff-compaction/logs/decisions/{session}.jsonl` (`$PLUGIN_LOG_DIR/handoff-compaction/decisions/` when set) | decision rows: every frontier stored (with `argChars`, the characters the call's arguments held; `lists`, per list it changed `{added, removed, edited, skipped}`; `frontier`, `{chars, items}` after it; `storage`, `{added, removed}`; `warned`, true when the size warning fired; `done`, `{shown, shownChars, earlier, earlierChars}`, the done items its wake shows and the earlier ones it names in `done-earlier.md`, each with their characters (the whole list shown when none is earlier; the file may hold more, [The wake](#the-wake)); `files`, the files to load; `notes`, the count of notes its result named; `writeFailed`, the files it could not write, when any; `waits`, true when the call waits one request before it installs; `replyChars`, the characters of the reply a call passed; `keep`, when a call sent `keep_skills`, `{kept, pinned, unknown}`, the names its wake carries, those pinned already and those it never loaded; and `incomplete`, the texts it lacks, when any), every nudge (with `notice`, its count since the party's last install, and `last`, true for the last one before the ceiling), every `finish-notice` row (`{party, tokens, start}`), every compaction decision (a `skip` row with why `unfinished` for the one ask a waiting call holds; an installing one with `skills`, `{carried, listed}`, the skills carried whole and the lines under `## Skills not carried`, `frontier`, `{chars, items}`, and `storage`, the entries listed), every `reply-delivered` row (`{party, chars, joined, raise}`, a reply the plugin delivered as the party's final message, `joined` the messages that joined after its call, `raise` true when main raises them after the turn), `reply-passed` (`{party, joined}`, a sub-agent's request sent to its model as a message joined), `reply-dropped` (`{party, reason}`, a turn ended with a reply undelivered) and `raised` (`{party}`, the prompt that raises a joined message sent), every `landed` row (`{party, kind, before, after, read, written, line}`, `kind` being `frontier` or `mechanical`, `before` and `after` the measured readings or `null`, `read` and `written` what the first request after the install read from and wrote to the prompt cache, written with the landed line), every `ignore` row (`{party, label, model, judged, matched}`, `judged` being `managed`, `ignored` or `unknown`, `matched` the ignore-list entry or `null`, written when a party's judgement is first made or changes), every `window` row (`{party, label, model, maxContext, source, ceiling}`, with `unknown` on the `fallback` source, written when a sub-agent's max context is first known or changes); a held-ask streak is its first `compact` skip row and one folded `skips` row, written when the streak closes (at the party's next compaction decision, or at an ask held for another reason, its `why`, which is written as a row of its own and opens the next streak) and stamped with its last ask's time, so it can follow later rows; rows past the first 500 that come before the environment layer is read are counted in one `rows-lost` row | a file over 8 MiB moves to `.1`; other sessions' files older than 14 days, then all but the newest 200, are deleted |
+| `~/.local/state/handoff-compaction/logs/decisions/{session}.jsonl` (`$PLUGIN_LOG_DIR/handoff-compaction/decisions/` when set) | decision rows: every frontier stored (with `argChars`, the characters the call's arguments held; `titles`, over the items the call added: how many, how many with a title, the characters of those titles and of the added texts; `lists`, per list it changed `{added, removed, edited, skipped}`; `frontier`, `{chars, items}` after it; `storage`, `{added, removed}`; `warned`, true when the size warning fired; `files`, the files to load; `notes`, the count of notes its result named; `writeFailed`, the files it could not write, when any; `waits`, true when the call waits one request before it installs; `replyChars`, the characters of the reply a call passed; `keep`, when a call sent `keep_skills`, `{kept, pinned, unknown}`, the names its wake carries, those pinned already and those it never loaded; and `incomplete`, the texts it lacks, when any), what Claude Code measured of each call's request (`measured`: `call`, the call's key; `argChars`; `output`, the output tokens the request wrote; `context`, the context at the call; each `null` when the request reported none), every nudge (with `notice`, its count since the party's last install, and `last`, true for the last one before the ceiling), every `finish-notice` row (`{party, tokens, start}`), every compaction decision (a `skip` row with why `unfinished` for the one ask a waiting call holds; an installing one with `skills`, `{carried, listed}`, the skills carried whole and the lines under `## Skills not carried`, `frontier`, `{chars, items}`, and `storage`, the entries listed), every `reply-delivered` row (`{party, chars, joined, raise}`, a reply the plugin delivered as the party's final message, `joined` the messages that joined after its call, `raise` true when main raises them after the turn), `reply-passed` (`{party, joined}`, a sub-agent's request sent to its model as a message joined), `reply-dropped` (`{party, reason}`, a turn ended with a reply undelivered) and `raised` (`{party}`, the prompt that raises a joined message sent), every `landed` row (`{party, kind, before, after, read, written, line}`, `kind` being `frontier` or `mechanical`, `before` and `after` the measured readings or `null`, `read` and `written` what the first request after the install read from and wrote to the prompt cache, written with the landed line), every `ignore` row (`{party, label, model, judged, matched}`, `judged` being `managed`, `ignored` or `unknown`, `matched` the ignore-list entry or `null`, written when a party's judgement is first made or changes), every `window` row (`{party, label, model, maxContext, source, ceiling}`, with `unknown` on the `fallback` source, written when a sub-agent's max context is first known or changes); a held-ask streak is its first `compact` skip row and one folded `skips` row, written when the streak closes (at the party's next compaction decision, or at an ask held for another reason, its `why`, which is written as a row of its own and opens the next streak) and stamped with its last ask's time, so it can follow later rows; rows past the first 500 that come before the environment layer is read are counted in one `rows-lost` row | a file over 8 MiB moves to `.1`; other sessions' files older than 14 days, then all but the newest 200, are deleted |
 | `~/.local/state/handoff-compaction/logs/{errors,warnings,info}.jsonl` (`$PLUGIN_LOG_DIR/handoff-compaction/` when set) | the plugin's errors, warnings and info: every decision event lands at its level — errors and warnings in their files, every other operational event (nudge, stored, each compaction decision, party, skill, tool-registered, look-back, the lines said) in `info.jsonl`, a held-ask streak folded into its first row and one `skips` row. Each row's `event` names what happened (never a bare `error` or `warning`), and an error or warning row's `where` names the function that raised it. One failure is one row: a tool that fails to register writes one error row and one screen line, and is tried again at each `turn.start`: at once for its first three tries, then after a wait of 30 seconds that doubles with each failure, up to 15 minutes, for the rest of the session. Rows a write could not append (the lock held past its 10-second wait, the writer killed at its 15-second bound, any failure) stay queued, order kept, and are retried with the next write: a row may be written twice, never lost or torn. Only past 2,000 held rows are the oldest dropped, and their count goes to `errors.jsonl` (`plugin-log-rows-dropped`) once a write succeeds. A lock stage or broken lock whose writer died is cleared | a level file over 20 MiB moves to `.1`, the older ones to `.2` … `.5`, the oldest of five deleted |
 | `debug.jsonl` in the same directory (with `HANDOFF_COMPACTION_DEBUG` on) | a row at every step: each hook entry (hook, party, trigger, model), each `$` answer the plugin decides on (`session.usage` figures, the `agent.list` count, each `turn.step` reading with its four counts and model, `fs.stat` results), the options and variables resolved, each ratio base and each ratio, measured or not and why, with the base's characters and tokens and the characters and reading now, each wake's section sizes and files (`briefFiles` the picked brief documents, which also stand in `carried` or `notCarried`), its `start` (how many messages stand before the facts: a sub-agent's kept start and its end line, 0 without one), `kept`, `dropped`, `skills` and `storage` counts, each nudge sent or withheld and why, and every decision row whole; numbers as the API gave them | as the level files: `.1` … `.5` |
 | `issues.md` in the same directory | notes a model appends when the plugin gave it trouble, as each tool answer asks | not managed by the plugin |
-| `~/.local/state/handoff-compaction/{project}/{session}/`, each sub-agent's under `agents/{agent id}/` in it; `{project}` the name of the session's project directory without a leading dot | the party's frontier, its facts and the plugin's own state for it, written by the plugin alone, each file whole to a temporary file beside it and renamed over it, so none is ever read part written: `frontier.json`, written when a call or an install changes it, every list (`orders`, `decisions`, `done`, `remaining`, `blocked`, `findings`), each `{next_id, items: [{id, text, round, added}]}` in shown order, `round` the party's count of installed compactions when the item was added or last edited, left out at 0, `added` when the item was added, an ISO 8601 UTC time from Claude Code's clock (`$.clock.now()`), kept through an edit and left out on an item stored before it was kept (none is invented, and one that is no such time is dropped at load), and `objective` and `next`, each a text or `null`; `storage.json`, the listed `[{name, description}]`; `storage/{name}.md`, each value; `state.json`, `{floor, settled, rounds, modelSwitch, kept}`, written over with no history: `rounds`, that count, written right after each install of a party that holds a list item; `floor` and `settled`, the party's floor (its first reading ever, after an install the larger of its first two readings, or any lower reading than a settled one), which its nudges and the main chat's finish notice are timed from; `modelSwitch`, `{pending?: {model, from?, armed?}, active?: {model, from, took?, answered?}, forks?: {"{agent id}": {model, from}}}`, main's model switch and the forks that follow it, or a sub-agent's own ([A model switch](#a-model-switch)), `{}` once none is left; `kept`, written at the end of each hook that changed one: `party`, the plugin's own values for the party (its label, type and model, its ignore judgement, its nudges and finish notice, its ratio base, a stored frontier waiting to install and the wake waiting for its landed line, among them), and in main's `session`, the session's (main's model and window, the compaction ask point, the cache length waiting or set, the parties compacted since their last reading); `facts/{NNNN}.jsonl`, from `0001`, the party's recorded facts (its messages and answers, its brief and what was delivered to it, notices, the skills it loaded, files touched, commands run and tasks), one JSON line each, oldest first, a fact the record takes back out (a resumed sub-agent's message said twice) retracted by a `{"drop": line}` line, at most 200 to a file: the newest file is written whole as facts join it, then the next is begun; `skills/{name}.md`, the text of each skill loaded, its line in `facts/` naming the file; `done-earlier.md` (`doneFiled`), the done items a wake names instead of showing and every live one it held that the party has not yet read in a wake ([The wake](#the-wake)), beside `storage.json` and no storage entry; `done-earlier.json`, `{"through": N}`, the highest done number that file holds, 0 with none. `frontier-replaced.md`, written by each `frontier_rewrite` call before it replaces the frontier: the whole frontier it replaced, every list numbered as it was, the objective and the next; a later rewrite takes a numbered name (`frontier-replaced.2.md`), so none is written over. The party's `kept` values hold whether its stored frontier is over `HANDOFF_COMPACTION_FRONTIER_MAX_TOKENS` and the last such file's path. What leaves goes to `history/`, which no model reads: `history/{list}.jsonl`, one line `{id, text, left, added}` (`removed` or `edited`; `added` the item's, when it has one) per value that left; `history/{objective,next}.jsonl`, one `{text}` per text replaced; `history/storage/{name}`, a storage value replaced or removed, numbered before `.md` when the name is taken; `history/unreadable/{file}`, the content of a live file that could not be parsed at start, copied there before the first write over it; `history/legacy-layout/{file}`, the files of the layout before `frontier.json` and `state.json` (`orders.json`, `data/{list or text}.json`, `rounds.json`, `floor.json`, `model-switch.json`), moved there under their own names once the new files are written (a copy moved there earlier takes a numbered name, `floor.2.json`), at the first load that finds them (an old file newer than the new file holding its value wins, and is logged); no load reads them, and moving them back to the folder's root hands the folder back to the build before, with the values they held at that load. An item's `added` is the only date or time a file holds: no text the plugin hands a model (a wake, a call's result or notes, a nudge or notice, `done-earlier.md`, a `look_back` result) and nothing the user's card draws shows it. At the start of a chat process or a sub-agent, and after a plugin reload, the party's frontier, facts and state are loaded from them, a fact recorded since winning; a folder an earlier build wrote, with no `facts/` yet, is filled once from the transcript (`look_back`'s reader) and the previous build's session state; every list's next number is past every number its history holds; an unreadable live file is logged and read as an empty list, its next number also past every number its own text names, and left as it is until a call changes that list; `done-earlier.md` of a done list that could not be read is left as it is with it, and its content is copied to `history/unreadable/` before the first write over it; a `done-earlier.json` that cannot be read is logged and copied there the same way, and `done-earlier.md` then holds every live done item ([The wake](#the-wake)). What left is appended to the history before the live file that no longer holds it is written. A party with no frontier file takes the standing orders the previous build kept in Claude Code's session state as its first numbered orders | nothing is ever deleted |
+| `~/.local/state/handoff-compaction/{project}/{session}/`, each sub-agent's under `agents/{agent id}/` in it; `{project}` the name of the session's project directory without a leading dot | the party's frontier, its facts and the plugin's own state for it, written by the plugin alone, each file whole to a temporary file beside it and renamed over it, so none is ever read part written: `frontier.json`, written when a call or an install changes it, every list (`orders`, `goals`, `decisions`, `done`, `remaining`, `blocked`, `findings`), each `{next_id, items: [{id, text, round, added, waits}]}` in shown order, `waits` a remaining step's agent or `user`, left out when absent, `round` the party's count of installed compactions when the item was added or last edited, left out at 0, `added` when the item was added, an ISO 8601 UTC time from Claude Code's clock (`$.clock.now()`), kept through an edit and left out on an item stored before it was kept (none is invented, and one that is no such time is dropped at load), and `next`, a text or `null`; a file written by an earlier version also holds `objective`, read once at load as goal 1 when no goal is open, and an item's `goal`, `from` or `stepless` an earlier build stored is dropped at load; `storage.json`, the listed `[{name, description}]`; `storage/{name}.md`, each value; `state.json`, `{floor, settled, rounds, modelSwitch, kept}`, written over with no history: `rounds`, that count, written right after each install of a party that holds a list item; `floor` and `settled`, the party's floor (its first reading ever, after an install the larger of its first two readings, or any lower reading than a settled one), which its nudges and the main chat's finish notice are timed from; `modelSwitch`, `{pending?: {model, from?, armed?}, active?: {model, from, took?, answered?}, forks?: {"{agent id}": {model, from}}}`, main's model switch and the forks that follow it, or a sub-agent's own ([A model switch](#a-model-switch)), `{}` once none is left; `kept`, written at the end of each hook that changed one: `party`, the plugin's own values for the party (its label, type and model, its ignore judgement, its nudges and finish notice, its ratio base, a stored frontier waiting to install and the wake waiting for its landed line, among them), and in main's `session`, the session's (main's model and window, the compaction ask point, the cache length waiting or set, the parties compacted since their last reading); `facts/{NNNN}.jsonl`, from `0001`, the party's recorded facts (its messages and answers, its brief and what was delivered to it, notices, the skills it loaded, files touched, commands run and tasks), one JSON line each, oldest first, a fact the record takes back out (a resumed sub-agent's message said twice) retracted by a `{"drop": line}` line, at most 200 to a file: the newest file is written whole as facts join it, then the next is begun; `skills/{name}.md`, the text of each skill loaded, its line in `facts/` naming the file. `frontier-replaced.md`, written by each `frontier_rewrite` call before it replaces the frontier: the whole frontier it replaced, every list numbered as it was, the goals and the next; a later rewrite takes a numbered name (`frontier-replaced.2.md`), so none is written over. The party's `kept` values hold whether its stored frontier is over `HANDOFF_COMPACTION_FRONTIER_MAX_TOKENS` and the last such file's path. What leaves goes to `history/`, which no model reads: `history/{list}.jsonl`, one line `{id, text, left, added}` (`removed`, `edited` or `closed`; `added` the item's, when it has one) per value that left; `history/next.jsonl`, one `{text}` per next replaced; `history/storage/{name}`, a storage value replaced or removed, numbered before `.md` when the name is taken; `history/unreadable/{file}`, the content of a live file that could not be parsed at start, copied there before the first write over it; `history/legacy-layout/{file}`, the files of the layout before `frontier.json` and `state.json` (`orders.json`, `data/{list or text}.json`, `rounds.json`, `floor.json`, `model-switch.json`), moved there under their own names once the new files are written (a copy moved there earlier takes a numbered name, `floor.2.json`), at the first load that finds them (an old file newer than the new file holding its value wins, and is logged); no load reads them, and moving them back to the folder's root hands the folder back to the build before, with the values they held at that load. An item's `added` is the only date or time a file holds: no text the plugin hands a model (a wake, a call's result or notes, a nudge or notice, a `look_back` result) and nothing the user's card draws shows it. At the start of a chat process or a sub-agent, and after a plugin reload, the party's frontier, facts and state are loaded from them, a fact recorded since winning; a folder an earlier build wrote, with no `facts/` yet, is filled once from the transcript (`look_back`'s reader) and the previous build's session state; every list's next number is past every number its history holds; an unreadable live file is logged and read as an empty list, its next number also past every number its own text names, and left as it is until a call changes that list. What left is appended to the history before the live file that no longer holds it is written. A party with no frontier file takes the standing orders the previous build kept in Claude Code's session state as its first numbered orders | nothing is ever deleted |
 
 Only errors reach the screen, and the log too, besides the one line a
 model switch says at its begin, at each end and for a name it refuses

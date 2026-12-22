@@ -8,7 +8,7 @@ import { fromFacts } from './fakes/session.ts';
 // so its party outlives a turn end. And what reaches a party between its handoff_compaction call and the install opens the wake.
 
 const FORWARD = 'mcp__handoff-compaction__handoff_compaction';
-const SECTIONS = { objective: 'Ship U5.', next: 'Wire session.compact.', done: { add: ['The fake.'] }, remaining: { add: ['The adapter.'] } };
+const SECTIONS = { goals: { add: ['Ship U5.'] }, next: 'Wire session.compact.', done: { add: ['The fake.'] }, remaining: { add: ['The adapter.'] } };
 const A1 = 'a1b2c3d4e5';
 
 type Fake = ReturnType<typeof fakeEngine>;

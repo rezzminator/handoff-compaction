@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { fakeEngine } from './fakes/engine.ts';
-import { frontierBlock, wakeHead, wakeHeld, wakeRow, type RowNode, type RowProps, type WakeCard } from '../plugins/handoff-compaction/src/wake-row.ts';
+import { frontierBlock, wakeHead, wakeRow, type RowNode, type RowProps, type WakeCard } from '../plugins/handoff-compaction/src/wake-row.ts';
 
 const FACTS = '[handoff-compaction: facts] Your context was compacted by handoff-compaction 2.2.5.\n\n## Files you touched\n/work/a.ts';
 const FRONTIER = '[handoff-compaction: frontier] Below is the frontier you wrote with handoff_compaction: continue from its ## Next.\n\n=== frontier ===\n## Next\nship\n=== end of frontier ===';
@@ -85,6 +85,21 @@ describe("wakeRow: a wake's card, at most four rows of at most 80 columns", () =
       rowOf(T('  frontier 22 items · 6,358 chars · 14 facts · 1 storage file', DIM)),
       rowOf(T('  skills carried: plugin-0:skill-0, plugin-1:skill-1, plugin-2:skill-2, +9 more', DIM)),
     )],
+    ['one open goal among the items is named first, singular', row(FRONTIER), { ...FULL, goals: 1, skills: [] }, card(
+      rowOf(T('handoff-compaction installed the frontier', { color: 'success' }), T(' · ctrl+o shows it in full', DIM)),
+      bar(1, 8, 21, ' 312k → 41k of 1M context'),
+      rowOf(T('  frontier 1 goal · 22 items · 6,358 chars · 14 facts · 1 storage file', DIM)),
+    )],
+    ['three open goals are counted in the plural, and none leaves the goals out', row(FRONTIER), { ...FULL, goals: 3, skills: [] }, card(
+      rowOf(T('handoff-compaction installed the frontier', { color: 'success' }), T(' · ctrl+o shows it in full', DIM)),
+      bar(1, 8, 21, ' 312k → 41k of 1M context'),
+      rowOf(T('  frontier 3 goals · 22 items · 6,358 chars · 14 facts · 1 storage file', DIM)),
+    )],
+    ['zero open goals draw no goals count', row(FRONTIER), { ...FULL, goals: 0, skills: [] }, card(
+      rowOf(T('handoff-compaction installed the frontier', { color: 'success' }), T(' · ctrl+o shows it in full', DIM)),
+      bar(1, 8, 21, ' 312k → 41k of 1M context'),
+      rowOf(T('  frontier 22 items · 6,358 chars · 14 facts · 1 storage file', DIM)),
+    )],
     ['a context past its window fills the bar and never overflows it', row(FRONTIER), { ...FULL, before: 1_200_000, after: 300_000, skills: [] }, card(
       rowOf(T('handoff-compaction installed the frontier', { color: 'success' }), T(' · ctrl+o shows it in full', DIM)),
       bar(9, 21, 0, ' 1.2M → 300k of 1M context'),
@@ -113,23 +128,10 @@ describe("wakeHead: the message a wake's folded line stands for", () => {
   });
 });
 
-describe('wakeHeld: whether a transcript holds a wake rendered with a frontier', () => {
-  const DONE = '## Done\n[1] round 1', OF_FRONTIER = '[handoff-compaction: frontier]', OF_MECHANICAL = '[handoff-compaction: no frontier written by the model]';
-  const opens = (opening: string, frontier: string) => `${opening} and its note\n\n${frontierBlock(frontier)}\n\nwhat follows it`;
+describe('frontierBlock: the frontier as both wakes carry it', () => {
+  const DONE = '## Done\n[1] round 1';
   it('writes the frontier between its two marker lines', () => {
     expect(frontierBlock(DONE)).toBe('=== frontier ===\n## Done\n[1] round 1\n=== end of frontier ===');
-  });
-  it.each<[string, unknown[], string, boolean]>([
-    ['a frontier wake carrying it whole', [{ text: FACTS }, { text: opens(OF_FRONTIER, DONE) }, { text: 'the kept tail' }], DONE, true],
-    ['a mechanical wake carrying it whole', [{ text: opens(OF_MECHANICAL, DONE) }], DONE, true],
-    ['no wake at all', [{ text: 'the kept tail' }], DONE, false],
-    ['a wake carrying a longer frontier this one only starts', [{ text: opens(OF_FRONTIER, `${DONE}\n[2] round 2`) }], DONE, false],
-    ['a wake carrying a longer frontier this one only ends', [{ text: opens(OF_FRONTIER, `## Objective\nship\n\n${DONE}`) }], DONE, false],
-    ['a message that quotes the frontier without opening as a wake', [{ text: `the model wrote: ${frontierBlock(DONE)}` }], DONE, false],
-    ['an empty frontier, which no wake holds', [{ text: opens(OF_MECHANICAL, '') }], '', false],
-    ['messages that carry no text', ['a string', null, { text: 7 }, {}], DONE, false],
-  ])('%s', (_name, messages, frontier, held) => {
-    expect(wakeHeld(messages, frontier)).toBe(held);
   });
 });
 

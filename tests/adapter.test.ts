@@ -7,9 +7,9 @@ import { START_END } from '../plugins/handoff-compaction/src/kept.ts';
 import { wakeRow } from '../plugins/handoff-compaction/src/wake-row.ts';
 
 const FORWARD = 'mcp__handoff-compaction__handoff_compaction';
-const SECTIONS = { objective: 'Ship U5.', next: 'Wire session.compact.', done: { add: ['The fake.'] }, remaining: { add: ['The adapter.'] } };
+const SECTIONS = { goals: { add: ['Ship U5.'] }, next: 'Wire session.compact.', done: { add: ['The fake.'] }, remaining: { add: ['The adapter.'] } };
 /** The frontier the plugin assembles from SECTIONS. */
-const FRONTIER = '## Objective\nShip U5.\n\n## Done\n[1] The fake.\n\n## Remaining\n[1] The adapter.\n\n## Next\nWire session.compact.';
+const FRONTIER = '## Goals\n[1] Ship U5.\n\n## Remaining\n[1] The adapter.\n\n## Done\n[1] The fake.\n\n## Next\nWire session.compact.';
 const A1 = 'a1b2c3d4e5';
 
 type Fake = ReturnType<typeof fakeEngine>;
@@ -77,15 +77,15 @@ describe('handoff_compaction tool answers (R31)', () => {
     const line = `handoff-compaction is experimental. If it gave you any trouble, append a short note of what happened to ${f.home}/.local/state/handoff-compaction/logs/issues.md; it will be taken care of later.`;
     const stored = await store(f);
     expect(stored.result.split('\n').at(-1)).toBe(line);
-    const changed = await f.dispatch('tool.call', { tool: FORWARD, tool_use_id: 'tu-x', objective: 'x' }, async () => ({ result: 'not ours' }));
+    const changed = await f.dispatch('tool.call', { tool: FORWARD, tool_use_id: 'tu-x', goals: { add: ['x'] } }, async () => ({ result: 'not ours' }));
     expect(changed.result.split('\n').at(-1)).toBe(line);
     expect(changed.result.split('\n').filter((l: string) => l === line)).toHaveLength(1);
   });
 
   it('stores a frontier missing a section and names what it lacks', async () => {
     const f = await begin();
-    const r = await f.dispatch('tool.call', { tool: FORWARD, tool_use_id: 'tu-x', objective: 'x' }, async () => ({ result: 'not ours' }));
-    expect(r.result.split('\n').slice(0, 2)).toEqual(['objective set', 'Frontier: 1 characters in 0 items']);
+    const r = await f.dispatch('tool.call', { tool: FORWARD, tool_use_id: 'tu-x', goals: { add: ['x'] } }, async () => ({ result: 'not ours' }));
+    expect(r.result.split('\n').slice(0, 2)).toEqual(['Added to goals: [1]', 'Frontier: 1 characters in 1 items (goals 1)']);
     expect(r.result.split('\n')[3]).toMatch(/^Frontier stored, without next: send it before it installs, or the wake names it missing\. It installs /);
   });
 
@@ -202,7 +202,7 @@ describe('session.compact', () => {
     await step(f, 64_000);
     await store(f, undefined, 'tu-old');
     const r = await f.dispatch('session.compact', { trigger: 'auto', messages: transcript('tu-other') }, async () => ({ skip: 'native ran' }));
-    expect(r.messages[1].text).toContain('=== frontier ===\n## Objective\nShip U5.');
+    expect(r.messages[1].text).toContain('=== frontier ===\n## Goals\n[1] Ship U5.');
     expect(r.messages[1].text).toContain('Your handoff_compaction call is not in the transcript, so which transcript entries came after it is unknown');
     expect((await rows(f)).filter((row) => row.event === 'said').map((row) => row.line)).toContain("main's handoff_compaction call tu-old is not in its transcript: its frontier installed with the newest messages that fit instead of every message after the call.");
   });
@@ -612,7 +612,7 @@ describe('audit r4: readings only, measured landed lines, the milestone nudge, l
   it('M2 writes the landed line at the first reading after the install, measured, beside a landed row, and its card draws the same after a plugin reload and a resume', async () => {
     const state = new Map<string, { value: unknown; version: number; lasts?: string }>(), f = await begin({ state }), cardsKey = JSON.stringify({ plugin: 'handoff-compaction', key: 'cards' });
     const head: string = (await installAgent(f)).messages.find((m: { text: string }) => m.text.startsWith('[handoff-compaction: frontier]')).text, props = { text: head, origin: { kind: 'coordinator' }, isExpanded: false }, draw = (g: Fake) => g.dispatch('ui.render', { surface: 'terminal', component: 'UserMessage', requestId: 'm1', props }, async () => 'the engine');
-    const pending = { before: 64_000, estimate: 64_326, window: 1_000_000, items: 2, chars: 50, facts: 0, storage: 0, skills: [] }; expect([await draw(f), await draw(await begin({ state }))]).toEqual([wakeRow(props, pending), wakeRow(props, pending)]); // until a request measures it, the card draws the size estimated at the install, the same after a plugin reload
+    const pending = { before: 64_000, estimate: 64_326, window: 1_000_000, items: 3, goals: 1, chars: 50, facts: 0, storage: 0, skills: [] }; expect([await draw(f), await draw(await begin({ state }))]).toEqual([wakeRow(props, pending), wakeRow(props, pending)]); // until a request measures it, the card draws the size estimated at the install, the same after a plugin reload
     // The first request after the install: 41k of context, 30k of it read from the prompt cache and 10,998 written; one landed line at that reading, never at the second.
     await f.dispatch('turn.step', { turnId: 't1', index: 0, model: 'claude-sonnet-4-5', messageCount: 4, agentId: A1 }, async () => ({ turnId: 't1', index: 0, answer: '', toolUses: [], stopReason: 'tool_use', usage: { input_tokens: 2, cache_read_input_tokens: 30_000, cache_creation_input_tokens: 10_998 } }));
     await step(f, 42_000, A1);
@@ -620,7 +620,7 @@ describe('audit r4: readings only, measured landed lines, the milestone nudge, l
     const all = await rows(f);
     expect([all.filter((r) => r.event === 'compact' && r.decision === 'install').length, all.filter((r) => r.event === 'landed')]).toEqual([1, [expect.objectContaining({ party: `agent:${A1}`, kind: 'frontier', before: 64_000, after: 41_000, read: 30_000, written: 10_998 })]]);
     // The wake's folded row draws those sizes as its card, kept in the session's state, so the reloaded plugin draws it the same; Claude Code was asked once, at the measuring, to draw the rows again.
-    const card = { before: 64_000, after: 41_000, window: 1_000_000, items: 2, chars: 50, facts: 0, storage: 0, skills: [] };
+    const card = { before: 64_000, after: 41_000, window: 1_000_000, items: 3, goals: 1, chars: 50, facts: 0, storage: 0, skills: [] };
     expect([await draw(f), await draw(await begin({ state }))]).toEqual([wakeRow(props, card), wakeRow(props, card)]);
     // A resume brings back only what was kept with the conversation: the cards alone (each party's facts and values are in its folder), never the kept copies, whose originals a resumed chat does not draw. A reloaded plugin that could not read the tables writes nothing over them, however much it installs.
     const kept = new Map([...state].filter(([, held]) => held.lasts === 'transcript')), cards = state.get(cardsKey);
