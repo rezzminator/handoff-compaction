@@ -51,7 +51,7 @@ export async function renameFolders(run: (argv: string[]) => Promise<{ exitCode:
     for (const old of out.stdout.split('\n').filter(Boolean)) rows.push({ line: `${plugin}: moved ${old} into this plugin's folder: ${RENAMED_FROM} was renamed ${plugin}`, level: 'info', event: 'rename-moved' });
     if (out.exitCode !== 0) throw new Error(out.stderr.split('\n').filter(Boolean).at(-1)?.trim() || `the move exited ${out.exitCode}`);
   } catch (error) {
-    rows.push({ line: `${plugin}: moving ${RENAMED_FROM}'s folders into this plugin's failed: ${error instanceof Error ? error.message : String(error)}; they stay, and the move runs again next session, or move them by hand (README, Renamed from forward-compaction)`, level: 'error', event: 'rename-failed' });
+    rows.push({ line: `${plugin}: moving ${RENAMED_FROM}'s folders into this plugin's failed: ${error instanceof Error ? error.message : String(error)}; they stay, and the move runs again next session, or move them by hand (docs/reference.md, Renamed from forward-compaction)`, level: 'error', event: 'rename-failed' });
   }
   return rows;
 }

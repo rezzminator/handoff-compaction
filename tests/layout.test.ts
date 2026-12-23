@@ -52,7 +52,7 @@ function optionLiterals(text: string): Set<string> {
 function sameSet(a: ReadonlySet<string>, b: ReadonlySet<string>): string[] {
   return [...[...a].filter((x) => !b.has(x)).map((x) => `+${x}`), ...[...b].filter((x) => !a.has(x)).map((x) => `-${x}`)];
 }
-// Gate 4, README half: each `| `HANDOFF_COMPACTION_X` | type | default | meaning |` row against OPTION_ENV and the code's default.
+// Gate 4, reference half: each `| `HANDOFF_COMPACTION_X` | type | default | meaning |` row against OPTION_ENV and the code's default.
 // Main's max context defaults to the window Claude Code reports: its cell says `window`. A working room and the fork's effort have no default: their cells say `unset`.
 const CODE_DEFAULT: Record<OptionName, unknown> = {
   mainMaxContext: 'window', mainCeiling: DEFAULT_MAIN.ceiling, mainNudgeRoom: 'unset', mainNudgeStart: DEFAULT_MAIN.nudgeStart, mainNudgeEvery: DEFAULT_MAIN.nudgeEvery, mainFinishStart: DEFAULT_MAIN_FINISH_START,
@@ -60,8 +60,8 @@ const CODE_DEFAULT: Record<OptionName, unknown> = {
   ceilingNative: DEFAULT_CEILING_NATIVE, ignoreModels: DEFAULT_IGNORE_MODELS.join(','), ignoreCeiling: DEFAULT_IGNORE_CEILING, keepSkills: DEFAULT_KEEP_SKILLS.join(',') || 'none', subagentCallCompacts: DEFAULT_SUBAGENT_CALL_COMPACTS.join(',') || 'none', frontierWarnChars: { tokens: DEFAULT_FRONTIER_WARN_CHARS }, frontierMaxTokens: { tokens: DEFAULT_FRONTIER_MAX_TOKENS }, debug: DEFAULT_DEBUG,
   mainFork: DEFAULT_MAIN_FORK, mainForkEffort: 'unset',
 };
-function optionTableFaults(readme: string): string[] {
-  const rows = [...readme.matchAll(/^\|\s*`(HANDOFF_COMPACTION_[A-Z_]+)`\s*\|[^|\n]*\|\s*`([^`\n]*)`[^|\n]*\|/gm)].map((m) => ({ name: m[1]!, cell: m[2]! }));
+function optionTableFaults(reference: string): string[] {
+  const rows = [...reference.matchAll(/^\|\s*`(HANDOFF_COMPACTION_[A-Z_]+)`\s*\|[^|\n]*\|\s*`([^`\n]*)`[^|\n]*\|/gm)].map((m) => ({ name: m[1]!, cell: m[2]! }));
   const faults = sameSet(new Set(rows.map((r) => r.name)), new Set(Object.values(OPTION_ENV)));
   for (const { name, cell } of rows) {
     const option = (Object.keys(OPTION_ENV) as OptionName[]).find((o) => OPTION_ENV[o] === name);
@@ -130,7 +130,7 @@ describe('layout gates (D22)', () => {
     expect(sameSet(optionLiterals(adapter), new Set(names))).toEqual([]);
     expect(sameSet(new Set(adapter.match(/FORWARD_COMPACTION_[A-Z_]*[A-Z]/g) ?? []), new Set(names.map(renamedFromVar)))).toEqual([]);
   });
-  it('(4) names a README option row missing, extra or with a default the code does not have', () => {
+  it('(4) names a reference option row missing, extra or with a default the code does not have', () => {
     const row = (name: string, def: string): string => `| \`${name}\` | size | \`${def}\` | x |`;
     const cells: [string, string][] = [
       ['MAIN_MAX_CONTEXT', 'window'], ['MAIN_CEILING', '70%'], ['MAIN_NUDGE_ROOM', 'unset'], ['MAIN_NUDGE_START', '15%'], ['MAIN_FINISH_START', '100k'],
@@ -140,8 +140,8 @@ describe('layout gates (D22)', () => {
     const table = cells.map(([name, def]) => row(`HANDOFF_COMPACTION_${name}`, def)).join('\n');
     expect(optionTableFaults(table)).toEqual(['+HANDOFF_COMPACTION_EXTRA', '-HANDOFF_COMPACTION_MAIN_NUDGE_EVERY', 'HANDOFF_COMPACTION_MAIN_CEILING default 70%', 'HANDOFF_COMPACTION_SUBAGENT_NUDGE_ROOM default 60k', 'HANDOFF_COMPACTION_SUBAGENT_NUDGE_EVERY default 20%']);
   });
-  it('(4) the README option table names exactly the variables of OPTION_ENV, each with the code\'s default', () => {
-    expect(optionTableFaults(readFileSync(join(ROOT, 'README.md'), 'utf8'))).toEqual([]);
+  it('(4) the option table of docs/reference.md names exactly the variables of OPTION_ENV, each with the code\'s default', () => {
+    expect(optionTableFaults(readFileSync(join(ROOT, 'docs/reference.md'), 'utf8'))).toEqual([]);
   });
 
   // A2: a write of 4 MiB or more fails the hook; the adapter writes only through its one file seam (fsOf, the frontier's own small files), so no transcript or wake is ever written whole.

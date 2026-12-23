@@ -312,7 +312,7 @@ function start(st: State, $: EngineInterface, signal?: AbortSignal): Promise<voi
     settleConfig(st, $);
     for (const { line, level, event } of early) say(st, $, line, level, { event, where: 'start', line });
     for (const line of st.config.errors) say(st, $, line, 'error', { event: 'option-error', where: 'start', line }); for (const line of renamed) say(st, $, line, 'error', { event: 'option-renamed', where: 'start', line });
-    if (st.ignoredOptions.length > 0) warnOnce(st, $, 'start', 'options-ignored', `handoff-compaction: options ${st.ignoredOptions.join(', ')} are not read; set HANDOFF_COMPACTION_* environment variables instead (README, Options); their values are not applied`, 'error');
+    if (st.ignoredOptions.length > 0) warnOnce(st, $, 'start', 'options-ignored', `handoff-compaction: options ${st.ignoredOptions.join(', ')} are not read; set HANDOFF_COMPACTION_* environment variables instead (docs/reference.md, Options); their values are not applied`, 'error');
     try {
       st.configDir = (await $.env.get('CLAUDE_CONFIG_DIR')) || (home ? `${home}/.claude` : undefined);
     } catch (error) {
