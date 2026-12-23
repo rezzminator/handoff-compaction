@@ -63,6 +63,14 @@ window-unknown|WARN|give the session an Anthropic credential the Models API take
 # Locks beyond `$dir/.lock`, as globs under the log folder: each session's decision log takes its own.
 PLUGIN_LOCKS='decisions/*.jsonl.lock'
 
+# awk: the {state folder}/{project}/{session} prefix of a path under $SD, or "" for a path above that depth.
+SESSION_AWK='
+BEGIN { root = ENVIRON["SD"] "/" }
+function session(path,   part) {
+  if (index(path, root) != 1 || split(substr(path, length(root) + 1), part, "/") < 2) return ""
+  return root part[1] "/" part[2]
+}'
+
 # The plugin's own checks (contract § Checks 6), printed with `say`; $LOG_DIR is the resolved log folder, empty when
 # none resolves; $LOG_LOOK, when set, why a check over it could not look (`no_log_dir` says so).
 plugin_checks() {
@@ -79,15 +87,53 @@ plugin_checks() {
     elif [ ! -d "$sd" ] || [ ! -w "$sd" ]; then say FAIL state-dir "$sd is not a writable directory: no frontier survives a restart" "chmod u+w $sd"
     elif ! all=$(find "$sd" -mindepth 2 -maxdepth 2 -type d ! -path "$sd/logs/*" 2>&1); then say WARN state-dir "could not read $sd: $(first_line "$all")"
     else
-      n_all=$(count_lines "$all"); n_old=0; unread=''
-      while IFS= read -r d; do
-        [ -n "$d" ] || continue
-        if ! recent=$(find "$d" -mmin -43200 -print -quit 2>/dev/null); then unread=$d; continue; fi
-        [ -n "$recent" ] || n_old=$((n_old + 1))
-      done <<EOF
-$all
-EOF
+      n_all=$(count_lines "$all"); n_old=0; unread=''; stray=''
+      # A fixed number of processes however many folders: one find lists every recent entry, awk cuts each to its
+      # session folder. After a failing find, one more lists the folders it could not enter: find
+      # escapes the paths in its error text, so that text names no folder reliably.
+      found=$({ printf '%s\n=recent\n' "$all"; find "$sd" -path "$sd/logs" -prune -o -mmin -43200 -print 2>/dev/null || echo "=failed"; } |
+        SD=$sd awk "$SESSION_AWK"'
+          $0 == "=recent" { recent = 1; next }
+          $0 == "=failed" { failed = 1; next }
+          !recent { if ($0 != "") folder[++n] = $0; next }
+          { kept[session($0)] = 1 }
+          END {
+            if (failed) print "=failed"
+            for (i = 1; i <= n; i++) if (!(folder[i] in kept)) { if (failed) print folder[i]; else old++ }
+            if (!failed) print old + 0
+          }')
+      case $found in
+        =failed*)
+          # A folder gone since is no finding. shortcut: an error of another kind (an I/O error) is told only when no
+          # folder is shut; split the two if such an error ever hides behind one.
+          # shellcheck disable=SC2016  # the inner shell expands $d
+          shut=$(find "$sd" -path "$sd/logs" -prune -o -type d -exec /bin/sh -c 'for d do
+            [ ! -e "$d" ] || { [ -r "$d" ] && [ -x "$d" ]; } || printf "%s\n" "$d"; done' sh {} + 2>&1)
+          found=$({ printf '%s\n=shut\n' "$found"; printf '%s\n' "$shut"; } | SD=$sd awk "$SESSION_AWK"'
+            $0 == "=failed" || $0 == "" { next }
+            $0 == "=shut" { listed = 1; next }
+            !listed { folder[++n] = $0; next }
+            index($0, root) == 1 { s = session($0); shut[s == "" ? $0 : s] = 1; any = 1; next }
+            stray == "" { stray = $0 }
+            END {
+              for (i = 1; i <= n; i++) {
+                project = folder[i]; sub(/\/[^\/]*$/, "", project)
+                if ((folder[i] in shut) || (project in shut)) unread = folder[i]
+              }
+              if (unread != "") print "=unread " unread
+              else if (!any && stray != "") print "=stray " stray
+              else print n + 0
+            }')
+          ;;
+      esac
+      case $found in
+        '=unread '*) unread=${found#=unread } ;;
+        '=stray '*) stray=${found#=stray } ;;
+        ''|*[!0-9]*) unread=$sd ;;  # a scan that printed no count never reads as ok
+        *) n_old=$found ;;
+      esac
       if [ -n "$unread" ]; then say WARN state-dir "could not read $unread"
+      elif [ -n "$stray" ]; then say WARN state-dir "could not read $sd: $stray"
       elif [ "$n_old" -gt 0 ]; then say WARN state-dir "$n_old of $n_all session folders in $sd hold nothing changed within 30 days: retention runs once a session, after its first decision row" 'start a session: its retention removes them'
       else say ok state-dir "$sd writable, $n_all session folders, none older than 30 days"; fi
     fi
