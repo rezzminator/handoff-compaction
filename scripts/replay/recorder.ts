@@ -121,6 +121,7 @@ function envGet($: EngineInterface, name: string): Promise<string | undefined> {
 function envSet($: EngineInterface, name: string, value: string | undefined): unknown {
   switch (name) {
     case 'CLAUDE_CODE_PROMPT_CACHE_TTL': return $.env.set('CLAUDE_CODE_PROMPT_CACHE_TTL', value);
+    case 'HANDOFF_PLUGIN_RUNNING_IN': return $.env.set('HANDOFF_PLUGIN_RUNNING_IN', value);
     default: throw new Error(`recorder: env ${name} is set by no case in envSet (scripts/replay/recorder.ts)`);
   }
 }
@@ -309,7 +310,7 @@ async function* invokeSteps(hook: string, $: EngineInterface, e: unknown, next: 
 }
 
 /** Every event the plugin registers. Claude Code reads `on("<event>", hook)` statically, so each is written out; a hook the plugin adds and this list lacks is named in the version row, and sanitize refuses the recording. */
-export const RECORDED = ['session.start', 'tool.call', 'session.compact', 'turn.step', 'turn.start', 'turn.complete', 'prompt.submit', 'prompt.attachment', 'prompt.section', 'session.append', 'skill.prompt', 'tool.offer', 'agent.spawn', 'classic.Stop', 'classic.SubagentStop', 'session.end'] as const;
+export const RECORDED = ['session.start', 'tool.call', 'session.compact', 'turn.step', 'turn.start', 'turn.complete', 'prompt.submit', 'prompt.attachment', 'prompt.section', 'session.append', 'skill.prompt', 'tool.offer', 'agent.spawn', 'classic.SessionStart', 'classic.Stop', 'classic.SubagentStop', 'session.end'] as const;
 let unrecorded: string[] = [];
 /** The recorded events the plugin registers under a matcher, each recorded under that same matcher: what the engine narrows to is what the recording holds. */
 export const MATCHED: Partial<Record<(typeof RECORDED)[number], Record<string, string | readonly string[]>>> = { 'session.append': { door: ['delivery', 'prompt', 'command', 'note'] } };
@@ -371,6 +372,7 @@ export const register: Register = (on: On, options) => {
   on('skill.prompt', async ($, e, next) => invoke('skill.prompt', $, e, next) as any);
   on('tool.offer', async ($, e, next) => invoke('tool.offer', $, e, next) as any);
   on('agent.spawn', async ($, e, next) => invoke('agent.spawn', $, e, next) as any);
+  on('classic.SessionStart', async ($, e, next) => invoke('classic.SessionStart', $, e, next) as any);
   on('classic.Stop', async ($, e, next) => invoke('classic.Stop', $, e, next) as any);
   on('classic.SubagentStop', async ($, e, next) => invoke('classic.SubagentStop', $, e, next) as any);
   on('session.end', async ($, e, next) => invoke('session.end', $, e, next) as any);

@@ -1,1 +1,8 @@
-{ "modules": ["./handoff-compaction.ts"] }
+{
+  "modules": ["./handoff-compaction.ts"],
+  "hooks": {
+    "SessionStart": [
+      { "matcher": "startup|resume", "hooks": [{ "type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}/hooks/not-running.sh\"" }] }
+    ]
+  }
+}

@@ -229,7 +229,7 @@ describe('resolveOptions', () => {
     expect(env).toEqual({
       vars: { HANDOFF_COMPACTION_DEBUG: '1', HANDOFF_COMPACTION_MAIN_CEILING: '60%' },
       readErrors: ['handoff-compaction: reading FORWARD_COMPACTION_KEEP_SKILLS failed: boom; using the default'],
-      renamed: ["handoff-compaction: FORWARD_COMPACTION_DEBUG is forward-compaction's name for HANDOFF_COMPACTION_DEBUG: the plugin was renamed handoff-compaction; the value is used, but rename the variable to HANDOFF_COMPACTION_DEBUG where you set it (settings.json env, or pfm.config.json claude.env, then pfm install)"],
+      renamed: ['FORWARD_COMPACTION_DEBUG'],
     });
   });
 

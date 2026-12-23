@@ -46,7 +46,7 @@ describe('decision log rows', () => {
 describe('decision events in the level files', () => {
   it.each([
     ...['turn-end-rejected', 'tool-register-failed', 'look-back-manual-error', 'option-error'].map((event) => [event, 'error', event, {}] as [string, string, string, Record<string, unknown>]),
-    ...['compact-window', 'ceiling-below-ask', 'decision-retention-failed', 'unseen-compaction'].map((event) => [event, 'warning', event, {}] as [string, string, string, Record<string, unknown>]),
+    ...['compact-window', 'ceiling-below-ask', 'floor-above-compact', 'decision-retention-failed', 'unseen-compaction'].map((event) => [event, 'warning', event, {}] as [string, string, string, Record<string, unknown>]),
     ['compact', 'error', 'compact-error', { decision: 'error', error: 'bad reading' }],
   ])('routes %s as %s without carrying tool bodies', (event, level, output, extra) => {
     const routed = future.pluginLogEvent?.({ event, ...extra as object, line: 'diagnostic', party: 'main', error: 'diagnostic failure', focus: 'private prompt', text: 'private frontier', query: 'private query', input: { body: 'private input' } });

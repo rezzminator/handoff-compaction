@@ -81,7 +81,7 @@ const pluginTs = files(PLUGIN, (p) => p.endsWith('.ts'));
 const sources = files(`${PLUGIN}/src`, (p) => p.endsWith('.ts'));
 const testNames = readdirSync(join(ROOT, 'tests')).map((name) => `tests/${name}`);
 // The new tree of § Layout: the old plugin and its tests leave in U7, so only the new suite is held to it.
-const NEW_TESTS = ['adapter', 'replay', 'layout', 'release-check', ...sources.map((f) => /([^/]+)\.ts$/.exec(f.path)![1])]
+const NEW_TESTS = ['adapter', 'replay', 'layout', 'release-check', 'model-switch-hook', 'not-running', ...sources.map((f) => /([^/]+)\.ts$/.exec(f.path)![1])]
   .map((stem) => `tests/${stem}.test.ts`)
   .concat(['tests/option-env.ts', 'tests/fakes/engine.ts', 'tests/fakes/replay-engine.ts'])
   .filter((path) => existsSync(join(ROOT, path)));

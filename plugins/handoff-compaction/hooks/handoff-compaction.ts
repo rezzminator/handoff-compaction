@@ -12,7 +12,7 @@ import { KeptCopies, splitAtCall } from '../src/kept';
 import { PLUGIN_VERSION, buildWake, forkWake, mechanicalWake, landedLine, recentFiles, type AgentRow, type Landing } from '../src/wake'; import { briefFiles, readBriefFiles } from '../src/brief-files'; import { copyRow, RAISE_TEXT, rowKey, WAKE_OPENING, wakeHead, wakeRow, type WakeCard } from '../src/wake-row';
 import { callItems, callKey, callResultRow, callRow, callTitles, withToggles, type CallMeasure } from '../src/call-row';
 import { planFrom, planRead, PLAN_ROWS, type WakePlan } from '../src/plan';
-import { askAborted, forwardAborted, IGNORED_CALL, ignoredCall, callWaits, decide, replyStep, installWarnings, turnEndDoor, readingTokens, knownTrigger } from '../src/decide';
+import { askAborted, forwardAborted, IGNORED_CALL, ignoredCall, callWaits, decide, replyStep, installWarnings, turnEndDoor, passedOverLine, readingTokens, knownTrigger } from '../src/decide';
 import { callCompacts, compactsFrom, contextSizeLine, DEFAULT_TOOL, k, noticeFor, nudgeLevel, resultPrompts, withPrompts } from '../src/nudge'; import { frontierTokens, oversized, replacedSave, rewriteApply, rewriteReceipt, rewriteWake } from '../src/frontier-rewrite'; import { oversizedLine, replacedSavedLine, replacedUnsavedLine, REWRITE_IGNORED } from '../src/frontier-rewrite-text';
 import { completeRequest, forkEndLine, forkIdle, forkPrompt, forkReply, forkRow, forkStartLine, forkTrailing, type ForkFailure, type ForkRowInput } from '../src/fork';
 import { heldShown, Parties, type Judging } from '../src/parties'; import { SUBAGENT_SUFFIX } from '../src/base-prompt';
@@ -21,9 +21,9 @@ import { unseenCompaction } from '../src/unseen';
 import { parseLookBack, boundaryArgv, boundaryLine, searchArgv, entryArgv, namesArgv, processOutput, parseEntries, toolNames, resultIds, searchResults, entryResult, manualTranscriptCall, lookBackNotice, findTranscriptArgv, firstFound, type LookBackResult } from '../src/look-back';
 import { DecisionWriteError, hookRow, sessionLogPath, runCwd, retentionArgv, DECISION_HOLD_ROWS, decisionFailure, endReport, SkipFold, sessionLogId, pluginLogEvent, decisionLine, pluginLogDiagnostic, decisionAppend, levelShown, outsideCause, type LogHost } from '../src/log';
 import { levelFlushDue, levelRow, LevelStall, onScreen, pluginLogDir, PluginLogQueue, requeueRows, type PluginLogIo, type PluginLogLevel, type PluginLogFields } from '../src/plugin-log';
-import { resolveOptions, subagentWindow, type OptionEnvironment, type ResolvedOptions, type SubagentWindow, readOptionVarInto } from '../src/options';
+import { resolveOptions, subagentWindow, type OptionEnvironment, type ResolvedOptions, type SubagentWindow, readOptionVarInto, sayRenamedOnce } from '../src/options';
 import { ModelWindows } from '../src/model-window';
-import { switchAnswered, switchAsk, switchCompacted, switchCompacts, switchFollow, switchFollowed, switchForkModel, switchMissed, switchPassed, switchPicked, switchOn, switchStep, switchUnrestored, switchIdentity, SWITCH_RESTORE_WAIT_MS, SWITCH_TRIAL, type ModelSwitch, type SwitchFollow, type SwitchOutcome, type SwitchTrial } from '../src/model-switch'; import { cacheAsk, cacheCompacts, cacheForced, cachePassed, cacheSetLine, type CacheTtl } from '../src/cache-ttl';
+import { switchAnswered, switchAsk, switchAtStake, switchCompacted, switchCompacts, switchFollow, switchFollowed, switchForkModel, switchMissed, switchPassed, switchPicked, switchOn, switchStep, switchUnrestored, switchIdentity, SWITCH_RESTORE_WAIT_MS, SWITCH_TRIAL, type ModelSwitch, type SwitchFollow, type SwitchOutcome, type SwitchTrial } from '../src/model-switch'; import { cacheAsk, cacheCompacts, cacheForced, cachePassed, cacheSetLine, type CacheTtl } from '../src/cache-ttl';
 import { TOOLS, toolsToRegister, ENSURE_TOOLS_TIMEOUT_MS, END_CORE_RESERVE_MS, PENDING_BEFORE_CONFIG, nextTry, holdPending, type ToolKind } from '../src/register';
 
 // Thin adapter: every decision lives in src/. Each hook catches its own failures, logs them with context and lets the compaction through.
@@ -45,7 +45,7 @@ type State = {
   toolNames: Partial<Record<ToolKind, string>>; // Each tool's full name once registered.
   configDir?: string; // The Claude config directory, where transcripts are found.
   sessionId?: Promise<string>; // Cached session id for the transcript lookup; no process runs.
-  restored: Map<PartyKey, Promise<void>>; // Parties whose kept prompts, skills and held frontier are put back this process, or being put back (restoreKept).
+  restored: Map<PartyKey, Promise<void>>; fresh: Set<PartyKey>; unsaid: Map<PartyKey, { text: string; row: Row }>; // `fresh`: sub-agents seen spawning, none resumed. `unsaid`: warnings held for switchUnswitched. `restored`: parties whose kept prompts, skills and held frontier are put back this process, or being put back (restoreKept).
   toolTries: Record<ToolKind, number>; toolDue: Record<ToolKind, number>; // How many times registering each tool was tried, and when ($.clock ms) each unregistered one is next tried (register.ts `nextTry`; 0 before any try).
   registering?: Promise<void>; // The registration in progress: hooks that need a tool wait on it, so none registers twice.
   toolsAbandoned?: boolean; // Registering the tools has not finished within ENSURE_TOOLS_TIMEOUT_MS: no hook waits on it until it settles, and a late finish still names the tools.
@@ -62,7 +62,7 @@ type State = {
   rowsDropped?: { rows: number; error: string }; // Rows the hold let go this session, and the failure that dropped the last of them: counted at session end.
   logPath?: Promise<string | undefined>;
   writing: Promise<void>;
-  parties: Parties; ledger: Ledger; sent: Set<number>; // sent: the ledger seqs a facts journal holds, written or read back (restart.ts)
+  mainAsks: number; parties: Parties; ledger: Ledger; sent: Set<number>; // mainAsks: how many times main's `session.compact` hook was called: unmoved by a compaction of main, Claude Code never asked this plugin; sent: the ledger seqs a facts journal holds, written or read back (restart.ts)
   inFlight: Map<string, { party: PartyKey; tool: string }>; // Skill and Agent calls running now, by tool_use_id: the party that made each, for skill attribution and a spawn's parent.
   pendingCommand?: string; submitted: Submitted[]; // The command main typed, until its first step: a skill it expands is main's; what the user submitted that has not entered main's conversation yet, oldest first (ledger.ts `enteredOf`), in memory alone.
   pendingSpawns: Set<string>; // agent.spawn calls running now: a skill loaded meanwhile is a preload of the one spawn.
@@ -311,7 +311,7 @@ function start(st: State, $: EngineInterface, signal?: AbortSignal): Promise<voi
     dbg(st, $, 'options', options);
     settleConfig(st, $);
     for (const { line, level, event } of early) say(st, $, line, level, { event, where: 'start', line });
-    for (const line of st.config.errors) say(st, $, line, 'error', { event: 'option-error', where: 'start', line }); for (const line of renamed) say(st, $, line, 'error', { event: 'option-renamed', where: 'start', line });
+    for (const line of st.config.errors) say(st, $, line, 'error', { event: 'option-error', where: 'start', line });
     if (st.ignoredOptions.length > 0) warnOnce(st, $, 'start', 'options-ignored', `handoff-compaction: options ${st.ignoredOptions.join(', ')} are not read; set HANDOFF_COMPACTION_* environment variables instead (docs/reference.md, Options); their values are not applied`, 'error');
     try {
       st.configDir = (await $.env.get('CLAUDE_CONFIG_DIR')) || (home ? `${home}/.claude` : undefined);
@@ -319,7 +319,7 @@ function start(st: State, $: EngineInterface, signal?: AbortSignal): Promise<voi
       say(st, $, `handoff-compaction: reading CLAUDE_CONFIG_DIR failed: ${message(error)}; look_back reads ~/.claude only`, 'warning', { event: 'config-dir-read-failed', where: 'start', error: message(error) });
       st.configDir = home ? `${home}/.claude` : undefined;
     }
-    const note = precomputeNotice(await precomputeOff(() => $.config.list(), (args) => $.config.set(args))); if (note.level === 'debug') dbg(st, $, note.key, { reason: note.line }); else if (note.level === 'info') say(st, $, note.line, 'info', { event: note.key, where: 'start' }, true); else warnOnce(st, $, 'start', note.key, note.line); record(st, $, { event: 'start', main: st.config.main, subagent: st.config.subagent, ceilingNative: st.config.ceilingNative, ignoreModels: st.config.ignoreModels, ignoreCeiling: st.config.ignoreCeiling, subagentCallCompacts: st.config.subagentCallCompacts });
+    await sayRenamed(st, $, renamed); const note = precomputeNotice(await precomputeOff(() => $.config.list(), (args) => $.config.set(args))); if (note.level === 'debug') dbg(st, $, note.key, { reason: note.line }); else if (note.level === 'info') say(st, $, note.line, 'info', { event: note.key, where: 'start' }, true); else warnOnce(st, $, 'start', note.key, note.line); record(st, $, { event: 'start', main: st.config.main, subagent: st.config.subagent, ceilingNative: st.config.ceilingNative, ignoreModels: st.config.ignoreModels, ignoreCeiling: st.config.ignoreCeiling, subagentCallCompacts: st.config.subagentCallCompacts });
   })().finally(() => settleConfig(st, $)), signal, 'starting the plugin'); // the first caller's work: a later hook's abort ends its wait
 }
 
@@ -477,7 +477,7 @@ function lookUpWindow(st: State, $: EngineInterface, e: TurnStepInput): void {
 async function conversationStartsOver(st: State, $: EngineInterface, reason: string): Promise<void> {
   st.parties = new Parties();
   st.ledger = markStart(newLedger(), await $.clock.now(), reason);
-  for (const held of [st.inFlight, st.pendingSpawns, st.installedSince, st.restored, st.unswitched, st.sent]) held.clear();
+  for (const held of [st.inFlight, st.pendingSpawns, st.installedSince, st.restored, st.unswitched, st.unsaid, st.sent]) held.clear();
   st.pendingCommand = undefined;
   Object.assign(st, { calls: new Map(), cards: new Map(), copies: new KeptCopies(), tablesRead: undefined }); // the new session's tables are its own
 }
@@ -531,9 +531,9 @@ async function passCompaction(st: State, $: EngineInterface, key: PartyKey, wher
 async function switchStepOf(st: State, $: EngineInterface, e: TurnStepInput, signal: AbortSignal): Promise<TurnStepInput> {
   const key = keyOf(e.agentId); if (typeof e.model !== 'string') return e;
   try { // a switch or follow kept across a restart applies from the party's first request, which waits for main's restore, bounded, until one request ran past the bound; a switch file write is never waited on
-    const kept = key === 'main' ? ['main' as const] : ['main' as const, key], settled = kept.every((k) => st.restored.get(k) === RESTORED); if (st.unswitched.size > 0 && !settled) return (switchUnswitched(st, $, key), e); // a sub-agent's own switch is restored from its own files, beside main's its follow reads; past the bound once: no later request waits, each noted, nothing said
+    const kept = key === 'main' || st.fresh.has(key) ? ['main' as const] : ['main' as const, key], settled = kept.every((k) => st.restored.get(k) === RESTORED); if (st.unswitched.size > 0 && !settled) return (switchUnswitched(st, $, key), e); // a sub-agent's own switch is restored from its own files, beside main's its follow reads, one seen spawning in this process having none; past the bound once: no later request waits, each noted, nothing said
     const unrestored = settled ? undefined : switchUnrestored(key, e.model, await bounded(Promise.all(kept.map((k) => restoreKept(st, $, k).catch((error: unknown) => say(st, $, `handoff-compaction: restoring what ${k} kept failed: ${message(error)}; its request goes on with what its files restored`, 'error', { event: 'restore-error', where: 'turn.step', party: k, error: message(error) })))), SWITCH_RESTORE_WAIT_MS, (ms, fn) => afterOrNever(st, $, ms, fn, "main's restore"), signal));
-    if (unrestored !== undefined) return (unrestored.line !== undefined && (say(st, $, `handoff-compaction: ${unrestored.line.text}`, 'warning', { ...unrestored.line.row, where: 'turn.step' }), switchUnswitched(st, $, key)), e);
+    if (unrestored !== undefined) return (unrestored.line !== undefined && (dbg(st, $, 'restore-past-bound', { party: key }), st.unsaid.set(key, unrestored.line), switchUnswitched(st, $, key)), e);
     const own = key === 'main' ? undefined : st.parties.get(key).held?.modelSwitch, out = switchStep(st.parties.get('main').held?.modelSwitch, e.model, key === 'main' ? undefined : e.agentId, own); void guard(st, $, 'model switch', () => switchApply(st, $, out, 'turn.step', key)); // a sub-agent's outcome is its own switch's: a follow alone moves nothing
     return out.model === e.model ? e : { ...e, model: out.model };
   } catch (error) {
@@ -541,8 +541,8 @@ async function switchStepOf(st: State, $: EngineInterface, e: TurnStepInput, sig
     return e;
   }
 }
-/** A party's request went out unswitched past the restore's bound: noted; the first note waits for main's restore to land (failed too, its error said by the wait's own catch), then model-switch.ts `switchMissed` keeps every noted party on the model it went out on, in main's switch and, once its own restore lands, in each sub-agent's own. A restore a new conversation cleared marks nothing: main's is not RESTORED then, or the set is empty. */
-const switchUnswitched = (st: State, $: EngineInterface, key: PartyKey): void => void (st.unswitched.size === 0 && restoreKept(st, $, 'main').catch(() => undefined).then(() => { if (st.restored.get('main') !== RESTORED || st.unswitched.size === 0) return; const parties = [...st.unswitched]; st.unswitched.clear(); for (const p of parties) if (p !== 'main') void restoreKept(st, $, p).catch(() => undefined).then(() => st.restored.get(p) === RESTORED ? switchDecide(st, $, 'turn.step', (held) => switchMissed(held, [p], p), p) : undefined); return switchDecide(st, $, 'turn.step', (held) => switchMissed(held, parties)); }), st.unswitched.add(key));
+/** A party's request went out unswitched past the restore's bound: noted; the first note waits for main's restore to land (failed too, its error said by the wait's own catch), then model-switch.ts `switchMissed` keeps every noted party on the model it went out on, in main's switch and, once its own restore lands, in each sub-agent's own. Each held warning (`st.unsaid`) is said then, ahead of that, only when a switch or follow turned out to exist (`switchAtStake`). A restore a new conversation cleared marks nothing: main's is not RESTORED then, or the set is empty. */
+const switchUnswitched = (st: State, $: EngineInterface, key: PartyKey): void => void (st.unswitched.size === 0 && restoreKept(st, $, 'main').catch(() => undefined).then(() => { if (st.restored.get('main') !== RESTORED || st.unswitched.size === 0) return; const parties = [...st.unswitched], held = st.parties.get('main').held?.modelSwitch; st.unswitched.clear(); for (const p of parties) { const line = st.unsaid.get(p); st.unsaid.delete(p); const tell = (own?: ModelSwitch): void => void (line !== undefined && switchAtStake(held, p, own) && say(st, $, `handoff-compaction: ${line.text}`, 'warning', { ...line.row, where: 'turn.step' })); if (p === 'main') tell(); else void restoreKept(st, $, p).catch(() => undefined).then(() => { tell(st.parties.get(p).held?.modelSwitch); return st.restored.get(p) === RESTORED ? switchDecide(st, $, 'turn.step', (own) => switchMissed(own, [p], p), p) : undefined; }); } return switchDecide(st, $, 'turn.step', (now) => switchMissed(now, parties)); }), st.unswitched.add(key));
 
 async function switchTry($: EngineInterface, model: string): Promise<SwitchTrial> {
   const t0 = await $.clock.now(), r = await Promise.resolve().then(() => $.model.complete({ model, ...SWITCH_TRIAL })).then((result) => ({ result }), (error: unknown) => ({ rejected: message(error) }));
@@ -816,13 +816,13 @@ async function turnEnds(st: State, $: EngineInterface, e: TurnCompleteInput): Pr
   const key = keyOf(e.agentId);
   if (st.parties.takeReply(key) !== undefined) record(st, $, { event: 'reply-dropped', party: key, reason: e.reason });
   if (key !== 'main') return land(st, $, key, st.parties.takeLanding(key));
-  const party = st.parties.get('main');
-  const door = turnEndDoor({ main: true, reason: e.reason, stored: party.stored?.compacts === true });
-  dbg(st, $, 'turn-end', { party: 'main', reason: e.reason, ...door });
+  const party = st.parties.get('main'), tried = party.stored, asks = st.mainAsks;
+  const door = turnEndDoor({ main: true, reason: e.reason, stored: tried?.compacts === true, passedOver: tried?.passedOver === true }); dbg(st, $, 'turn-end', { party: 'main', reason: e.reason, ...door });
   if (door.compact) {
     try {
       const out = await $.session.compact();
       if (out.skip !== undefined) say(st, $, `handoff-compaction: main's frontier did not install at turn end: ${out.skip}. It stays stored for the next turn end or ask.`, 'warning', { event: 'turn-end-skipped', where: 'turnEnds', party: 'main', skip: out.skip });
+      else if (st.parties.passedOver('main', tried)) say(st, $, passedOverLine(st.mainAsks !== asks), 'warning', { event: 'turn-end-passed-over', where: 'turnEnds', party: 'main', asked: st.mainAsks !== asks }); // an install takes the stored frontier: one still there means Claude Code's own summary ran
     } catch (error) {
       say(st, $, `handoff-compaction: main's frontier did not install at turn end: ${message(error)}. It stays stored for the next turn end or ask.`, outsideCause(message(error)) ? 'info' : 'error', { event: 'turn-end-rejected', where: 'turnEnds', party: 'main', error: message(error) });
     }
@@ -914,9 +914,9 @@ async function restoreHeld(st: State, $: EngineInterface, party: PartyKey, id: s
   for (const p of unsaved) say(st, $, `handoff-compaction: moving ${files.root} to the new layout could not write or remove ${p.file}: ${p.error}; the earlier files stay readable and the move is tried again`, 'error', { event: 'layout-move-failed', where: 'restoreHeld', party, file: p.file, error: p.error });
   Object.assign(state, { files, held });
 }
-
 /** A sub-agent's part of the base prompt (base-prompt.ts), waiting for its first request: a refusal is an error, said by its caller. */
 async function tellSubagent($: EngineInterface, agentId: string): Promise<void> { const r = await $.session.append({ agentId, message: { type: 'user', content: [{ type: 'text', text: SUBAGENT_SUFFIX }] } }); if (r.deny !== undefined) throw new Error(r.deny); }
+/** `sayRenamedOnce` (options.ts) on this seat: its said mark in `$.state`, a warning alone on screen. */ const sayRenamed = (st: State, $: EngineInterface, names: readonly string[]): Promise<void> => sayRenamedOnce(names, { said: async () => { const ref = { plugin: 'handoff-compaction', key: 'renamedSaid', id: await (st.sessionId ??= $.session.id()) } as const; return (await $.state.get(ref)).value === true || (await $.state.set(ref, true), false); }, settings: async () => (st.configDir === undefined ? undefined : $.fs.read(`${st.configDir}/settings.json`)), failed: (key, error) => dbg(st, $, key, { error: message(error) }), say: (line, stale) => say(st, $, line, stale ? 'info' : 'warning', { event: 'option-renamed', where: 'start' }, !stale) });
 /** The plugin's file seam (disk.ts `Fs`): the API's read, write, exists, rename, remove and stat's mtime, nothing else. */
 function fsOf($: EngineInterface): Fs { return { read: (path) => $.fs.read(path), write: (path, text) => $.fs.write(path, text), exists: (path) => $.fs.exists(path), rename: (from, to) => $.fs.rename(from, to), remove: (path) => $.fs.remove(path), mtime: async (path) => (await $.fs.stat(path)).mtimeMs }; }
 
@@ -952,7 +952,7 @@ async function noteSpawn(st: State, $: EngineInterface, e: AgentSpawnInput, r: A
   const id = r?.agentId;
   if (typeof id !== 'string' || id === '') return;
   const followed = (f: SwitchFollow | undefined): void => void (f !== undefined && switchDecide(st, $, 'agent.spawn', (held) => switchFollowed(held, id, f, e.parentAgentId))); if (follow instanceof Promise) void follow.then(followed); else followed(follow); // before its first request: the spawn resolves its model, so its loop starts after this hook; a follow taken as main's restore lands is held before a request that waited for that restore goes on
-  const key: PartyKey = `agent:${id}`;
+  const key: PartyKey = `agent:${id}`; if (e.resume === undefined) st.fresh.add(key); // a fresh one has nothing of its own on disk to wait for (switchStepOf)
   const fact = e.resume !== undefined ? (e.prompt === '' ? undefined : { kind: 'received' as const, party: key, at: await $.clock.now(), origin: 'resume', text: e.prompt }) : { kind: 'brief' as const, party: key, at: await $.clock.now(), text: e.prompt, description: e.description, subagentType: e.subagentType, spawnedBy: st.inFlight.get(e.tool_use_id)?.party ?? 'unknown' };
   st.ledger = resolveSpawn(fact === undefined ? st.ledger : addEntry(e.resume !== undefined ? dropRunStart(st.ledger, key, e.prompt) : st.ledger, fact), e.tool_use_id, id);
   st.knownAgents.set(id, e.subagentType); if (e.resume === undefined) st.untold.add(id); // a resumed one was told at its first run
@@ -1006,11 +1006,11 @@ export const register: Register = (on: On, options: PluginOptions) => {
     config: resolveOptions(),
     ignoredOptions: options !== null && typeof options === 'object' ? Object.keys(options) : [],
     pluginRows: [], pluginInitialized: false, pluginWriting: Promise.resolve(), pluginFailing: false,
-    toolNames: {}, toolTries: { handoff_compaction: 0, look_back: 0 }, toolDue: { handoff_compaction: 0, look_back: 0 }, pendingLost: 0,
+    toolNames: {}, toolTries: { handoff_compaction: 0, look_back: 0 }, toolDue: { handoff_compaction: 0, look_back: 0 }, pendingLost: 0, mainAsks: 0,
     warned: new Set(), logFailures: new Set(),
     pending: [], rowsWriting: 0, levelRowsWriting: 0, levelLinks: 0, levelBatched: 0, levelStall: new LevelStall(), skips: new SkipFold(), levelSkips: new SkipFold(), writing: Promise.resolve(),
     parties: new Parties(), ledger: newLedger(), sent: new Set(), restored: new Map(),
-    inFlight: new Map(), submitted: [], pendingSpawns: new Set(), knownAgents: new Map(), untold: new Set(), unswitched: new Set(), installedSince: new Set(), opened: new Set(), calls: new Map(), cards: new Map(), copies: new KeptCopies(), windows: new ModelWindows(),
+    inFlight: new Map(), submitted: [], pendingSpawns: new Set(), knownAgents: new Map(), untold: new Set(), fresh: new Set(), unsaid: new Map(), unswitched: new Set(), installedSince: new Set(), opened: new Set(), calls: new Map(), cards: new Map(), copies: new KeptCopies(), windows: new ModelWindows(),
   };
 
   on('session.start', async ($, e, next) => {
@@ -1042,7 +1042,7 @@ export const register: Register = (on: On, options: PluginOptions) => {
 
   on('session.compact', async ($, e, next) => {
     const key = keyOf(e.agentId);
-    dbg(st, $, 'hook', hookRow('session.compact', e));
+    dbg(st, $, 'hook', hookRow('session.compact', e)); if (key === 'main') st.mainAsks++;
     try {
       return await compactAsk(st, $, e, key, () => next(e), next.signal);
     } catch (error) {
@@ -1106,10 +1106,10 @@ export const register: Register = (on: On, options: PluginOptions) => {
     return r;
   });
 
-  on('classic.Stop', async ($, e, next) => {
-    await guard(st, $, 'classic.Stop', () => noteShells(st, $, e as Record<string, unknown>), e);
-    return next(e);
-  });
+  // hooks/not-running.sh, the settings hook of a session start, says the plugin is not running unless it reads this chat's id here; it runs beneath `next`, so the mark is set first, or its failure said.
+  on('classic.SessionStart', async ($, e, next) => { const failure = await Promise.resolve().then(() => $.env.set('HANDOFF_PLUGIN_RUNNING_IN', e.session_id)).then((r) => r?.deny, (error: unknown) => message(error)); if (failure !== undefined) say(st, $, `handoff-compaction: marking this chat as running failed: ${failure}; its start may say the plugin is not running, though it is`, 'error', { event: 'hook-error', where: 'classic.SessionStart', error: failure }); return next(e); });
+
+  on('classic.Stop', async ($, e, next) => (await guard(st, $, 'classic.Stop', () => noteShells(st, $, e as Record<string, unknown>), e), next(e)));
 
   on('classic.SubagentStop', async ($, e, next) => {
     await guard(st, $, 'classic.SubagentStop', () => (land(st, $, keyOf(e.agent_id), st.parties.takeLanding(keyOf(e.agent_id))), noteShells(st, $, e as Record<string, unknown>, typeof e.agent_id === 'string' ? e.agent_id : undefined)), e);

@@ -1,3 +1,4 @@
+import { absent } from './disk';
 import { pluginLogDir } from './plugin-log';
 
 /** A context size: a token count, or a percentage of the party's max context. */
@@ -177,9 +178,44 @@ export function renamedFromVar(name: string): string {
   return name.replace(/^HANDOFF_COMPACTION_/, 'FORWARD_COMPACTION_');
 }
 
+/** What is said of a value read under `old`, its former name: rename it, or (`stale`: the settings no longer set it) reopen the chat. */
+function renamedLine(old: string, stale: boolean): string {
+  const name = old.replace(/^FORWARD_COMPACTION_/, 'HANDOFF_COMPACTION_'), said = `handoff-compaction: ${old} is forward-compaction's name for ${name}`;
+  if (stale) return `${said}; the value is used. The user settings.json no longer sets it: reopening this chat clears this, unless a shell or a project or managed setting still does`;
+  return `${said}: the plugin was renamed handoff-compaction; the value is used, but rename the variable to ${name} where you set it (settings.json env, or pfm.config.json claude.env, then pfm install)`;
+}
+
+/** Which of `names` the `env` of this `settings.json` text still sets. Throws for a text that is no JSON. */
+function namesSet(settings: string, names: readonly string[]): string[] {
+  const env = (JSON.parse(settings) as { env?: Record<string, unknown> } | null)?.env ?? {};
+  return names.filter((name) => Object.hasOwn(env, name));
+}
+
+/** What `sayRenamedOnce` reaches: `said` marks and answers whether this session already said it; `settings` is the seat's `settings.json`, undefined with no config directory. */
+export type RenamedSeam = { said: () => Promise<boolean>; settings: () => Promise<string | undefined>; failed: (key: string, error: unknown) => void; say: (line: string, stale: boolean) => void };
+
+/** Variables read under their former names, said once a session: stale (info) only when the settings no longer set the name; settings that cannot be read warn. */
+export async function sayRenamedOnce(names: readonly string[], seam: RenamedSeam): Promise<void> {
+  if (names.length === 0) return;
+  try {
+    if (await seam.said()) return;
+  } catch (error) {
+    seam.failed('renamed-said-unkept', error); // said again after a reload: better than not at all
+  }
+  let set = names;
+  try {
+    const text = await seam.settings();
+    if (text !== undefined) set = namesSet(text, names);
+  } catch (error) {
+    if (absent(error)) set = [];
+    else seam.failed('settings-unreadable', error);
+  }
+  for (const name of names) seam.say(renamedLine(name, !set.includes(name)), !set.includes(name));
+}
+
 /**
  * One option variable, read through the adapter's own getter into `env`: its value when set, and for a read that failed the line naming it, the option then at its default.
- * Unset, the old name's getter (`getRenamedFrom`, reading `renamedFromVar(name)`) supplies it, honoured, and `env.renamed` gets the line telling the user to rename it.
+ * Unset, the old name's getter (`getRenamedFrom`, reading `renamedFromVar(name)`) supplies it, honoured, and `env.renamed` gets the old name, which `sayRenamedOnce` says.
  */
 export async function readOptionVarInto(env: { vars: Record<string, string>; readErrors: string[]; renamed?: string[] }, name: string, get: () => Promise<string | undefined>, getRenamedFrom?: () => Promise<string | undefined>): Promise<void> {
   let reading = name;
@@ -188,7 +224,7 @@ export async function readOptionVarInto(env: { vars: Record<string, string>; rea
     if (value === undefined && getRenamedFrom !== undefined) {
       reading = renamedFromVar(name);
       value = await getRenamedFrom();
-      if (value !== undefined) (env.renamed ??= []).push(`handoff-compaction: ${reading} is forward-compaction's name for ${name}: the plugin was renamed handoff-compaction; the value is used, but rename the variable to ${name} where you set it (settings.json env, or pfm.config.json claude.env, then pfm install)`);
+      if (value !== undefined) (env.renamed ??= []).push(reading);
     }
     if (value !== undefined) env.vars[name] = value;
   } catch (error) {

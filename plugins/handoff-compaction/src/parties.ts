@@ -28,6 +28,8 @@ export type StoredFrontier = {
   compacts: boolean;
   /** The call ended at a broken field or left the frontier without its goals or next (decide.ts `callWaits`): one automatic ask is held before it installs (decide.ts `decide`), and `waited` ends the wait. */
   waits?: boolean;
+  /** Main's turn end compacted for it and Claude Code's own summary ran without this plugin (`Parties.passedOver`): no later turn end tries it again (decide.ts `turnEndDoor`), an ask still installs it. */
+  passedOver?: true;
   /** The loaded, unpinned skills and commands the call's keep_skills named (carry.ts `keepOutcome`): the wake that installs this frontier carries them whole; absent when it named none, and a later call's store replaces it. */
   keepSkills?: string[];
 };
@@ -247,6 +249,14 @@ export class Parties {
     state.stored = { ...frontier, seq: ++this.seq };
     if (frontier.at !== undefined) (state.frontierAt = frontier.at), (state.promptsShownAt = undefined);
     return replaced;
+  }
+
+  /** Whether a compaction that ran for `tried`, the frontier stored for the party before it, left it stored: marked then, so no turn end compacts for it again. */
+  passedOver(key: string, tried: StoredFrontier | undefined): boolean {
+    const state = this.states.get(key);
+    if (state?.stored === undefined || state.stored !== tried) return false;
+    state.stored = { ...tried, passedOver: true }; // a new object: `state.json` is written when the one last kept differs (disk.ts `keep`)
+    return true;
   }
 
   /** The one ask held for the party's stored call that waits (`StoredFrontier.waits`) has passed: the next ask installs it. A party never seen gains no state. */

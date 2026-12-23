@@ -54,6 +54,7 @@ state-retention-failed|WARN|make ~/.local/state/handoff-compaction writable
 store-error|FAIL|read the named cause; the frontier was not stored
 tool-register-failed|WARN|reload the plugin (/reload-plugins) or restart the session
 tools-register-failed|WARN|reload the plugin (/reload-plugins) or restart the session
+turn-end-passed-over|WARN|Claude Code keeps this plugin out of compaction: on a Team or Enterprise account or with managed settings, ask the administrator about prependPlugins
 turn-end-rejected|WARN|
 turn-end-skipped|WARN|
 unseen-compaction|WARN|

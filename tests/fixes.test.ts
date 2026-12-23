@@ -219,6 +219,42 @@ describe('L7: a rejected turn-end install is an error unless a turn in flight re
   });
 });
 
+describe('a turn-end compaction Claude Code ran without installing the frontier', () => {
+  const call = (f: Fake, id = 'tu-h') => f.dispatch('tool.call', { tool: FORWARD, tool_use_id: id, ...SECTIONS }, async () => ({ result: 'not ours' }));
+  const ask = async (f: Fake, trigger: string, signal?: AbortSignal) => f.dispatch('session.compact', { trigger, messages: [{ role: 'user', text: 'go', toolUses: [], handle: 'h0' }] }, async () => ({ messages: [] }), signal);
+  const installed = (wake: { messages?: { text: string }[] }) => (wake.messages ?? []).filter((m) => m.text.includes('## Goals\n[1] Fix the audit.')).length;
+  const passedOver = (cause: string) => `Claude Code ran its own summary at main's turn end and did not install its frontier: ${cause}. The frontier stays held for Claude Code's next compaction ask; no later turn end compacts for it again.`;
+
+  it.each<[string, (f: Fake) => Promise<unknown>, string]>([
+    ['never asked the plugin', async () => ({ messages: [] }), 'it never asked this plugin, as on a Team or Enterprise account or a machine with managed settings, where its built-in cc-plugin-sec-default keeps personal plugins out of compaction'],
+    ["went on without the plugin's aborted hook", async (f) => { await ask(f, 'plugin', AbortSignal.abort()); return { messages: [] }; }, "this plugin's hook was aborted while it answered"],
+  ])('is tried once for each compacting call where it %s, says why, and the frontier installs at the next ask', async (_name, native, cause) => {
+    const held: { f?: Fake } = {}, f = held.f = await begin({ compact: () => native(held.f!) });
+    await step(f, 40_000);
+    await call(f);
+    for (let turn = 0; turn < 3; turn++) await turnEnd(f);
+    expect(f.compactCalls).toEqual([[]]);
+    await call(f, 'tu-2');
+    for (let turn = 0; turn < 2; turn++) await turnEnd(f);
+    expect(f.compactCalls).toEqual([[], []]);
+    expect(installed(await ask(f, 'auto'))).toBe(1);
+    expect((await levels(f, 'warnings.jsonl')).filter((r) => r.event === 'turn-end-passed-over').map((r) => r.msg)).toEqual([passedOver(cause), passedOver(cause)]);
+  });
+
+  it('is not tried again by a restarted process, which still holds the frontier for the next ask', async () => {
+    const files = {}, before = await begin({ files });
+    await step(before, 40_000);
+    await call(before);
+    await turnEnd(before);
+    expect(before.compactCalls).toEqual([[]]);
+    const after = await begin({ files, home: before.home });
+    await step(after, 40_000);
+    await turnEnd(after);
+    expect(after.compactCalls).toEqual([]);
+    expect(installed(await ask(after, 'auto'))).toBe(1);
+  });
+});
+
 describe('a turn-end install marks only the turn it ends', () => {
   it("installs the next turn's frontier at that turn's end", async () => {
     const call = (id: string) => [{ role: 'assistant', text: '', toolUses: [{ tool_use_id: id, tool: FORWARD, input: SECTIONS }], handle: `${id}-1` }, { role: 'user', text: '', toolUses: [], toolResults: [{ tool_use_id: id, text: 'Frontier stored' }], handle: `${id}-2` }];

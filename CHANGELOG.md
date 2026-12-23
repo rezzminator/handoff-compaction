@@ -18,7 +18,13 @@ Every release of handoff-compaction, named sub-agent-compact before 1.0.0. Versi
 
 - **`places`.** A map of where things are, `{"what you looked for": "path:line name"}`, kept per chat and sub-agent across every compaction and shown in each wake; `null` removes a key.
 - **Each chat offered the tool is told what handoff-compaction is before its first message.** `handoff_compaction`'s description is a short base prompt, and a sub-agent reads one more note on what becomes of its brief. The rules that always hold (keeping the frontier clean, what goes in storage, how to read a wake) moved there from the nudges and wakes, so the main chat's first nudge is about half as long.
+- **A chat the plugin is not running in says so at its start.** Where Claude Code does not load the plugin's hooks module (a Claude Code too old for it, or its rollout switch saved off), nothing nudged or held the chat and, with `CLAUDE_CODE_AUTO_COMPACT_WINDOW` at `100000`, Claude Code's own summary compacted it early with no word from the plugin (#41). A settings hook now names it, with what to do, in a chat whose plugin Claude Code keeps out of compaction too.
+- **A warning when main's fixed context leaves a compaction nothing to free.** A system prompt, tools, memory files and listings at or above the point main is compacted at are named once in `warnings.jsonl` at session start.
 - **`[Context-size: N%]`** ends a tool result at each new whole percent of the max context, from the point where a call compacts.
+
+### Fixed
+
+- **A frontier the main chat's turn end could not install no longer compacts the chat again at every later turn end.** On a Team or Enterprise account, or a machine with managed settings, Claude Code's built-in `cc-plugin-sec-default` passes personal plugins over at compaction, so the turn-end install ran Claude Code's own summary, the frontier stayed stored, and each later turn ended in another summary (#41). Each call that compacts now gets one try: a summary that ran instead is one warning naming the cause (`turn-end-passed-over`), and the frontier stays held for Claude Code's next compaction ask.
 
 ## [4.0.0] — 2026-12-22
 

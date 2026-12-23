@@ -1,5 +1,6 @@
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from 'node:fs';
+import { until } from './fakes/until.ts';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -66,9 +67,11 @@ describe('the plugin as loaded', () => {
   });
 
   // A minimal `$`: tools register under the plugin's server name; processes really run, so look_back's shell protocol is exercised.
-  function load(env: Record<string, string> = {}) {
-    const home = mkdtempSync(join(tmpdir(), 'fc-register-'));
-    dirs.push(home);
+  function load(env: Record<string, string> = {}, kept: { home?: string; state?: Map<string, unknown>; read?: (path: string) => Promise<string> } = {}) {
+    const home = kept.home ?? mkdtempSync(join(tmpdir(), 'fc-register-'));
+    if (kept.home === undefined) dirs.push(home);
+    const state = kept.state ?? new Map<string, unknown>();
+    const read = kept.read ?? (async (path: string) => { try { return readFileSync(path, 'utf8'); } catch (error) { throw new Error(`$.fs.read(${path}) failed: ${(error as { code?: string }).code}`); } });
     const screen: string[] = [];
     const registered: { name: string; description: string; inputSchema: unknown; isDeferred?: boolean }[] = [];
     const hooks = new Map<string, (...args: any[]) => any>();
@@ -76,7 +79,8 @@ describe('the plugin as loaded', () => {
     const $ = {
       session: { id: async () => 'session-1', cwd: async () => home, usage: async () => ({ context: { tokens: 0, window: 200_000 } }) },
       env: { get: async (name: string) => vars[name] },
-      fs: {},
+      fs: { read },
+      state: { get: async (ref: { key: string; id?: string }) => ({ value: state.get(`${ref.key}/${ref.id}`) }), set: async (ref: { key: string; id?: string }, value: unknown) => (state.set(`${ref.key}/${ref.id}`, value), { isSet: true, version: 1 }) },
       process: {
         run: async (argv: string[], init?: { stdin?: string; cwd?: string }) => {
           const out = spawnSync(argv[0]!, argv.slice(1), { input: init?.stdin, cwd: init?.cwd, encoding: 'utf8' });
@@ -148,13 +152,31 @@ describe('the plugin as loaded', () => {
     expect(rows.map((row) => row.event)).toEqual(expect.arrayContaining(['start', 'tool-registered']));
   });
 
-  it('honours a variable under its forward-compaction name and tells the user on the screen to rename it', async () => {
-    const { home, screen, dispatch } = load({ FORWARD_COMPACTION_MAIN_CEILING: '50%' });
-    await dispatch('session.start', { reason: 'startup' });
-    await dispatch('session.end', { reason: 'other' });
-    const rows = readFileSync(join(home, '.local/state/handoff-compaction/logs/decisions/session-1.jsonl'), 'utf8').trim().split('\n').map((row) => JSON.parse(row));
-    expect(rows.find((row) => row.event === 'start')?.main.ceiling).toEqual({ percent: 50 });
-    expect(screen).toContain("FORWARD_COMPACTION_MAIN_CEILING is forward-compaction's name for HANDOFF_COMPACTION_MAIN_CEILING: the plugin was renamed handoff-compaction; the value is used, but rename the variable to HANDOFF_COMPACTION_MAIN_CEILING where you set it (settings.json env, or pfm.config.json claude.env, then pfm install)");
+  const OLD = 'FORWARD_COMPACTION_MAIN_CEILING', NEW = 'HANDOFF_COMPACTION_MAIN_CEILING';
+  const rename = `handoff-compaction: ${OLD} is forward-compaction's name for ${NEW}: the plugin was renamed handoff-compaction; the value is used, but rename the variable to ${NEW} where you set it (settings.json env, or pfm.config.json claude.env, then pfm install)`;
+  const reopen = `handoff-compaction: ${OLD} is forward-compaction's name for ${NEW}; the value is used. The user settings.json no longer sets it: reopening this chat clears this, unless a shell or a project or managed setting still does`;
+  it.each<[string, string | undefined, string | undefined, 'warnings' | 'info', string]>([
+    ['the settings still set the old name', JSON.stringify({ env: { [OLD]: '50%' } }), undefined, 'warnings', rename],
+    ['the settings set the new one', JSON.stringify({ env: { [NEW]: '50%' } }), undefined, 'info', reopen],
+    ['there is no settings file', undefined, undefined, 'info', reopen],
+    ['the settings file does not parse', '{broken', undefined, 'warnings', rename],
+    ['the settings file cannot be read', undefined, 'EACCES', 'warnings', rename],
+  ])('honours a variable under its forward-compaction name and says so once a session: %s', async (_name, settings, unreadable, file, line) => {
+    const state = new Map<string, unknown>(), read = unreadable === undefined ? undefined : async (path: string) => { throw new Error(`$.fs.read(${path}) failed: ${path.endsWith('/settings.json') ? unreadable : 'ENOENT'}`); };
+    const first = load({ [OLD]: '50%' }, { state, read });
+    if (settings !== undefined) (mkdirSync(join(first.home, '.claude'), { recursive: true }), writeFileSync(join(first.home, '.claude', 'settings.json'), settings));
+    await first.dispatch('session.start', { reason: 'startup' });
+    await first.dispatch('session.end', { reason: 'other' });
+    const reloaded = load({ [OLD]: '50%' }, { home: first.home, state, read });
+    await reloaded.dispatch('session.start', { reason: 'startup' });
+    await reloaded.dispatch('session.end', { reason: 'other' });
+    const logs = join(first.home, '.local/state/handoff-compaction/logs');
+    const rows = (name: string): Record<string, any>[] => (existsSync(join(logs, name)) ? readFileSync(join(logs, name), 'utf8').trim().split('\n').map((row) => JSON.parse(row)) : []);
+    const said = (): string[][] => ['errors', 'warnings', 'info'].flatMap((level) => rows(`${level}.jsonl`).filter((row) => row.event === 'option-renamed').map((row) => [level, row.msg]));
+    await until(() => said().length > 0);
+    expect(said()).toEqual([[file, line.replace('handoff-compaction: ', '')]]);
+    expect(rows('decisions/session-1.jsonl').find((row) => row.event === 'start')?.main.ceiling).toEqual({ percent: 50 });
+    expect([...first.screen, ...reloaded.screen].filter((shown) => shown.includes(OLD))).toEqual(file === 'warnings' ? [line.replace('handoff-compaction: ', '')] : []);
   });
 
   it('names an invalid option on the screen, without the plugin name Claude Code already prints', async () => {

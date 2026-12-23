@@ -136,11 +136,11 @@ The plugin writes its logs to `~/.local/state/handoff-compaction/logs/`, or to `
 - `errors.jsonl`, `warnings.jsonl`, `info.jsonl`, and `debug.jsonl` while `HANDOFF_COMPACTION_DEBUG` is on.
 - `issues.md`: notes a model appends when the plugin gave it trouble.
 
-Only errors reach the screen, besides the one line a model switch says when it begins, ends or refuses a name. Logs never hold handoff or transcript text, and the log files rotate on their own; [State on disk](./spec.md#state-on-disk) has the sizes and retention.
+Only errors reach the screen, besides the one line a model switch says when it begins, ends or refuses a name, a variable read under its former name, and the line a chat the plugin is not running in says at its start. Logs never hold handoff or transcript text, and the log files rotate on their own; [State on disk](./spec.md#state-on-disk) has the sizes and retention.
 
 ## Install notes
 
-**Why the lower window?** A plugin can hold back a compaction Claude Code asks for, but it cannot make Claude Code ask sooner. At `100000` Claude Code asks from about 63k tokens, so a sub-agent's handoff installs soon after it is written; the main chat's installs at the end of its turn either way. The plugin holds every ask until a handoff is ready or the ceiling is reached, so the lower window never compacts you early.
+**Why the lower window?** A plugin can hold back a compaction Claude Code asks for, but it cannot make Claude Code ask sooner. At `100000` Claude Code asks from about 63k tokens, so a sub-agent's handoff installs soon after it is written; the main chat's installs at the end of its turn either way. The plugin holds every ask until a handoff is ready or the ceiling is reached, so the lower window never compacts you early where the plugin can install ([where it cannot](#limits)).
 
 On its first session it turns on Claude Code's auto-update for the marketplace it was installed from (and sets `FORCE_AUTOUPDATE_PLUGINS=1` when Claude Code's own updater is off); turn it off in `/plugin` → Marketplaces.
 
@@ -152,8 +152,8 @@ This plugin was called forward-compaction. What moves over by itself:
 
 - **Installed from the professor marketplace:** the `forward-compaction` entry is now a shim. At the next session start it installs `handoff-compaction@professor` at the scope it was installed at, uninstalls itself and tells you to run `/reload-plugins`. A step that fails is shown at every session start with the commands to run by hand.
 - **Folders:** at load the plugin moves `~/.local/state/forward-compaction`, and `$PLUGIN_LOG_DIR/forward-compaction` when that variable is set, into its own. Where both exist, files it lacks move in, logs are joined old lines first and its own newer files stay.
-- **Variables:** a `FORWARD_COMPACTION_*` variable is still read while its `HANDOFF_COMPACTION_*` name is unset, and every session start shows an error naming it until you rename it.
-- **pfm users:** `pfm install` does all of the above, renames the plugin and variables in `pfm.config.json` (keeping a backup), and `pfm doctor` warns of anything left.
+- **Variables:** a `FORWARD_COMPACTION_*` variable is still read while its `HANDOFF_COMPACTION_*` name is unset. Once a session it is named: a warning on screen while your `settings.json` `env` still sets it; a log row alone once it does not, as reopening the chat then clears it.
+- **pfm users:** `pfm install` does all of the above (the old plugin stays until the new one is installed and enabled), renames the plugin and variables in `pfm.config.json` (keeping a backup), and `pfm doctor` warns of anything left.
 
 ## Install count
 
@@ -178,7 +178,8 @@ and not retried until the next session start.
 - **Your own `/compact` runs Claude Code's summary.** A pending handoff does not install, and the screen says so; its lists stay for the next one.
 - **A quit before the install keeps the handoff and the install.** The lists, the recorded facts and the pending install stay on disk: a restarted chat keeps every number, and its next compaction installs the handoff.
 - **A sub-agent's window is asked online.** For a sub-agent on another model than the main chat, the plugin asks Anthropic's Models API for that model's context window, once per model in a session, with the session's own login. Where it gets no answer (no Anthropic login, as with a third-party provider; `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`; no network), the sub-agent is measured against 200k and `warnings.jsonl` says why; `HANDOFF_COMPACTION_SUBAGENT_MAX_CONTEXT` sets the figure instead, and then nothing is asked. Set it to `200k` with `CLAUDE_CODE_DISABLE_1M_CONTEXT`, since the API states a model's own window.
-- **Function hooks are early access** and may change between Claude Code releases.
+- **A Team or Enterprise account, or a machine with managed settings, can keep the plugin out of compaction.** Claude Code then seats its built-in `cc-plugin-sec-default` in front of the plugins a person installs, and compaction never reaches this one: it still asks for a handoff and stores it, but Claude Code's own summary runs instead of the install. The chat says so at its start, and a handoff that did not install at the end of its turn is a `turn-end-passed-over` warning in `warnings.jsonl`, tried once and then held. Only the managed settings' `prependPlugins` decides this: with that list set and `cc-plugin-sec-default@builtin` not in it (`[]`), the plugin installs as everywhere else, and personal plugins also get past the other guards that built-in keeps, so it is the administrator's call. Until then, take `CLAUDE_CODE_AUTO_COMPACT_WINDOW` out.
+- **Function hooks are early access** and may change between Claude Code releases. Where Claude Code does not load them, the plugin does nothing: no nudge, no hold, no handoff, and with `CLAUDE_CODE_AUTO_COMPACT_WINDOW` at `100000` Claude Code's own summary then compacts every chat early, again at almost every step once the system prompt, tools and memory files alone fill most of that window (a gateway that refuses tool search is sent every tool whole, tens of thousands of tokens more). The chat says so at its start. Known causes: a Claude Code too old for the plugin, and Claude Code's own rollout switch saved off, seen on machines that sign in with an API key or `apiKeyHelper` behind a gateway; `CLAUDE_CODE_ENABLE_FUNCTION_HOOKS=1` does not override that switch. Update Claude Code; until the plugin runs, take the window variable out. With every hook turned off (`disableAllHooks`, an organization's managed-hooks-only setting) nothing of the plugin runs, this line included.
 
 ## FAQ
 
