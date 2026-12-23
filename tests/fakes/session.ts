@@ -48,7 +48,7 @@ export function transcript(id = 'tu-h') {
   ];
 }
 
-/** An installed wake from its facts message on, [facts, head, ...tail]: a sub-agent's kept start, its first messages and their end line, stands before them. */
+/** An installed wake from its facts message on: [facts, head, ...tail]. */
 export function fromFacts(wake: { messages: { text: string }[] }): { text: string }[] {
   const at = wake.messages.findIndex((m) => m.text.startsWith('[handoff-compaction: facts]'));
   if (at < 0) throw new Error(`no facts message in the wake: ${JSON.stringify(wake.messages.map((m) => m.text.slice(0, 80)))}`);

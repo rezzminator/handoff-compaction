@@ -25,7 +25,7 @@ describe('oversized: the stored frontier against HANDOFF_COMPACTION_FRONTIER_MAX
   });
 });
 
-describe('rewriteApply: a frontier_rewrite call replaces the whole frontier', () => {
+describe('rewriteApply: a rewrite call replaces the whole frontier', () => {
   it('replaces every list by the texts sent, a copied item number cut from a text, numbers going on, empties a list left out, goals too, and notes each entry read another way', () => {
     const applied = rewriteApply(held(), parseCall({ orders: ['[1] Never push.'], done: { add: ['The fake, merged.'] }, findings: ['x', 7], next: 'Run it.', keep_skills: [] }), NOW);
     const fresh = (id: number, text: string) => ({ id, text, round: 2, added: ADDED });
@@ -33,17 +33,31 @@ describe('rewriteApply: a frontier_rewrite call replaces the whole frontier', ()
       next: 'Run it.', rounds: 2, storage: [],
       lists: { orders: { next_id: 4, items: [fresh(3, 'Never push.')] }, goals: { next_id: 2, items: [] }, decisions: { next_id: 1, items: [] }, done: { next_id: 3, items: [fresh(2, 'The fake, merged.')] }, remaining: { next_id: 3, items: [] }, blocked: { next_id: 1, items: [] }, findings: { next_id: 2, items: [fresh(1, 'x')] } },
     });
-    expect(applied.notes).toEqual(['done was sent as changes: its add texts are the whole list now.', 'findings: 1 entry that is no text skipped.']);
+    expect(applied.notes).toEqual(['findings: 1 entry that is no text skipped.']);
     expect(applied.changed.map((c) => [c.key, c.left.length])).toEqual([['orders', 2], ['done', 1], ['remaining', 1], ['findings', 0], ['next', 1], ['goals', 1]]);
     expect(applied.missing).toEqual([]); // goals held before and sent empty: finished work, nothing missing
   });
 
-  it('keeps a list sent as changes that edit or remove as it was, and a call that arrived cut off keeps every list and text it never reached', () => {
+  it('takes an object\'s add as the whole list, names each edit and remove as having nothing to act on, keeps a list sent without add, and a call that arrived cut off keeps every list and text it never reached', () => {
     const changes = rewriteApply(held(), parseCall({ orders: { remove: [1] }, done: { add: ['The fake, merged.'], edit: [{ id: 1, text: 'x' }] }, remaining: ['The adapter.'], goals: ['Ship U5.'], next: 'Run it.' }), NOW);
-    expect([changes.held.lists.orders, changes.held.lists.done]).toEqual([held().lists.orders, held().lists.done]);
-    expect(changes.notes).toEqual(['orders must be an array of texts: it is kept as it was.', 'done must be an array of texts: it is kept as it was.']);
+    expect([changes.held.lists.orders, changes.held.lists.done.items.map((i) => [i.id, i.text])]).toEqual([held().lists.orders, [[2, 'The fake, merged.']]]);
+    expect(changes.notes).toEqual(['orders.remove has nothing to act on in a rewrite: ignored.', 'orders must be {add: [...]}: it is kept as it was.', 'done.edit has nothing to act on in a rewrite: ignored.']);
     const cut = rewriteApply(held(), { ...parseCall({ orders: ['Never push.'] }), endedBroken: true }, NOW);
     expect([cut.held.lists.orders.items.map((i) => [i.id, i.text]), cut.held.lists.done, cut.held.lists.remaining, cut.held.lists.goals, cut.held.next]).toEqual([[[3, 'Never push.']], held().lists.done, held().lists.remaining, held().lists.goals, 'Wire session.compact.']);
+    const cutMap = rewriteApply({ ...held(), places: { old: 'a.ts:1' } }, { ...parseCall({ places: { new: 'b.ts:2' } }), endedBroken: true }, NOW);
+    expect(cutMap.held.places).toEqual({ old: 'a.ts:1', new: 'b.ts:2' });
+  });
+
+  it.each<[string, Record<string, unknown>, Record<string, string> | undefined, string[]]>([
+    ['not sent: the map stays', {}, { old: 'a.ts:1' }, []],
+    ['sent: it replaces the whole map, a null dropped', { places: { new: 'b.ts:2', gone: null } }, { new: 'b.ts:2' }, []],
+    ['sent empty: none are held', { places: {} }, undefined, []],
+    ['sent with nulls alone: those keys leave, the rest stay', { places: { absent: null } }, { old: 'a.ts:1' }, ['places["absent"] is not held: nothing removed.']],
+    ['sent with no place in it: the map stays', { places: { new: 7 } }, { old: 'a.ts:1' }, ['places["new"] must be a text or null; got number: skipped.']],
+  ])('places %s', (_name, sent, want, notes) => {
+    const applied = rewriteApply({ ...held(), places: { old: 'a.ts:1' } }, parseCall({ next: 'Run it.', ...sent }), NOW);
+    expect([applied.held.places, applied.notes]).toEqual([want, notes]);
+    expect(applied.changed.some((c) => c.key === 'places')).toBe(JSON.stringify(want) !== JSON.stringify({ old: 'a.ts:1' }));
   });
 
   it('keeps an item\'s title: the one sent with it, in orders too, and the one an item held when its text is sent again without one', () => {
@@ -70,22 +84,22 @@ describe('rewriteApply: a frontier_rewrite call replaces the whole frontier', ()
     const objective = rewriteApply(held(), parseCall({ objective: 'Ship U5 now.', remaining: ['The adapter.'], next: 'Run it.' }), NOW);
     expect([objective.held.lists.goals.items, objective.held.lists.remaining.items, objective.notes]).toEqual([[{ id: 2, text: 'Ship U5 now.', ...fresh }], [{ id: 3, text: 'The adapter.', ...fresh }], ['objective is no field now: taken as a new goal. Send goals.']]);
     const kept = (input: Record<string, unknown>, endedBroken: boolean) => rewriteApply(held(), { ...parseCall(input), ...(endedBroken ? { endedBroken } : {}) }, NOW).held.lists.goals.items.map((g) => g.text);
-    expect([kept({ objective: 'Docs.', next: 'Run it.' }, true), kept({ objective: 'Docs.', goals: { add: ['x'], remove: [1] }, next: 'Run it.' }, false)]).toEqual([['Ship U5.', 'Docs.'], ['Ship U5.', 'Docs.']]); // goals a cut-off call never reached, or sent in a shape that keeps them: the objective joins them
+    expect([kept({ objective: 'Docs.', next: 'Run it.' }, true), kept({ objective: 'Docs.', goals: { remove: [1] }, next: 'Run it.' }, false)]).toEqual([['Ship U5.', 'Docs.'], ['Ship U5.', 'Docs.']]); // goals a cut-off call never reached, or sent in a shape that keeps them: the objective joins them
   });
 
   it('receipts the whole frontier and each list old → new in tokens, and says when the rewrite is still over the limit, not at it', () => {
     const after = rewriteApply(held(), parseCall({ orders: ['Never push.'], done: ['The fake, merged.'], findings: ['x'], next: 'Run it.' }), NOW).held;
     const lines = ['Frontier rewritten: 5 → 3 items, 39 → 18 tokens', 'orders: 2 → 1 items, 14 → 6 tokens', 'goals: 1 → 0 items, 4 → 0 tokens', 'done: 1 → 1 items, 5 → 9 tokens', 'remaining: 1 → 0 items, 6 → 0 tokens', 'findings: 0 → 1 items, 0 → 1 tokens'];
     expect(rewriteReceipt(held(), after, 18)).toEqual(lines);
-    expect(rewriteReceipt(held(), after, 17)).toEqual([...lines, 'Still over-sized: 18 tokens, over the 17 limit. It is stored as sent; your next compaction call is frontier_rewrite again.']);
+    expect(rewriteReceipt(held(), after, 17)).toEqual([...lines, 'Still over-sized: 18 tokens, over the 17 limit. It is stored as sent; your next compaction call is handoff_compaction with "rewrite": true again.']);
   });
 });
 
 describe('rewriteWake: what a wake shows of the over-sized state', () => {
-  it('shows the limit and names frontier_rewrite only while over-sized with that tool registered; without it the wake names handoff_compaction and shows no limit', () => {
-    const tools = { handoff_compaction: 'mcp__hc__handoff_compaction', frontier_rewrite: 'mcp__hc__frontier_rewrite' };
-    expect(rewriteWake({ oversized: true, replaced: '/s/p/frontier-replaced.md' }, 25_000, tools)).toEqual({ oversized: 25_000, replaced: '/s/p/frontier-replaced.md', tool: 'mcp__hc__frontier_rewrite' });
-    expect(rewriteWake({ oversized: true }, 25_000, { handoff_compaction: tools.handoff_compaction })).toEqual({ tool: 'mcp__hc__handoff_compaction' });
+  it('shows the limit only while over-sized with handoff_compaction registered, and names that tool', () => {
+    const tools = { handoff_compaction: 'mcp__hc__handoff_compaction' };
+    expect(rewriteWake({ oversized: true, replaced: '/s/p/frontier-replaced.md' }, 25_000, tools)).toEqual({ oversized: 25_000, replaced: '/s/p/frontier-replaced.md', tool: 'mcp__hc__handoff_compaction' });
+    expect(rewriteWake({ oversized: true }, 25_000, {})).toEqual({});
     expect(rewriteWake({ oversized: false }, 25_000, tools)).toEqual({ tool: 'mcp__hc__handoff_compaction' });
   });
 });
@@ -106,7 +120,7 @@ describe('the replaced frontier saved whole', () => {
 });
 
 // The flow through the adapter: the same door as a handoff_compaction call, its state on disk.
-const FORWARD = 'mcp__handoff-compaction__handoff_compaction', REWRITE = 'mcp__handoff-compaction__frontier_rewrite', A1 = 'a1b2c3d4e5';
+const FORWARD = 'mcp__handoff-compaction__handoff_compaction', A1 = 'a1b2c3d4e5';
 const SECTIONS = { goals: { add: ['Ship U5.'] }, next: 'Wire session.compact.', done: { add: ['The fake.'] }, remaining: { add: ['The adapter.'] } }; // 50 characters: 25 tokens
 const FRONTIER = '## Goals\n[1] Ship U5.\n\n## Remaining\n[1] The adapter.\n\n## Done\n[1] The fake.\n\n## Next\nWire session.compact.';
 type Fake = ReturnType<typeof fakeEngine>;
@@ -136,7 +150,7 @@ const fileText = (f: Fake, name: string): string | undefined => disks.get(f)![jo
 const root = (f: Fake) => join(f.home, '.local/state/handoff-compaction', basename(f.home), 'session-1', 'agents', A1);
 
 describe('the over-sized frontier through the adapter', () => {
-  it('sets the state past the limit, at one token under the frontier\'s size, not at it or above; a handoff_compaction call then still stores and compacts, its result and wake naming frontier_rewrite', async () => {
+  it('sets the state past the limit, at one token under the frontier\'s size, not at it or above; a call then still stores and compacts, its result and wake asking for rewrite true', async () => {
     const lines: string[][] = [], wakes: string[] = [];
     for (const limit of ['24', '25', '26']) {
       const f = await begin(limit);
@@ -145,46 +159,40 @@ describe('the over-sized frontier through the adapter', () => {
       wakes.push(await install(f, 'tu-h'));
       expect(await stored(f), `limit ${limit}`).toEqual([[false, limit === '24']]);
     }
-    const line = 'Your frontier is 25 tokens, over the 24 limit: your next compaction call is frontier_rewrite, which rewrites the whole frontier from scratch.';
+    const line = 'Your frontier is 25 tokens, over the 24 limit: your next compaction call is handoff_compaction with "rewrite": true, which rewrites the whole frontier from scratch.';
     expect(lines.map((l) => [l.includes(line), l.some((t) => t.startsWith('Frontier stored'))])).toEqual([[true, true], [false, true], [false, true]]);
     expect(wakes[0]).toContain(`${ATTENTION_HEAD}\n\n${attentionBlock('0k')}\n\n=== frontier ===\n${FRONTIER}\n=== end of frontier ===`);
     expect([wakes[1]!.includes(`=== frontier ===\n${FRONTIER}`), wakes[1]!.includes('ATTENTION')]).toEqual([true, false]);
   });
 
-  it('a frontier_rewrite call replaces every list, saves each replaced frontier to its own file, stays over-sized above the limit and clears at or under it', async () => {
+  it('a due rewrite call replaces every list, saves each replaced frontier to its own file, stays over-sized above the limit and clears at or under it', async () => {
     const f = await begin('20');
     await step(f, 64_000);
     await call(f, FORWARD, 'tu-h', { ...SECTIONS, keep_skills: [] });
     await install(f, 'tu-h');
     await step(f, 30_000);
-    const first = ((await call(f, REWRITE, 'tu-r1', { goals: ['Ship U5.'], next: 'Wire session.compact.', done: ['The fake.'], remaining: ['The adapter.'], findings: ['xxxxxxxxxx'], keep_skills: [] })).result as string).split('\n');
-    expect(first.slice(0, 7)).toEqual(['Frontier rewritten: 3 → 4 items, 25 → 30 tokens', 'goals: 1 → 1 items, 4 → 4 tokens', 'done: 1 → 1 items, 5 → 5 tokens', 'remaining: 1 → 1 items, 6 → 6 tokens', 'findings: 0 → 1 items, 0 → 5 tokens', 'Still over-sized: 30 tokens, over the 20 limit. It is stored as sent; your next compaction call is frontier_rewrite again.', `The frontier you replaced is saved whole in ${root(f)}/frontier-replaced.md.`]);
-    const second = ((await call(f, REWRITE, 'tu-r2', { goals: ['Ship.'], next: 'Go.', done: ['The fake.'], keep_skills: [] })).result as string).split('\n');
+    const first = ((await call(f, FORWARD, 'tu-r1', { rewrite: true, goals: ['Ship U5.'], next: 'Wire session.compact.', done: ['The fake.'], remaining: ['The adapter.'], findings: ['xxxxxxxxxx'], keep_skills: [] })).result as string).split('\n');
+    expect(first.slice(0, 7)).toEqual(['Frontier rewritten: 3 → 4 items, 25 → 30 tokens', 'goals: 1 → 1 items, 4 → 4 tokens', 'done: 1 → 1 items, 5 → 5 tokens', 'remaining: 1 → 1 items, 6 → 6 tokens', 'findings: 0 → 1 items, 0 → 5 tokens', 'Still over-sized: 30 tokens, over the 20 limit. It is stored as sent; your next compaction call is handoff_compaction with "rewrite": true again.', `The frontier you replaced is saved whole in ${root(f)}/frontier-replaced.md.`]);
+    const second = ((await call(f, FORWARD, 'tu-r2', { rewrite: true, goals: ['Ship.'], next: 'Go.', done: ['The fake.'], keep_skills: [] })).result as string).split('\n');
     expect(second.slice(0, 6)).toEqual(['Frontier rewritten: 4 → 2 items, 30 → 9 tokens', 'goals: 1 → 1 items, 4 → 3 tokens', 'done: 1 → 1 items, 5 → 5 tokens', 'remaining: 1 → 0 items, 6 → 0 tokens', 'findings: 1 → 0 items, 5 → 0 tokens', `The frontier you replaced is saved whole in ${root(f)}/frontier-replaced.2.md.`]);
     expect(fileText(f, 'frontier-replaced.md')).toBe(`${FRONTIER}\n`);
     expect(fileText(f, 'frontier-replaced.2.md')).toBe('## Goals\n[2] Ship U5.\n\n## Remaining\n[2] The adapter.\n\n## Findings\n[1] xxxxxxxxxx\n\n## Done\n[2] The fake.\n\n## Next\nWire session.compact.\n');
     expect(await stored(f)).toEqual([[false, true], [true, true], [true, false]]);
     await step(f, 130_000);
     const wake = await install(f, 'tu-r2');
-    expect(wake).toContain(`=== frontier ===\n## Goals\n[3] Ship.\n\n## Done\n[3] The fake.\n\n## Next\nGo.\n=== end of frontier ===\n\nThe frontier your frontier_rewrite call replaced is saved whole, every list numbered as it was, in ${root(f)}/frontier-replaced.2.md; the frontier each earlier rewrite replaced is beside it, as frontier-replaced*.md.`);
+    expect(wake).toContain(`=== frontier ===\n## Goals\n[3] Ship.\n\n## Done\n[3] The fake.\n\n## Next\nGo.\n=== end of frontier ===\n\nThe frontier your rewrite call replaced is saved whole, every list numbered as it was, in ${root(f)}/frontier-replaced.2.md; the frontier each earlier rewrite replaced is beside it, as frontier-replaced*.md.`);
     expect(wake.includes('ATTENTION')).toBe(false);
   });
 
-  it('a limit of 0 turns the flow off: no state however large the frontier, and frontier_rewrite is never registered', async () => {
+  it('a limit of 0 turns the flow off: no state however large the frontier, and a rewrite no notice asked for is applied as an ordinary call that says so', async () => {
     const f = await begin('0');
     await step(f, 64_000);
     await call(f, FORWARD, 'tu-h', { ...SECTIONS, findings: { add: ['x'.repeat(200_000)] }, keep_skills: [] });
-    expect(await stored(f)).toEqual([[false, false]]);
+    const result = ((await call(f, FORWARD, 'tu-r', { rewrite: true, next: 'Go.', keep_skills: [] })).result as string).split('\n');
+    expect(result).toContain('rewrite ignored: no notice has said your frontier is over-sized, so this call was applied as an ordinary one and what it left out stays.');
+    expect(await stored(f)).toEqual([[false, false], [false, false]]);
+    expect(fileText(f, 'frontier-replaced.md')).toBeUndefined();
+    expect(JSON.parse(fileText(f, 'frontier.json')!).remaining.items.map((i: { text: string }) => i.text)).toEqual(['The adapter.']);
     expect((await rows(f)).filter((row) => row.event === 'tool-registered').map((row) => row.tool)).toEqual([FORWARD, 'mcp__handoff-compaction__look_back']);
-  });
-
-  it('offers frontier_rewrite to a managed model and never to an ignored one', async () => {
-    const f = await begin('25000');
-    const offered = async () => (await f.dispatch('tool.offer', { for: 'list', tool: REWRITE, agentId: A1 }, async () => ({ isOffered: true }))).isOffered;
-    await step(f, 10_000);
-    const managed = await offered();
-    await step(f, 10_000, 'claude-haiku-4-5-20251001');
-    expect([managed, await offered()]).toEqual([true, false]);
-    expect((await rows(f)).filter((row) => row.event === 'tool-registered').map((row) => row.tool)).toEqual([FORWARD, 'mcp__handoff-compaction__look_back', REWRITE]);
   });
 });

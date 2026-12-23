@@ -2,7 +2,7 @@
 // (`objectiveChange`), and the frontier rendered for the wake and the card (`renderFrontier`). The goals list
 // itself is a list like the others (lists.ts); every word a model reads here is goals-text.ts's.
 import { closedDone, closedLine, goalHeading, GOALS_HEADING, goalNotes, NO_RESULT, OBJECTIVE_TAKEN } from './goals-text';
-import { itemLines, kind, type Close, type Held, type Item, type Left, type ListName } from './lists';
+import { itemLines, kind, placeLines, type Close, type Held, type Item, type Left, type ListName } from './lists';
 
 export type Closed = { held: Held; lines: string[]; notes: string[]; left: Partial<Record<ListName, Left[]>> };
 
@@ -49,14 +49,17 @@ const BLOCK: readonly { list: Exclude<ListName, 'orders' | 'goals'>; heading: st
 
 /**
  * The frontier rendered from what is held, orders left to orders.ts: the open goals as a numbered list, then
- * remaining, blocked, decisions, findings and done, then next; an empty list left out; '' when nothing is held. `waits` says a step's waits as the wake
+ * remaining, blocked, decisions, findings, places and done, then next; an empty list left out; '' when nothing is held. `waits` says a step's waits as the wake
  * prints it (parties.ts `heldShown`); absent, a step's waits is not shown.
  */
 export function renderFrontier(held: Held, waits?: (item: Item) => string): string {
   const goals = held.lists.goals.items;
   return [
     ...(goals.length === 0 ? [] : [[GOALS_HEADING, ...goals.map((g) => goalHeading(g.id, g.text))].join('\n')]),
-    ...BLOCK.flatMap(({ list, heading }) => (held.lists[list].items.length === 0 ? [] : [`## ${heading}\n${itemLines(held.lists[list], held.rounds, list === 'remaining' ? waits : undefined).join('\n')}`])),
+    ...BLOCK.flatMap(({ list, heading }) => [
+      ...(list !== 'done' || held.places === undefined ? [] : [`## Places\n${placeLines(held.places).join('\n')}`]),
+      ...(held.lists[list].items.length === 0 ? [] : [`## ${heading}\n${itemLines(held.lists[list], held.rounds, list === 'remaining' ? waits : undefined).join('\n')}`]),
+    ]),
     ...(held.next === undefined ? [] : [`## Next\n${held.next}`]),
   ].join('\n\n');
 }

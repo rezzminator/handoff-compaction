@@ -11,7 +11,6 @@ const FORKED = { next: 'Write the docs.', remaining: { add: ['The docs.'] } };
 const FRONTIER = '## Goals\n[1] Ship U5.\n\n## Remaining\n[1] The adapter.\n[2] The docs.\n\n## Done\n[1] The fake.\n\n## Next\nWrite the docs.';
 const USAGE = { input_tokens: 3, output_tokens: 400, cache_read_input_tokens: 50_000, cache_creation_input_tokens: 0 };
 const ANSWER = { isAnswered: true, text: JSON.stringify(FORKED), usage: USAGE, effort: 'low' };
-const CHANGES = 'When a notice next asks for a handoff_compaction call, send only changes, by item number; whatever you leave out stays.';
 /** A mid-turn transcript: main's last call is answered by a result the model has not answered yet. */
 const MID = [
   { role: 'user', text: 'go', toolUses: [], handle: 'h0' },
@@ -59,7 +58,7 @@ describe('a /compact typed in an idle main chat', () => {
     expect(prompt).toContain(`### done\n[1] The fake.\n[2] ${longer}\n[3] ${longest}`);
     expect(out.messages.at(-1)).toEqual(END[1]);
     const head = out.messages.at(-2).text as string;
-    expect(head.startsWith(`[handoff-compaction: frontier] Below is your frontier, brought up to date by handoff-compaction from the conversation at this compaction: continue from its ## Next. ${CHANGES}`)).toBe(true);
+    expect(head.startsWith(`[handoff-compaction: frontier] Below is your frontier, brought up to date by handoff-compaction from the conversation at this compaction: continue from its ## Next.\n\n=== frontier ===`)).toBe(true);
     expect(head).toContain(`=== frontier ===\n${FRONTIER.replace('[1] The fake.', `[1] The fake.\n[2] ${longer}\n[3] ${longest}`)}\n=== end of frontier ===`);
     const all = await rows(f);
     expect(picked(all, 'stored', ['writer', 'compacts'])).toEqual([{ writer: undefined, compacts: true }, { writer: 'fork', compacts: true }]);
@@ -258,7 +257,7 @@ describe('with the option on, the model writes its own frontier everywhere else'
     const f = await begin({ fork: () => ANSWER });
     await step(f, 51_000);
     const nudge = await read(f, 'tu-1');
-    expect([nudge.length, nudge[0]!.startsWith('handoff-compaction: context 51k and increasing.')]).toEqual([1, true]);
+    expect([nudge.length, nudge[0], nudge[1]!.startsWith('handoff-compaction: context 51k and increasing.')]).toEqual([2, '[Context-size: 5%]', true]);
     expect(await f.dispatch('session.compact', { trigger: 'auto', messages: MID }, async () => ({ skip: 'native ran' }))).toHaveProperty('skip');
     expect(f.forkCalls).toEqual([]);
     const all = await rows(f);
@@ -267,14 +266,14 @@ describe('with the option on, the model writes its own frontier everywhere else'
     expect(picked(all, 'fork', ['outcome'])).toEqual([]);
   });
 
-  it('past the finish point main reads the finish notice, and its turn end with nothing stored compacts nothing', async () => {
+  it('past the finish point main reads its first nudge, and its turn end with nothing stored compacts nothing', async () => {
     const f = await begin({ env: { HANDOFF_COMPACTION_MAIN_FINISH_START: '20000' }, fork: () => ANSWER });
     await step(f, 15_000);
     await step(f, 25_000); // the finish point: past its start and one nudge-every above the floor the first reading set
-    expect((await read(f, 'tu-1')).length).toBe(1);
+    expect((await read(f, 'tu-1')).length).toBe(2); // its size line and the nudge
     await answer(f);
     expect([f.compactCalls, f.forkCalls]).toEqual([[], []]);
-    expect(picked(await rows(f), 'finish-notice', ['tokens'])).toEqual([{ tokens: 25_000 }]);
+    expect(picked(await rows(f), 'nudge', ['tokens'])).toEqual([{ tokens: 25_000 }]);
   });
 });
 
@@ -284,7 +283,7 @@ describe("a held main's notice ends with the user's prompts since its last front
     await f.dispatch('prompt.submit', { text, origin: { kind: 'composer' } }, async () => ({}));
     await f.dispatch('session.append', { door: 'delivery', origin: { kind: 'composer' }, uuid: `u-${text}`, message: { type: 'user', role: 'user', content: [{ type: 'text', text }] } }, async (e) => e);
   };
-  const BLOCK = (...lines: string[]) => `\n\nThe user's messages since your last frontier call (${lines.length}):\n${lines.map((l) => `- "${l}"`).join('\n')}\nEach one's outcome lands in this call: a new goal, an edited item, a done line with its result, or a goal closed.`;
+  const BLOCK = (...lines: string[]) => `\n\nThe user's messages since your last frontier call (${lines.length}):\n${lines.map((l) => `- "${l}"`).join('\n')}\nEach one's outcome goes in this call.`;
 
   it.each<[string, string[], string[], string[]]>([
     ['a notice with no prompt since the call is unchanged, with no block', ['before the call'], [], []],
@@ -297,7 +296,7 @@ describe("a held main's notice ends with the user's prompts since its last front
     await call(f);
     for (const text of after) await say(f, text);
     await step(f, 51_000);
-    const [notice] = await read(f, 'tu-1');
+    const notice = (await read(f, 'tu-1')).at(-1);
     expect(notice!.startsWith('handoff-compaction: context 51k and increasing.')).toBe(true);
     expect(notice!.endsWith(listed.length === 0 ? 'carry on without it.' : BLOCK(...listed))).toBe(true);
     expect(notice!.includes("The user's messages since")).toBe(listed.length > 0);
@@ -305,7 +304,6 @@ describe("a held main's notice ends with the user's prompts since its last front
 
   const RESULT = (...lines: string[]) => `\n\nThe user's messages since your previous frontier call (${lines.length}):\n${lines.map((l) => `- "${l}"`).join('\n')}\nIs each one's outcome in the frontier you just sent? One that is missing goes in your next frontier call.`;
   const resultOf = async (r: Promise<{ result?: unknown }>): Promise<string> => String((await r).result);
-  const REWRITE = 'mcp__handoff-compaction__frontier_rewrite';
 
   it.each<[string, string[], string[]]>([
     ['no prompt since the previous call: the result carries no block', [], []],
@@ -316,15 +314,15 @@ describe("a held main's notice ends with the user's prompts since its last front
     const f = await begin({ fork: () => ANSWER });
     await step(f, 20_000);
     await call(f);
-    for (const text of events) { if (text === 'notice') { await step(f, 51_000); expect((await read(f, 'tu-1'))[0]).toContain("The user's messages since your last frontier call"); } else await say(f, text); }
+    for (const text of events) { if (text === 'notice') { await step(f, 51_000); expect((await read(f, 'tu-1')).at(-1)).toContain("The user's messages since your last frontier call"); } else await say(f, text); }
     f.advance(1_000);
     const text = await resultOf(call(f));
     if (listed.length > 0) expect(text.includes(`${RESULT(...listed)}\nhandoff-compaction is experimental`)).toBe(true); // the block ends the call's own text, before the footer
     expect(text.includes('Is each one')).toBe(listed.length > 0);
   });
 
-  it('a frontier_rewrite call and a sub-agent call end with no block, though main has prompts since the previous call', async () => {
-    const f = await begin({ fork: () => ANSWER });
+  it('a rewrite call and a sub-agent call end with no block, though main has prompts since the previous call', async () => {
+    const f = await begin({ fork: () => ANSWER, env: { HANDOFF_COMPACTION_FRONTIER_MAX_TOKENS: '1' } });
     await step(f, 20_000);
     await call(f);
     await spawn(f);
@@ -332,7 +330,7 @@ describe("a held main's notice ends with the user's prompts since its last front
     await say(f, 'bump the version');
     f.advance(1_000);
     expect(await resultOf(store(f, A1, 'tu-a2'))).not.toContain('Is each one');
-    expect(await resultOf(f.dispatch('tool.call', { tool: REWRITE, tool_use_id: 'tu-r', ...SECTIONS }, async () => ({ result: 'not ours' })))).not.toContain('Is each one');
+    expect(await resultOf(call(f, { ...SECTIONS, rewrite: true }))).not.toContain('Is each one');
     await say(f, 'and the changelog');
     f.advance(1_000);
     expect(await resultOf(call(f))).toContain(`${RESULT('and the changelog')}\nhandoff-compaction is experimental`); // the rewrite call set the mark: only this later prompt is listed

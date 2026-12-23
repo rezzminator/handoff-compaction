@@ -163,12 +163,9 @@ export const INVARIANTS: Record<Name, (view: View, recorded: boolean) => Verdict
       }
       for (const c of view.filter((i) => party(i.input) === `agent:${spawn.nextResult!.result.agentId}` && wakeOf(i) !== undefined)) {
         subjects++;
-        // The brief reaches a woken sub-agent whole: in its kept start, its own first messages handed back by handle before the facts, or under
-        // `## Your brief` when no kept message holds it (every wake of the recording's build).
-        const wake = wakeOf(c)!;
-        const start = wake.slice(0, Math.max(0, wake.findIndex((m) => typeof m.text === 'string' && m.text.startsWith(WAKE_OPENING.facts))));
-        const kept = start.some((m) => m.role === 'user' && typeof m.handle === 'string' && String(m.text).includes(spawn.input.prompt));
-        if (!kept && !texts(wake).includes(`## Your brief\n${spawn.input.prompt}`)) failures.push(`I6 ${at(c)}: the wake neither keeps agent.spawn #${spawn.id}'s prompt in its start nor carries it under "## Your brief"`);
+        // A woken sub-agent either reads that its brief is not carried, over a frontier holding a goal and a next, and the brief stands nowhere in its wake, or it reads the brief whole (every wake of the recording's build, before its facts).
+        const wake = texts(wakeOf(c)!), task = wake.includes('Your brief is not carried: ') && wake.includes('\n## Goals\n[') && wake.includes('\n## Next\n');
+        if (task === wake.includes(spawn.input.prompt)) failures.push(`I6 ${at(c)}: the wake ${task ? `says agent.spawn #${spawn.id}'s prompt is not carried, and carries it` : `neither carries agent.spawn #${spawn.id}'s prompt nor holds its task in the frontier`}`);
       }
     }
     return { subjects, failures };
@@ -514,7 +511,7 @@ describe('replay gate (D19)', () => {
 
   it('classifies every $ path the adapter calls, and the utility paths are the harness\'s', () => {
     expect(new Set(Object.keys(ANSWERS))).toEqual(new Set(PATHS));
-    expect(Object.entries(ANSWERS).filter(([, how]) => how.from === 'harness').map(([path]) => path).sort()).toEqual(['clock.after', 'clock.now', 'clock.sleep', 'config.list', 'config.set', 'fs.exists', 'fs.remove', 'fs.rename', 'fs.write', 'plugin.root', 'process.run', 'prompt.submit', 'session.id', 'session.root', 'state.get', 'state.set', 'tool.register', 'ui.invalidate', 'ui.log', 'ui.resolve']);
+    expect(Object.entries(ANSWERS).filter(([, how]) => how.from === 'harness').map(([path]) => path).sort()).toEqual(['clock.after', 'clock.now', 'clock.sleep', 'config.list', 'config.set', 'fs.exists', 'fs.remove', 'fs.rename', 'fs.write', 'plugin.root', 'process.run', 'prompt.submit', 'session.append', 'session.id', 'session.root', 'state.get', 'state.set', 'tool.register', 'ui.invalidate', 'ui.log', 'ui.resolve']);
   });
 
   it('replays concurrent parties on the recorded timeline: a step that starts inside another party\'s open step runs after the steps recorded before it', async () => {

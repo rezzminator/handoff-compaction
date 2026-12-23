@@ -80,11 +80,11 @@ describe("L5 + S1 + S5: each sub-agent is measured against its own model's max c
     await spawn(f, 'b1b1b1b1b1');
     await spawn(f, 'c2c2c2c2c2');
     await step(f, 170_000, 'b1b1b1b1b1', 'claude-haiku-4-5');
-    const grown = async (tokens: number) => (await step(f, tokens, 'c2c2c2c2c2', 'claude-opus-5-5[1m]'), ((await read(f, `tu-${tokens}`, 'c2c2c2c2c2')).context ?? []).join('\n'));
-    expect([await grown(40_000), await grown(164_999)]).toEqual(['', '']);
-    expect(await grown(165_000)).toMatch(/^handoff-compaction: context 165k and increasing\. /);
-    expect(await grown(229_999)).toBe('');
-    expect(await grown(230_000)).toMatch(/^handoff-compaction: context 230k, and every request re-sends all of it\. /);
+    const grown = async (tokens: number) => (await step(f, tokens, 'c2c2c2c2c2', 'claude-opus-5-5[1m]'), (await read(f, `tu-${tokens}`, 'c2c2c2c2c2')).context ?? []);
+    expect([await grown(40_000), await grown(164_999)]).toEqual([[], []]);
+    expect(await grown(165_000)).toEqual(['[Context-size: 16%]', expect.stringMatching(/^handoff-compaction: context 165k and increasing\. /)]);
+    expect(await grown(229_999)).toEqual(['[Context-size: 22%]']);
+    expect(await grown(230_000)).toEqual(['[Context-size: 23%]', expect.stringMatching(/^handoff-compaction: context 230k, and every request re-sends all of it\. /)]);
     expect(await ask(f, 'b1b1b1b1b1')).toHaveProperty('messages');
     expect(await ask(f, 'c2c2c2c2c2')).toHaveProperty('skip');
   });
@@ -184,7 +184,7 @@ describe('S (brief 45k): a resumed sub-agent keeps its brief', () => {
       'turn.start': () => f.dispatch('turn.start', { text: began, turnId: 't2', agentId: A1 }, async () => ({})),
     };
     for (const event of order) await events[event]();
-    await f.dispatch('tool.call', { tool: FORWARD, tool_use_id: 'tu-h', agentId: A1, ...SECTIONS }, async () => ({ result: 'not ours' }));
+    await step(f, 125_000, A1); // past its ceiling with no frontier: nothing else holds its task
     const messages = [
       { role: 'user', text: 'Brief for agent one', toolUses: [], handle: 'h0' },
       { role: 'assistant', text: 'storing', toolUses: [{ tool_use_id: 'tu-h', tool: FORWARD, input: SECTIONS }], handle: 'h1' },
@@ -238,11 +238,11 @@ describe('a turn-end install marks only the turn it ends', () => {
 describe('L8 + L9: one row per registration failure, and every error and warning row names its origin', () => {
   it('writes one error row and one screen line per tool that failed to register, each with its raising function and a specific event', async () => {
     const f = await begin({ registerError: 'no tools in this session', breakdown: { rawMaxTokens: 1_000_000, autocompactSource: 'model-default', autoCompactThreshold: 967_000 } });
-    expect(f.texts().filter((line) => line.includes('registering the'))).toHaveLength(3);
+    expect(f.texts().filter((line) => line.includes('registering the'))).toHaveLength(2);
     const errors = await levels(f, 'errors.jsonl');
     const warnings = await levels(f, 'warnings.jsonl');
     expect(errors.filter((r) => String(r.msg).includes('registering the')).map((r) => [r.event, r.where])).toEqual([
-      ['tool-register-failed', 'hooks/handoff-compaction.ts#registerTool'], ['tool-register-failed', 'hooks/handoff-compaction.ts#registerTool'], ['tool-register-failed', 'hooks/handoff-compaction.ts#registerTool'],
+      ['tool-register-failed', 'hooks/handoff-compaction.ts#registerTool'], ['tool-register-failed', 'hooks/handoff-compaction.ts#registerTool'],
     ]);
     expect(warnings.map((r) => [r.event, r.where])).toContainEqual(['compact-window', 'hooks/handoff-compaction.ts#sessionBegins']);
     expect([...errors, ...warnings].filter((r) => r.event === 'error' || r.event === 'warning' || r.where === 'hooks/handoff-compaction.ts#record')).toEqual([]);
@@ -253,7 +253,7 @@ describe('L8 + L9: one row per registration failure, and every error and warning
     ['handoff-compaction: $.tool.register: "look_back" refused: this session has no built-in tools (--tools ""), so it takes none from plugins'],
   ])('takes a registration refused for a mode that takes no plugin tool as no error: %s', async (registerError) => {
     const f = await begin({ registerError });
-    expect((await rows(f)).filter((r) => r.event === 'tool-register-failed').map((r) => r.error)).toEqual([registerError, registerError, registerError]); // the decision log keeps each
+    expect((await rows(f)).filter((r) => r.event === 'tool-register-failed').map((r) => r.error)).toEqual([registerError, registerError]); // the decision log keeps each
     expect(f.texts().filter((line) => line.includes('registering the'))).toEqual([]);
     expect((await levels(f, 'errors.jsonl')).filter((r) => r.event === 'tool-register-failed')).toEqual([]);
   });

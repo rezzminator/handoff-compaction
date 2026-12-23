@@ -62,7 +62,7 @@ describe("a sub-agent's wake reads in the documents its brief names", () => {
   it("carries the documents a sub-agent's brief names and its calls opened read at install: a frontier wake, and a mechanical one, which lists such a document once", async () => {
     const pointer = 'Your whole brief is the file /lab/brief.md: read it first. Report to /lab/report.md.';
     const f = await begin({ files: { '/lab/brief.md': { content: 'Watch each test fail first.\n' }, '/lab/report.md': { content: 'old report\n' }, '/src/a.ts': { content: 'code\n' } } });
-    const docs = '## The documents your brief names, read at install\nThey are part of your brief: where your frontier words one of their rules differently, their words hold.\n### /lab/brief.md\nWatch each test fail first.\n';
+    const docs = '## The documents your brief names, read at install\nWhere your frontier differs from one of them, your frontier holds.\n### /lab/brief.md\nWatch each test fail first.\n';
     const opening = (id: string) => [{ role: 'user', text: pointer, toolUses: [], handle: 'h0' }, ...transcript(id).slice(1)];
     await spawn(f, A1, pointer);
     await f.dispatch('tool.call', { tool: 'Bash', tool_use_id: 'tu-cat', agentId: A1, command: 'cat /lab/brief.md /lab/report.md' }, async () => ({ result: 'Watch each test fail first.' }));
@@ -70,8 +70,8 @@ describe("a sub-agent's wake reads in the documents its brief names", () => {
     await step(f, 64_000, A1);
     await store(f, A1);
     const stored = await f.dispatch('session.compact', { trigger: 'auto', agentId: A1, messages: opening('tu-h') }, async () => ({ skip: 'native ran' }));
-    expect(stored.messages[2].text.split('\n\n')[1]).toBe(docs.trimEnd());
-    expect(stored.messages[2].text).not.toContain('old report'); // the report is the party's own work: its frontier carries it
+    expect(stored.messages[0].text.split('\n\n')[1]).toBe(docs.trimEnd());
+    expect(stored.messages[0].text).not.toContain('old report'); // the report is the party's own work: its frontier carries it
 
     const A2 = 'f6e7d8c9b0';
     await f.dispatch('agent.spawn', { tool_use_id: 'tu-spawn-2', prompt: pointer, description: 'two', subagentType: 'general-purpose', provider: { kind: 'local' } }, async () => ({ model: 'sonnet', agentId: A2 }));
@@ -79,8 +79,8 @@ describe("a sub-agent's wake reads in the documents its brief names", () => {
     await f.dispatch('tool.call', { tool: 'Read', tool_use_id: 'tu-r2', agentId: A2, file_path: '/src/a.ts' }, async () => ({ result: 'code' }));
     await step(f, 125_000, A2);
     const mechanical = await f.dispatch('session.compact', { trigger: 'auto', agentId: A2, messages: opening('tu-none') }, async () => ({ skip: 'native ran' }));
-    const text: string = mechanical.messages[2].text;
-    expect(text.split('\n\n')[1]).toBe(docs.trimEnd());
+    const text: string = mechanical.messages[0].text;
+    expect(text.split('\n\n').slice(1, 3)).toEqual([`## Your brief\n${pointer}`, docs.trimEnd()]); // no frontier holds its task
     expect(text).toContain('## Files you were working on, newest first, read at install\n### /src/a.ts\ncode\n');
     expect(text.split('### /lab/brief.md')).toHaveLength(2);
   });

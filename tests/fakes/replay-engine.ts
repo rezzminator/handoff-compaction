@@ -31,7 +31,6 @@ export type Invocation = {
   id: number; hook: string; seq: number; endSeq: number; input: any; parent?: number;
   calls: Call[]; next?: { seq?: number; input: any }; nextResult?: Outcome; end?: Outcome;
 };
-export const TOOLS_SINCE_RECORDING: readonly string[] = ['frontier_rewrite']; // the tools added since the recordings, which no recording registers
 export type Replay = { replayed: Invocation[]; unrecorded: string[] };
 
 /**
@@ -94,6 +93,8 @@ export const ANSWERS: Record<(typeof PATHS)[number], { from: 'recorded'; subject
   'tool.register': { from: 'harness' },
   // an effect: a new turn the plugin starts, whose answer it does not read
   'prompt.submit': { from: 'harness' },
+  // an effect too: a note for the model, whose answer is read for a refusal alone
+  'session.append': { from: 'harness' },
   // the host's session state, held by the harness for the replay: what the plugin set is what it gets
   'state.get': { from: 'harness' },
   'state.set': { from: 'harness' },
@@ -214,12 +215,9 @@ async function drive(recorded: Invocation[], root: string): Promise<Replay> {
           } else if (path === 'tool.register') {
             const name = (args[0] as { name?: unknown } | undefined)?.name;
             const named = (c: Call, n: unknown): boolean => c.path === 'tool.register' && !c.error && (c.args[0] as { name?: unknown } | undefined)?.name === n;
-            const reg = world.find((c) => named(c, name)), since = TOOLS_SINCE_RECORDING.includes(String(name)) ? world.find((c) => named(c, 'handoff_compaction')) : undefined;
-            if (!reg && !since) throw missing(` for tool ${String(name)}`);
-            // a tool added since the recording registers as handoff_compaction did, served under its own name
-            const sinceTool = (since?.result as { tool?: unknown } | undefined)?.tool;
-            if (!reg && typeof sinceTool !== 'string') throw missing(` for tool ${String(name)} (the recorded handoff_compaction registration names no tool)`);
-            result = reg ? reg.result : { tool: (sinceTool as string).replace(/handoff_compaction$/, String(name)) };
+            const reg = world.find((c) => named(c, name));
+            if (!reg) throw missing(` for tool ${String(name)}`);
+            result = reg.result;
           } else if (path === 'process.run') {
             if (ended) throw new Error('replay: process.run after the recording ended');
             result = run(args[0] as string[], args[1] as any, (p) => {
@@ -239,6 +237,7 @@ async function drive(recorded: Invocation[], root: string): Promise<Replay> {
           else if (path === 'fs.exists') result = files.has(args[0] as string);
           else if (path === 'plugin.root') result = REPLAY_PLUGIN_ROOT;
           else if (path === 'clock.after') result = { cancel: () => undefined }; // a timer never fires in replay
+          else if (path === 'session.append') result = { message: (args[0] as { message: unknown }).message, uuid: 'replay-note' };
           else if (path === 'prompt.submit') result = { text: (args[0] as { text: string }).text, origin: { kind: 'plugin', name: 'handoff-compaction' } };
           else if (path === 'state.get') result = held.get(JSON.stringify(args[0])) ?? { value: undefined, version: 0 };
           else if (path === 'state.set') {

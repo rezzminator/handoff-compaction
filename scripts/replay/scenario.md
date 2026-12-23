@@ -25,11 +25,11 @@ S5 a background shell and its task notification (Stop `background_tasks`, I8, I1
 (install #2, chained: I11); S7 to S12 the user's prompts typed over a running main turn, each recorded only once it entered
 the conversation (ledger.ts `enteredOf`): S8 one pulled back and never sent, S9 one pulled back, edited and sent, both while
 S7's Bash calls run, each delivered into the turn at the next call's end, S10 one delivered so, S12 one typed during the last
-request of S11's turn, whose frontier main's turn end tries to install (about 51k at the call, above main's finish notice 10k over
+request of S11's turn, whose frontier main's turn end tries to install (about 51k at the call, above main's first nudge 10k over
 its floor and below Claude Code's ask, about 60k here): Claude Code 2.1.336 takes the queued prompt as the next turn's first and
 refuses that install, so the frontier installs at the queued prompt's own turn end;
 S13 `/compact` (C1, I1); S14, with main well under its ceiling after that `/compact` (about 51k): the skill loaded
-through the Skill tool, then after filler-2 (about 69k, past the finish notice) a call whose `keep_skills` names it,
+through the Skill tool, then after filler-2 (about 69k, past main's first nudge) a call whose `keep_skills` names it,
 installed at the next ask with the skill carried whole (carry.ts `keepOutcome`), then a second call with `reply` in
 the same turn, which reads past a small Read first so the call is judged above the floor its install left, installed at
 Claude Code's next ask (or, with none before the request, at that turn's end) although the turn installed once already
@@ -46,9 +46,9 @@ row after the frontier and before its install (I7, I12; `settings.json` sets `CL
 C may spawn). The recorder writes a `draw` row too for each `handoff_compaction` call row Claude Code draws: its text
 holds the call row's `skills` line.
 
-A handoff_compaction call compacts only once its party's context has reached where its notice goes, judged by the
+A handoff_compaction call compacts only once its party's context has reached where its nudges start, judged by the
 party's last completed request: the one before the request that makes the call. `settings.json` therefore holds
-main's finish notice at 30k and 10k above its floor (`HANDOFF_COMPACTION_MAIN_FINISH_START`,
+main's first nudge at 30k and 10k above its floor (`HANDOFF_COMPACTION_MAIN_FINISH_START`,
 `HANDOFF_COMPACTION_MAIN_NUDGE_EVERY`) and a sub-agent's first nudge at 32k
 (`HANDOFF_COMPACTION_SUBAGENT_NUDGE_START`: above a sub-agent's first request, about 29k, and below its request
 after the Skill call, about 35k), all under the 100k ceilings. S2, S6, S14, S15 and S18 read one file per message: a call made

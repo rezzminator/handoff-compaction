@@ -1,5 +1,5 @@
-// The engine's own messages a wake hands back untouched: a sub-agent's start, first (`keptStart`), and what came after
-// the frontier's call (`splitAtCall`), the newest of it that fits (`fitTail`); and the copies Claude Code appends of what
+// The engine's own messages a wake hands back untouched: what came after the frontier's call (`splitAtCall`), the newest
+// of it that fits (`fitTail`), a sub-agent's brief left out (`briefMessages`); and the copies Claude Code appends of what
 // an install kept (`KeptCopies`). Pure: the messages arrive as values.
 import { WAKE_OPENING } from './wake-row';
 
@@ -17,26 +17,14 @@ export type BuiltMessage = { role: 'user' | 'assistant'; text: string; toolUses:
 
 export type Sibling = { tool: string; input: unknown; text: string };
 
-/** The assistant line that ends a kept start: one constant text, so the engine's own copy of it is known again at the next compaction. */
-export const START_END = 'My context was compacted here. What follows is the record of my work and my frontier as handoff-compaction holds them.';
-
 /**
- * A sub-agent's start: the user messages its transcript opens with (its brief; what the engine attached to a message
- * stays with it) and the assistant line that ends them, the engine's own once a wake has installed it. Handed back first
- * and by handle, the start is the same request prefix after every compaction, so each one after the first reads it from
- * the prompt cache; without it the engine sends its instructions and listings again and they are written anew. The line
- * is there because the engine marks the prompt cache at an assistant message: what a wake builds has to follow one.
- * Undefined for a transcript that opens any other way: with a wake built without a start, or a message with no handle.
+ * The user messages a sub-agent's transcript opens with, its brief: every one before its first reply or tool result.
+ * None once a wake opens it: that wake carried the brief in its facts, or left it to the frontier.
  */
-export function keptStart<M extends WakeMessage>(messages: readonly M[]): { start: M[]; end: M | BuiltMessage } | undefined {
+export function briefMessages<M extends WakeMessage>(messages: readonly M[]): M[] {
   const openings: readonly string[] = Object.values(WAKE_OPENING);
-  const leads = (m: M): boolean => m.role === 'user' && m.handle !== undefined && (m.toolResults?.length ?? 0) === 0 && !openings.some((opening) => m.text.startsWith(opening));
-  let lead = 0;
-  while (lead < messages.length && leads(messages[lead]!)) lead++;
-  if (lead === 0) return undefined;
-  const next = messages[lead];
-  const own = next !== undefined && next.role === 'assistant' && next.handle !== undefined && next.text === START_END && next.toolUses.length === 0;
-  return { start: messages.slice(0, lead), end: own ? next : { role: 'assistant', text: START_END, toolUses: [] } };
+  const end = messages.findIndex((m) => m.role !== 'user' || (m.toolResults?.length ?? 0) > 0 || openings.some((opening) => m.text.startsWith(opening)));
+  return messages.slice(0, end < 0 ? messages.length : end);
 }
 
 /** Characters to tokens, only ever at the party's measured ratio (`charsPerToken` in window.ts), never at a fixed one. */

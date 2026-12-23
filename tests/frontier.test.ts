@@ -17,7 +17,7 @@ import { emptyHeld, LISTS } from '../plugins/handoff-compaction/src/lists.ts';
 // The call contract: the model sends changes, never a whole frontier; nothing is refused, whatever cannot be read is one note.
 
 const notes = (input: unknown, cwd?: string): string[] => parseCall(input, cwd).notes;
-const FIELDS_NOTE = 'The fields are next, orders, goals, decisions, done, remaining, blocked, findings, storage and load_files.';
+const FIELDS_NOTE = 'The fields are next, orders, goals, decisions, done, remaining, blocked, findings, places, storage and load_files.';
 /** A call's input as Claude Code hands it over when the JSON the model wrote for the whole call did not parse. */
 const unparsed = (raw: string): unknown => ({ __unparsedToolInput: { raw, len: raw.length } });
 const UNPARSED_NOTE = "This call's arguments arrived as JSON that did not parse: repaired and read, this result's lines show what they changed.";
@@ -28,6 +28,7 @@ describe('parseCall passes each change on as sent and names every argument it re
     expect(parseCall(input)).toEqual({ texts: { next: 'wire the hook' }, lists: { goals: { add: ['ship it'] }, done: { add: ['parser'] }, remaining: 'not an object' }, extra: {}, storage: { add: [{ name: 'a.md' }] }, loadAt: [], notes: [] });
     expect(parseCall({ objective: 'ship it' })).toEqual({ texts: {}, lists: {}, extra: {}, loadAt: [], notes: [], objective: 'ship it' });
     expect(parseCall({ load_files: [] })).toMatchObject({ loadFiles: [], notes: [] });
+    expect(parseCall({ places: { gate: 'b.ts:2' }, rewrite: true })).toEqual({ texts: {}, lists: {}, extra: {}, loadAt: [], notes: [], places: { gate: 'b.ts:2' }, rewrite: true });
     expect(parseCall({ next: 'go', model: 'opus' })).toEqual({ texts: { next: 'go' }, lists: {}, extra: {}, loadAt: [], notes: [], model: 'opus' });
     for (const input of ['## Objective', undefined, null]) expect(parseCall(input)).toEqual({ texts: {}, lists: {}, extra: {}, loadAt: [], notes: [] });
   });

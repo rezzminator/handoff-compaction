@@ -57,13 +57,13 @@ pull_back() {
   tmux capture-pane -p -t "$target" | grep -qF -- "$2" || echo "drive: $1 saw no pulled-back \"$2\" in the prompt box" >&2
 }
 
-# The folder trust dialog opens on "No, exit": Down picks "Yes, I trust this folder", Enter confirms it.
+# The trust dialog is answered "Yes, I trust this folder" or, in a git repository, "Yes, I trust this repository", wherever its cursor opens.
 # The session has started once session.start is recorded.
 for _ in $(seq 1 12); do
   [ "$(count session.start)" -gt 0 ] && break
-  if tmux capture-pane -p -t "$target" | grep -q 'Yes, I trust this folder'; then
-    tmux send-keys -t "$target" Down
-    sleep 1
+  shown=$(tmux capture-pane -p -t "$target")
+  if grep -qE 'Yes, I trust this (folder|repository)' <<<"$shown"; then
+    grep -q '❯.*Yes, I trust' <<<"$shown" || { tmux send-keys -t "$target" Down; sleep 1; }
     tmux send-keys -t "$target" Enter
   fi
   sleep 5
