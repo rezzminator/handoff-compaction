@@ -32,18 +32,18 @@ export async function writeWhole(fs: Fs, path: string, text: string): Promise<vo
 
 /** Where every session's folder lives, under the home directory. */
 export const STATE_DIR = '.local/state/handoff-compaction';
-/** What a change marks due: a list, a text, the storage listing, and the parts of `state.json`; `objective`, the text goals replaced, is only read (`load`). */
-export type FileKey = ListName | TextName | 'objective' | 'storage' | 'rounds' | 'floor' | 'modelSwitch' | 'kept';
+/** What a change marks due: a list, a text, the places map, the storage listing, and the parts of `state.json`; `objective`, the text goals replaced, is only read (`load`). */
+export type FileKey = ListName | TextName | 'objective' | 'places' | 'storage' | 'rounds' | 'floor' | 'modelSwitch' | 'kept';
 /** Every list and text, whole, with each list's next number. */
 export const FRONTIER_FILE = 'frontier.json';
 /** The party's floor, round count and model switch, and the plugin's own values for it (`PartyFiles.keep`). */
 export const STATE_FILE = 'state.json';
 /** The file each key lives in, relative to the party's folder. */
-export const fileOf = (key: FileKey): string => (key === 'storage' ? 'storage.json' : hasHistory(key) || key === 'objective' ? FRONTIER_FILE : STATE_FILE);
+export const fileOf = (key: FileKey): string => (key === 'storage' ? 'storage.json' : hasHistory(key) || key === 'objective' || key === 'places' ? FRONTIER_FILE : STATE_FILE);
 /** The layout before `frontier.json` and `state.json`, one file per key: read once when the new file is absent, then moved to `LEGACY_DIR` once the new one is written (`PartyFiles.load`). */
 /** Where a migration moves the old layout's files, under the same names: never read again; moving them back to the folder's root rolls the folder back for the earlier build. */
 export const LEGACY_DIR = 'history/legacy-layout';
-const OLD_FILE: Record<Exclude<FileKey, 'storage' | 'kept'>, string> = {
+const OLD_FILE: Record<Exclude<FileKey, 'storage' | 'kept' | 'places'>, string> = {
   orders: 'orders.json',
   ...(Object.fromEntries([...LISTS.filter((l) => l !== 'orders'), ...TEXTS, 'objective'].map((k) => [k, `data/${k}.json`])) as Record<Exclude<ListName | TextName | 'objective', 'orders'>, string>),
   rounds: 'rounds.json',
@@ -139,7 +139,7 @@ export class PartyFiles {
   fresh = false;
   /** The flush now running, which the next one waits for: two at once never write one file in mixed order or mark a change written that neither wrote. */
   private flushing: Promise<FileProblem[]> = Promise.resolve([]);
-  /** A list or text of `frontier.json` that is no list or text, as read: written back as it is until a call changes it. */
+  /** A list, text or places map of `frontier.json` that is none, as read: written back as it is until a call changes it. */
   private readonly badValues = new Map<FileKey, unknown>();
 
   constructor(readonly root: string) {}
@@ -174,7 +174,7 @@ export class PartyFiles {
      * file is written. Both present (a flush cut short between, or an earlier build in another process wrote since), the newer
      * by mtime wins, named in `migrated`; an old one unreadable then is copied to `history/unreadable/`, the new value kept.
      */
-    const values = async (file: string, keys: readonly Exclude<FileKey, 'storage' | 'kept'>[]): Promise<{ of: (key: string) => { value?: unknown; raw?: string; file: string }; missing: boolean }> => {
+    const values = async (file: string, keys: readonly Exclude<FileKey, 'storage' | 'kept' | 'places'>[]): Promise<{ of: (key: string) => { value?: unknown; raw?: string; file: string }; missing: boolean }> => {
       const whole = await readJson(file, keys), at = whole.missing ? undefined : await mtime(file).catch(() => Infinity); // a new file whose time cannot be read wins
       const record = typeof whole.value === 'object' && whole.value !== null ? (whole.value as Record<string, unknown>) : undefined;
       if (whole.value !== undefined && record === undefined) unread(keys, file, 'not an object');
@@ -214,6 +214,12 @@ export class PartyFiles {
       const goal = held.lists.goals.next_id;
       held.lists.goals = { next_id: goal + 1, items: [{ id: goal, text: was }] };
       this.dirty.add('goals');
+    }
+    const places = frontier.of('places');
+    if (places.value !== undefined) {
+      const map = typeof places.value === 'object' && places.value !== null && !Array.isArray(places.value) && Object.values(places.value).every((v) => typeof v === 'string') ? (places.value as Record<string, string>) : undefined;
+      if (map === undefined) bad('places', places.file, 'a map of texts', places.value);
+      else if (Object.keys(map).length > 0) held.places = map;
     }
     const read = await readJson('storage.json', ['storage']);
     if (read.value !== undefined) {
@@ -352,7 +358,7 @@ export class PartyFiles {
         if (keys.length > 0) {
           for (const key of keys) this.dirty.delete(key); // taken with the value below: a change made while it is written stays due
           const value = file === 'storage.json' ? held.storage
-            : file === FRONTIER_FILE ? Object.fromEntries([...LISTS.map((name) => [name, this.badValues.get(name) ?? held.lists[name]]), ...TEXTS.map((name) => [name, this.badValues.get(name) ?? held[name] ?? null])])
+            : file === FRONTIER_FILE ? Object.fromEntries([...LISTS.map((name) => [name, this.badValues.get(name) ?? held.lists[name]]), ...TEXTS.map((name) => [name, this.badValues.get(name) ?? held[name] ?? null]), ...(this.badValues.has('places') || held.places !== undefined ? [['places', this.badValues.get('places') ?? held.places]] : [])])
             : { floor: held.floor ?? null, settled: held.settling !== true, rounds: held.rounds ?? 0, modelSwitch: held.modelSwitch ?? {}, kept: this.kept };
           await writeWhole(fs, `${this.root}/${file}`, `${JSON.stringify(value, null, 2)}\n`).catch((error: unknown) => { for (const key of keys) this.dirty.add(key); throw error; });
           for (const key of keys) this.unreadable.delete(key);

@@ -3,7 +3,6 @@ import { basename, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { fakeEngine, nudgeArgs, usage, type Script } from './fakes/engine.ts';
 import { fromFacts, level, logged, rows } from './fakes/session.ts';
-import { START_END } from '../plugins/handoff-compaction/src/kept.ts';
 import { wakeRow } from '../plugins/handoff-compaction/src/wake-row.ts';
 
 const FORWARD = 'mcp__handoff-compaction__handoff_compaction';
@@ -168,15 +167,12 @@ describe('session.compact', () => {
     await store(f, A1);
     const messages = transcript();
     const r = await f.dispatch('session.compact', { trigger: 'auto', agentId: A1, messages }, async () => ({ skip: 'native ran' }));
-    expect(r.messages).toHaveLength(6);
-    expect(r.messages[0]).toBe(messages[0]); // the brief, by handle
-    expect(r.messages[1]).toEqual({ role: 'assistant', text: START_END, toolUses: [] });
-    expect(r.messages[2].text).toMatch(/^\[handoff-compaction: facts\]/);
-    expect(r.messages[2].text).toContain('Your brief is the first message above, kept verbatim.');
-    expect(r.messages[2].text).not.toContain('## Your brief');
-    expect(r.messages[3].text).toContain(`=== frontier ===\n${FRONTIER}\n=== end of frontier ===`);
-    expect(r.messages.slice(4)).toEqual([messages[3], messages[4]]);
-    expect(r.messages[4]).toBe(messages[3]);
+    expect(r.messages).toHaveLength(4);
+    expect(r.messages[0].text).toMatch(/^\[handoff-compaction: facts\] .* Your brief is not carried: /);
+    expect(r.messages.map((m: { text: string }) => m.text).join('\n')).not.toContain('Brief for agent one'); // the frontier holds the goal and next
+    expect(r.messages[1].text).toContain(`=== frontier ===\n${FRONTIER}\n=== end of frontier ===`);
+    expect(r.messages.slice(2)).toEqual([messages[3], messages[4]]);
+    expect(r.messages[2]).toBe(messages[3]);
     expect(r.tokensBefore).toBe(64_000); // the last reading, never an estimate beside it
     expect(r.tokensAfter).toBeUndefined(); // no character count stands in for it: the next reading measures it (M2)
     await step(f, 12_000, A1);
@@ -265,7 +261,7 @@ describe('nudges (R37)', () => {
     const f = await begin();
     await step(f, 51_000);
     const first = await f.dispatch('tool.call', { tool: 'Read', tool_use_id: 'tu-1', file_path: '/x' }, async () => ({ result: 'file', context: ['other'] }));
-    expect(first.context.at(-1)).toMatch(/^handoff-compaction: context 51k and increasing\. A compaction drops what you have read, so reading done just before one is done twice: once the step in hand has its result saved and checked, and before you read for the next step, call /);
+    expect(first.context.at(-1)).toMatch(/^handoff-compaction: context 51k and increasing\. Once the step in hand has its result saved and checked, and before you read for the next step, call /);
     expect(first.context[0]).toBe('other');
     await step(f, 52_000);
     const second = await f.dispatch('tool.call', { tool: 'Read', tool_use_id: 'tu-2', file_path: '/x' }, async () => ({ result: 'file' }));
@@ -280,9 +276,9 @@ describe('nudges (R37)', () => {
     await step(f, 60_000);
     expect((await read('tu-2')).context?.at(-1)).toContain('context 60k and increasing.');
     await step(f, 79_999);
-    expect((await read('tu-3')).context ?? []).toEqual([]);
+    expect((await read('tu-3')).context).toEqual(['[Context-size: 19%]']);
     await step(f, 80_000);
-    expect((await read('tu-4')).context?.at(-1)).toBe('handoff-compaction: context 80k, and every request re-sends all of it. As soon as the step in hand has its result saved and checked, and before any reading for the next step, call mcp__handoff-compaction__handoff_compaction ' + nudgeArgs(f) + '. If the whole work finishes first, call it with the final report passed as reply, the finished steps removed from remaining, what the next turn needs added to done and findings, and next naming what follows the report: the call delivers the report as your final message and ends the turn. Only if mcp__handoff-compaction__handoff_compaction is missing from your tools, carry on without it.');
+    expect((await read('tu-4')).context?.at(-1)).toBe('handoff-compaction: context 80k, and every request re-sends all of it. As soon as the step in hand has its result saved and checked, and before any reading for the next step, call mcp__handoff-compaction__handoff_compaction ' + nudgeArgs(f) + '. If the whole work finishes first, call it with the final report passed as reply. Only if mcp__handoff-compaction__handoff_compaction is missing from your tools, carry on without it.');
   });
 
   it('a held ask adds no nudge of its own: the level already delivered is not repeated', async () => {
@@ -400,14 +396,14 @@ describe('ignored models: HANDOFF_COMPACTION_IGNORE_MODELS, Haiku by default', (
   it("with a working room of 60k and a step of 15k set, nudges a managed sub-agent on a 200k max context once it grew by that room, held two steps below its 160k ceiling (130k after a first reading of 79k), a step later as the last notice, and gives it the mechanical wake at 160k, its nudges then starting the room above the floor the wake's first two readings settle (101k after 40k and 41k)", async () => {
     const f = await begin({ env: { ...defaults, HANDOFF_COMPACTION_SUBAGENT_NUDGE_ROOM: '60k', HANDOFF_COMPACTION_SUBAGENT_NUDGE_EVERY: '15k' } });
     await spawn(f);
-    const nudged: number[] = [];
+    const shown: [number, unknown[]][] = [];
     for (const tokens of [79_000, 100_000, 129_999, 130_000, 144_999, 145_000]) {
       await step(f, tokens, A1);
       const r = await read(f, `tu-${tokens}`, A1);
       expect(r.deny).toBeUndefined();
-      if ((r.context ?? []).length > 0) nudged.push(tokens);
+      shown.push([tokens, (r.context ?? []).filter((line: string) => !line.startsWith('handoff-compaction:'))]);
     }
-    expect(nudged).toEqual([130_000, 145_000]);
+    expect(shown).toEqual([[79_000, []], [100_000, []], [129_999, []], [130_000, ['[Context-size: 65%]']], [144_999, ['[Context-size: 72%]']], [145_000, []]]);
     await step(f, 160_000, A1);
     expect(fromFacts(await f.dispatch('session.compact', { trigger: 'auto', agentId: A1, messages: transcript() }, async () => ({ skip: 'native ran' })))[1]!.text).toMatch(/past the 160k ceiling/);
     for (const tokens of [40_000, 41_000, 100_999, 101_000]) (await step(f, tokens, A1), await read(f, `tw-${tokens}`, A1));
@@ -570,18 +566,18 @@ describe('audit r4: readings only, measured landed lines, the milestone nudge, l
     return ask(f, transcript(), A1);
   };
 
-  it('M1 nudges on the last reading alone: results delivered since it add nothing until the next reading, and main past its finish start, one nudge step above its floor, reads the finish notice once', async () => {
-    const f = await begin({ env: { HANDOFF_COMPACTION_MAIN_NUDGE_START: '150000', HANDOFF_COMPACTION_MAIN_NUDGE_EVERY: '50000', HANDOFF_COMPACTION_MAIN_CEILING: '600000' } });
-    await step(f, 76_800); // main's floor: its finish notice waits one nudge step, 50k, above it
+  it('M1 nudges on the last reading alone: results delivered since it add nothing until the next reading, and main past its finish start, one nudge step above its floor, reads its context size and then its first nudge', async () => {
+    const f = await begin({ env: { HANDOFF_COMPACTION_MAIN_NUDGE_START: '150000', HANDOFF_COMPACTION_MAIN_NUDGE_EVERY: '50000', HANDOFF_COMPACTION_MAIN_CEILING: '600000', HANDOFF_COMPACTION_MAIN_MAX_CONTEXT: '1000000' } });
+    await step(f, 76_800); // main's floor: its first nudge waits one nudge step, 50k, above it
     expect((await read(f, 'tu-floor')).context ?? []).toEqual([]);
     await step(f, 126_799);
     expect((await read(f, 'tu-below')).context ?? []).toEqual([]);
     await step(f, 126_800);
-    expect((await read(f, 'tu-1', 70_000)).context).toEqual(['handoff-compaction: context 127k. Nothing to do yet. When the whole work is finished, call mcp__handoff-compaction__handoff_compaction with your final report passed as reply, so the user\'s reply meets a small context: the finished steps removed from remaining, what the next turn needs added to done and findings, and next naming what follows the report. The call delivers the report as your final message and ends the turn. Only if mcp__handoff-compaction__handoff_compaction is missing from your tools, carry on without it.']);
+    expect((await read(f, 'tu-1', 70_000)).context).toEqual(['[Context-size: 12%]', expect.stringMatching(/^handoff-compaction: context 127k and increasing\./)]);
     expect((await read(f, 'tu-2', 77_000)).context ?? []).toEqual([]);
-    await step(f, 173_100);
-    expect((await read(f, 'tu-3')).context?.at(-1)).toContain('context 173k and increasing.');
-    expect((await rows(f)).filter((r) => r.event === 'nudge' || r.event === 'finish-notice')).toEqual([expect.objectContaining({ event: 'finish-notice', party: 'main', tokens: 126_800, start: 100_000 }), expect.objectContaining({ event: 'nudge', level: 1, notice: 1, last: false, tokens: 173_100 })]);
+    await step(f, 153_100);
+    expect((await read(f, 'tu-3')).context).toEqual(['[Context-size: 15%]']);
+    expect((await rows(f)).filter((r) => r.event === 'nudge')).toEqual([expect.objectContaining({ level: 1, notice: 1, last: false, tokens: 126_800, start: 126_800 })]);
   });
 
   it('M1 stores the frontier at the last reading, and neither the receipt nor the wake prints a size for the call', async () => {
@@ -653,7 +649,7 @@ describe('audit r4: readings only, measured landed lines, the milestone nudge, l
   it('M3 nudges with the milestone wording, asking a party that holds nothing for a first frontier, verbatim', async () => {
     const f = await begin();
     await step(f, 51_000);
-    expect((await read(f, 'tu-1')).context?.at(-1)).toBe('handoff-compaction: context 51k and increasing. A compaction drops what you have read, so reading done just before one is done twice: once the step in hand has its result saved and checked, and before you read for the next step, call mcp__handoff-compaction__handoff_compaction ' + nudgeArgs(f) + '. If the whole work finishes first, call it with the final report passed as reply, the finished steps removed from remaining, what the next turn needs added to done and findings, and next naming what follows the report: the call delivers the report as your final message and ends the turn. Only if mcp__handoff-compaction__handoff_compaction is missing from your tools, carry on without it.');
+    expect((await read(f, 'tu-1')).context?.at(-1)).toBe('handoff-compaction: context 51k and increasing. Once the step in hand has its result saved and checked, and before you read for the next step, call mcp__handoff-compaction__handoff_compaction ' + nudgeArgs(f) + '. If the whole work finishes first, call it with the final report passed as reply. Only if mcp__handoff-compaction__handoff_compaction is missing from your tools, carry on without it.');
   });
 
   it("L6 stores and carries every load file, with no room and no count cap, each up to 250 lines with where to Read the rest", async () => {
@@ -725,14 +721,14 @@ describe('the ratio is measured on the growth since the base, so the fixed overh
     return { f, set: (next: unknown) => void (live = next) };
   }
 
-  it('carries a 12,000-character brief whole for a sub-agent with 40k tokens of overhead growing 2.5 characters a token', async () => {
+  it('measures 2.5 characters a token for a sub-agent with 40k tokens of overhead and a 12,000-character brief', async () => {
     const { f, set } = await agent(44_800); // 40k of system prompt and tools, plus the brief's 4,800
     set(window(60_000));
     await step(f, 64_000, A1); // 19,200 tokens grown: 48,000 characters at 2.5
     await store(f, A1);
     const wake = await ask(f, work(48_000), A1);
-    expect(wake.messages[0].text).toBe(BRIEF); // whole: the sub-agent's first message, kept by handle
-    expect(await debugRows(f, 'wake')).toEqual([expect.objectContaining({ party: `agent:${A1}`, start: 2, kept: 2 })]); // the brief and its end line before the facts, two messages after the call
+    expect(wake.messages.slice(2)).toEqual(work(0).slice(-2)); // every message after the call
+    expect(await debugRows(f, 'wake')).toEqual([expect.objectContaining({ party: `agent:${A1}`, kept: 2 })]); // the two messages after the call
     expect(await debugRows(f, 'ratio')).toEqual([expect.objectContaining({ party: `agent:${A1}`, at: 'compact', baseChars: 12_000, baseTokens: 44_800, chars: 60_000, reading: 64_000, ratio: 2.5 })]);
   });
 
@@ -769,7 +765,7 @@ describe('the ratio is measured on the growth since the base, so the fixed overh
     await step(f, 63_000, A1); // 3,000 tokens grown, under RATIO_MIN_GROWTH
     await store(f, A1);
     const wake = await ask(f, work(1_000), A1);
-    expect(wake.messages[0].text).toBe(BRIEF); // whole: the sub-agent's first message, kept by handle
+    expect(wake.messages.slice(2)).toEqual(work(0).slice(-2)); // every message after the call
     expect(await debugRows(f, 'ratio-unmeasured')).toEqual([expect.objectContaining({ party: `agent:${A1}`, why: 'below-min-growth', baseChars: 12_000, baseTokens: 60_000, chars: 13_000, reading: 63_000 })]);
   });
 
@@ -779,7 +775,7 @@ describe('the ratio is measured on the growth since the base, so the fixed overh
     await step(f, 64_000, A1);
     await store(f, A1);
     const wake = await ask(f, work(200_000), A1);
-    expect(wake.messages[0].text).toBe(BRIEF); // whole: the sub-agent's first message, kept by handle
+    expect(wake.messages.slice(2)).toEqual(work(0).slice(-2)); // every message after the call
     const [row] = await debugRows(f, 'ratio-unmeasured');
     expect(row).toMatchObject({ party: `agent:${A1}`, at: 'compact', why: 'out-of-range', baseChars: 12_000, baseTokens: 44_800, chars: 212_000, reading: 64_000 });
     expect(row!.delta).toBeCloseTo(200_000 / 19_200, 6);
@@ -792,7 +788,7 @@ describe('the ratio is measured on the growth since the base, so the fixed overh
     await step(f, 64_000, A1);
     await store(f, A1);
     const wake = await ask(f, work(48_000), A1);
-    expect(wake.messages[0].text).toBe(BRIEF); // whole: the sub-agent's first message, kept by handle
+    expect(wake.messages.slice(2)).toEqual(work(0).slice(-2)); // every message after the call
     expect(await debugRows(f, 'session.messages-denied')).toContainEqual({ party: `agent:${A1}`, deny: 'agent a1b2c3d4e5 finished; no transcript saved' });
     expect(await debugRows(f, 'ratio-unmeasured')).toEqual([expect.objectContaining({ party: `agent:${A1}`, why: 'no-base', chars: null })]);
   });

@@ -18,7 +18,7 @@ const numbered = (lists, labelOf = (n) => n) => LISTS.map((n) => `### ${n}\n${li
 
 const old = Object.fromEntries(LISTS.map((n) => [n, (rung[n]?.items ?? []).map((x) => [x.id, x.text])]));
 let fresh;
-if (result.tool_called === 'frontier_rewrite') fresh = { lists: Object.fromEntries(LISTS.map((n) => [n, textsOf(result.input[n]).map((t, k) => [k + 1, t])])), objective: result.input.objective, next: result.input.next };
+if (String(result.input?.rewrite) === 'true' && !String(result.call_result ?? '').includes('rewrite ignored')) fresh = { lists: Object.fromEntries(LISTS.map((n) => [n, textsOf(result.input[n]).map((t, k) => [k + 1, t])])), objective: result.input.objective, next: result.input.next };
 else if (result.tool_called === 'handoff_compaction' && existsSync(join(dir, 'state/frontier.json'))) {
   const held = JSON.parse(readFileSync(join(dir, 'state/frontier.json'), 'utf8'));
   fresh = { lists: Object.fromEntries(LISTS.map((n) => [n, (held[n]?.items ?? []).map((x) => [x.id, x.text])])), objective: held.objective, next: held.next };

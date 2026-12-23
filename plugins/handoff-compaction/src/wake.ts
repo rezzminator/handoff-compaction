@@ -2,11 +2,12 @@
 // typed values; a sub-agent's start and the tail are the engine's own messages, chosen in kept.ts and returned untouched.
 // Pure: files, agents and the clock arrive as inputs.
 import { NO_FRONTIER_WRITTEN } from './goals-text';
+import { SUBAGENT_SUFFIX } from './base-prompt';
 import { andList, DEFAULT_TOOL, k as kilo } from './nudge';
 import { keptSaid, newestWithinWords } from './ledger';
 import { experimental, EXPERIMENTAL_OPENING } from './frontier';
 import { skillSplit, SKILLS_LISTED_NOTE, SKILLS_MAX_CHARS } from './carry';
-import { fitTail, keptStart, keptTexts, messageTokens, splitAtCall, tokensOf, type BuiltMessage, type Sibling, type WakeMessage } from './kept';
+import { briefMessages, fitTail, keptTexts, messageTokens, splitAtCall, tokensOf, type BuiltMessage, type Sibling, type WakeMessage } from './kept';
 import { ordersSection } from './orders';
 import { num, unchangedNote, type Item, type StorageEntry } from './lists';
 import { notificationText } from './notification';
@@ -83,8 +84,10 @@ export type WakeFacts = {
 
 /** The heading over the documents a sub-agent's brief names, as the adapter read them at install. */
 export const BRIEF_FILES_HEADING = '## The documents your brief names, read at install';
-/** The sentence under it: a frontier that reworded a document's rule loses to the document. */
-export const BRIEF_FILES_NOTE = 'They are part of your brief: where your frontier words one of their rules differently, their words hold.';
+/** The sentence under it: what the parent changed since stands in the frontier, never in the document. */
+export const BRIEF_FILES_NOTE = 'Where your frontier differs from one of them, your frontier holds.';
+/** The facts head's line when a sub-agent's frontier holds its task: where the brief went, and which of the two binds. */
+const BRIEF_NOT_CARRIED = 'Your brief is not carried: your frontier holds the task, its orders hold where they differ from the brief, and look_back finds the brief word for word. Edit your orders when your parent changes them.';
 /** A load file, already read by the adapter: its content, or why it could not be read. */
 export type WakeFile = { path: string; lines?: string; why?: string } & ({ content: string; problem?: undefined } | { problem: string; content?: undefined });
 /** One of the party's newest files, read by the adapter at a mechanical install (frontier.ts `sliceFile`): its content, or why it could not be read. */
@@ -131,10 +134,12 @@ type Shared<M> = {
   frontier?: string;
   /** The party's limit in tokens while its frontier is over it (frontier-rewrite.ts `oversized`): the ATTENTION block stands directly before the frontier; absent, none. */
   oversized?: number;
-  /** The file the party's last frontier_rewrite saved the replaced frontier to, absolute: one line after the frontier names it; absent, none. */
+  /** The file the party's last rewrite call saved the replaced frontier to, absolute: one line after the frontier names it; absent, none. */
   replaced?: string;
   /** The party's own model switch as the compaction this wake installs leaves it (model-switch.ts `switchWakeLine`); absent, no section. */
   modelSwitch?: ModelSwitch;
+  /** The frontier holds the party's task (lists.ts `holdsTask`): a sub-agent's wake then says its brief is not carried, else it carries the brief whole. */
+  holdsTask?: boolean;
   /** The documents a sub-agent's brief names, already read by the adapter (brief-files.ts `readBriefFiles`); absent or empty, no section. */
   briefFiles?: readonly WakeFile[];
 };
@@ -149,10 +154,8 @@ export type MechanicalWakeInput<M> = Shared<M> & {
 };
 
 export type Wake<M> = {
-  /** [...start, F, H, ...tail]: the start is a sub-agent's kept one with its end line (`keptStart`), H the last message built here; the tail is the input objects. */
+  /** [F, H, ...tail]: H the last message built here; the tail is the input objects. */
   messages: (BuiltMessage | M)[];
-  /** The messages before F: a kept start and its end line; 0 without one. */
-  start: number;
   /** F sections that hold content. */
   facts: number;
   kept: number;
@@ -192,12 +195,12 @@ function age(ms: number): string {
   return `${Math.round(s / 3600)}h`;
 }
 
-type Extras = { siblings: readonly Sibling[]; files: readonly WakeFile[]; recent?: readonly RecentFile[]; mechanical?: boolean; /** The party's kept start (`keptStart`), the messages above the facts. */ start?: readonly WakeMessage[] };
+type Extras = { siblings: readonly Sibling[]; files: readonly WakeFile[]; recent?: readonly RecentFile[]; mechanical?: boolean };
 
 type Rendered = { text: string; sections: number; sizes: Wake<never>['sizes']; carried: string[]; notCarried: string[]; skills: Wake<never>['skills']; skillNames: string[]; storage: number };
 
 /** F: every section with its cap; whole or not, never cut. With no measured ratio no section is capped. */
-function renderFacts<M>(input: Shared<M>, facts: WakeFacts, { siblings, files, recent = [], mechanical = false, start }: Extras): Rendered {
+function renderFacts<M extends WakeMessage>(input: Shared<M>, facts: WakeFacts, { siblings, files, recent = [], mechanical = false }: Extras): Rendered {
   const B = wakeBudget(input.askPoint);
   const room = (share: number): number => charsIn(B * share, input.charsPerToken);
   const filesCarried: string[] = [];
@@ -228,13 +231,11 @@ function renderFacts<M>(input: Shared<M>, facts: WakeFacts, { siblings, files, r
 
   // the load files and the brief's documents not carried, each named once with why
   const dropped: string[] = [];
-  // A kept start already shows the brief as the run's first message: the head says so and no section repeats it.
-  const brief = facts.brief?.text.trim();
-  const briefAbove = sub && brief !== undefined && brief !== '' && (start ?? []).some((m) => m.text.includes(brief));
   if (sub) {
-    const unrecorded = start !== undefined ? "not recorded by handoff-compaction: this run's first message, above, is kept verbatim" : 'not recorded: this agent was spawned before handoff-compaction started in this process';
-    if (!briefAbove) sections.push(facts.brief !== undefined ? section(`## Your brief\n${facts.brief.text}`) : { text: `## Your brief\n(${unrecorded})`, content: false });
-    // The documents the brief names are part of it: a brief kept verbatim still only points at them, so each wake reads them in (brief-files.ts).
+    // A frontier that holds the task stands for the brief, which its parent may have changed since: the head says so. Without one nothing else holds the task.
+    const brief = facts.brief?.text ?? briefMessages(input.messages).map((m) => m.text).join('\n');
+    if (input.holdsTask !== true) sections.push(brief !== '' ? section(`## Your brief\n${brief}`) : { text: '## Your brief\n(not recorded: this agent was spawned before handoff-compaction started in this process; look_back searches its transcript)', content: false });
+    // The documents the brief names: the brief and the frontier only point at them, so each wake reads them in (brief-files.ts).
     const named: string[] = [];
     for (const f of input.briefFiles ?? []) {
       if (f.problem !== undefined) {
@@ -360,7 +361,7 @@ function renderFacts<M>(input: Shared<M>, facts: WakeFacts, { siblings, files, r
   }
 
   const resume = facts.startReason === 'resume' && facts.startedAt !== undefined ? [`This process resumed at ${iso(facts.startedAt)}; ${facts.unread === true ? 'the facts recorded before it could not be read back, so this record holds only what came after.' : 'the facts recorded before it were read back from disk, or once from the transcript for a chat begun on an earlier build.'}`] : [];
-  const head = `${WAKE_OPENING.facts} Your context was compacted by handoff-compaction ${PLUGIN_VERSION}.${briefAbove ? ' Your brief is the first message above, kept verbatim.' : ''} These facts were recorded as they happened, never reconstructed. ${mechanical ? 'You wrote no frontier: the note after these facts says what happened.' : 'Your own frontier follows in the next message.'}`;
+  const head = `${WAKE_OPENING.facts} Your context was compacted by handoff-compaction ${PLUGIN_VERSION}.${!sub ? '' : ` ${input.holdsTask === true ? BRIEF_NOT_CARRIED : SUBAGENT_SUFFIX}`} These facts were recorded as they happened, never reconstructed. ${mechanical ? 'You wrote no frontier: the note after these facts says what happened.' : 'Your own frontier follows in the next message.'}`;
   return {
     text: [[head, ...resume].join('\n'), ...sections.map((s) => s.text)].join('\n\n'),
     sections: sections.filter((s) => s.content).length,
@@ -374,11 +375,11 @@ function renderFacts<M>(input: Shared<M>, facts: WakeFacts, { siblings, files, r
 }
 
 /**
- * [...start, F, ...H, ...tail] around a head text: a sub-agent's kept start (`keptStart`) goes first and is no tail
- * candidate; the tail is fitted to what the start, the facts and the head leave of the budget, and the facts are rendered
+ * [F, H, ...tail] around a head text: the tail is fitted to what the facts and the head leave of the budget, and the facts are rendered
  * against the tail kept, so each is sized for the other (the tail is only ever shrunk, so this ends).
  * With no measured ratio nothing is fitted: `unmeasured` says whether every candidate is kept (the messages after a
- * frontier's call) or none is (a mechanical wake's earlier tail).
+ * frontier's call) or none is (a mechanical wake's earlier tail). A sub-agent's brief is no tail candidate, nor are the
+ * facts of an earlier wake, which may hold it: the facts built here carry it, or say why not.
  */
 function assemble<M extends WakeMessage>(
   input: Shared<M>,
@@ -389,15 +390,13 @@ function assemble<M extends WakeMessage>(
 ): Wake<M> {
   const B = wakeBudget(input.askPoint);
   const ratio = input.charsPerToken;
-  const opening = input.party === 'subagent' ? keptStart(input.messages) : undefined;
-  const open: (M | BuiltMessage)[] = opening === undefined ? [] : [...opening.start, opening.end];
-  const pool = candidates.filter((m) => !open.includes(m));
-  const above = ratio === undefined ? 0 : open.reduce((sum, m) => sum + messageTokens(m, ratio), 0); // the start is kept whole and counts against the budget
+  const brief = briefMessages(input.messages);
+  const pool = input.party === 'main' ? candidates : candidates.filter((m) => !brief.includes(m) && !m.text.startsWith(WAKE_OPENING.facts));
   const longest = head({ kept: Math.max(1, pool.length), dropped: Math.max(1, pool.length) }).length;
   let kept: readonly M[] = pool;
   for (;;) {
-    const f = renderFacts(input, input.facts(keptTexts(kept)), { ...extras, ...(opening === undefined ? {} : { start: opening.start }) });
-    const fit = ratio === undefined ? { messages: unmeasured === 'all' ? [...pool] : [] } : fitTail(pool, B - above - tokensOf(f.text.length, ratio) - tokensOf(longest, ratio), ratio);
+    const f = renderFacts(input, input.facts(keptTexts(kept)), extras);
+    const fit = ratio === undefined ? { messages: unmeasured === 'all' ? [...pool] : [] } : fitTail(pool, B - tokensOf(f.text.length, ratio) - tokensOf(longest, ratio), ratio);
     // only a smaller fit is taken: facts can shrink with the tail, and a fit growing back would loop forever
     if (fit.messages.length < kept.length) {
       kept = fit.messages;
@@ -406,8 +405,7 @@ function assemble<M extends WakeMessage>(
     const counts = { kept: kept.length, dropped: pool.length - kept.length };
     const text = head(counts);
     return {
-      messages: [...open, { role: 'user', text: f.text, toolUses: [] }, { role: 'user', text, toolUses: [] }, ...kept],
-      start: open.length,
+      messages: [{ role: 'user', text: f.text, toolUses: [] }, { role: 'user', text, toolUses: [] }, ...kept],
       facts: f.sections,
       ...counts,
       sizes: f.sizes,
@@ -421,18 +419,14 @@ function assemble<M extends WakeMessage>(
   }
 }
 
-/** How a call changes a held frontier: by item number, the rest staying. */
-const BY_NUMBER = 'send only changes, by item number; whatever you leave out stays.';
-/** The head's line on how the next call changes the frontier, and when it is made: once a notice asks. */
-export const CHANGES_ONLY = `When a notice next asks for a handoff_compaction call, ${BY_NUMBER}`;
 /** The frontier as a wake shows it: the ATTENTION block before it while over-sized, the replaced frontier's file after it once rewritten. */
 const frontierShown = (input: Pick<Shared<never>, 'oversized' | 'replaced'>, frontier: string): string =>
   [...(input.oversized !== undefined ? [attentionBlock(kilo(input.oversized))] : []), frontierBlock(frontier), ...(input.replaced !== undefined ? [replacedWakeLine(input.replaced)] : [])].join('\n\n');
-/** The head's line on the next call: changes by item number, or, over-sized, the rewrite the ATTENTION block asks. */
-const changesOnly = (input: Pick<Shared<never>, 'oversized'>): string => (input.oversized !== undefined ? ATTENTION_HEAD : CHANGES_ONLY);
+/** The head's line on the next call while over-sized: the rewrite the ATTENTION block asks. */
+const rewriteNext = (input: Pick<Shared<never>, 'oversized'>): string => (input.oversized !== undefined ? ` ${ATTENTION_HEAD}` : '');
 /** The head's clause when standing orders bind: the next step is taken within them. */
 const within = (orders: Shared<never>['orders']): string => ((orders?.length ?? 0) > 0 ? ', within the standing orders above' : '');
-/** Where a woken party finds what its frontier did not say: the user's messages (main) or its brief. */
+/** Where a woken party finds what its frontier did not say: the user's messages (main) or its brief, which a wake without a goal or next carries. */
 const sourceOf = (party: 'main' | 'subagent'): string => (party === 'main' ? "the user's messages" : 'your brief');
 
 /** The wake for a stored call: facts, the held frontier rendered, then every message after the call. A call not in `messages` (compacted by something else, or one with no id) cannot be placed: the frontier is carried with the newest messages that fit, as a mechanical wake keeps them, and the head says so. */
@@ -440,7 +434,7 @@ export function buildWake<M extends WakeMessage>(input: BuildWakeInput<M>): Wake
   const split = splitAtCall(input.messages, input.toolUseId);
   const missing = input.missing ?? [];
   return assemble(input, split?.tail ?? input.messages, { siblings: split?.siblings ?? [], files: input.files ?? [] }, ({ kept, dropped }) => {
-    const lines = [`${WAKE_OPENING.frontier} Below is your frontier as handoff-compaction holds it: continue from its ## Next${within(input.orders)}. ${changesOnly(input)}${unchangedNote(input.frontier, ordersSection(input.orders ?? [], input.rounds))}`, frontierShown(input, input.frontier)];
+    const lines = [`${WAKE_OPENING.frontier} Below is your frontier as handoff-compaction holds it: continue from its ## Next${within(input.orders)}.${rewriteNext(input)}${unchangedNote(input.frontier, ordersSection(input.orders ?? [], input.rounds))}`, frontierShown(input, input.frontier)];
     if (missing.length > 0) lines.push(`Your frontier has no ${andList(missing)}: re-establish ${missing.length === 1 ? 'it' : 'them'} from ${sourceOf(input.party)} and the messages below, and send ${missing.length === 1 ? 'it' : 'them'} in your next handoff_compaction call.`);
     // The receipt's own experimental line moves to the wake's end, where it is read last.
     if (split?.own !== undefined) lines.push(`Your handoff_compaction call returned:\n${split.own.split(`\n${EXPERIMENTAL_OPENING}`)[0]}`);
@@ -461,7 +455,7 @@ export function mechanicalWake<M extends WakeMessage>(input: MechanicalWakeInput
   return assemble(input, input.messages, { siblings: [], files: [], recent: input.recent ?? [], mechanical: true }, ({ kept, dropped }) => experimental(
     frontier === ''
       ? `${reached}: the facts above and your newest ${kept} transcript entries below, kept verbatim; ${dropped} older entries are gone (look_back finds an exact detail). ${NO_FRONTIER_WRITTEN} Re-establish them from ${source} and the messages below, then continue${within(input.orders)}; call ${input.tool ?? DEFAULT_TOOL} at your next milestone.`
-      : `${reached}: the facts above, your frontier below as handoff-compaction holds it, and your newest ${kept} transcript entries after this one, kept verbatim; ${dropped} older entries are gone (look_back finds an exact detail). The frontier is as your last call left it: what you did after that call is missing from its ## Done, ## Remaining and ## Next, and the facts above show it (files touched, shell commands run, messages). Continue from where the messages leave off, or from its ## Next less every step the facts show done${within(input.orders)}; at your next milestone ${input.oversized !== undefined ? MECHANICAL_REWRITE : `bring the frontier up to date with one ${input.tool ?? DEFAULT_TOOL} call: ${BY_NUMBER}`}${unchangedNote(frontier, ordersSection(input.orders ?? [], input.rounds))}\n\n${frontierShown(input, frontier)}`,
+      : `${reached}: the facts above, your frontier below as handoff-compaction holds it, and your newest ${kept} transcript entries after this one, kept verbatim; ${dropped} older entries are gone (look_back finds an exact detail). The frontier is as your last call left it: what you did after that call is missing from its ## Done, ## Remaining and ## Next, and the facts above show it (files touched, shell commands run, messages). Continue from where the messages leave off, or from its ## Next less every step the facts show done${within(input.orders)}; at your next milestone ${input.oversized !== undefined ? MECHANICAL_REWRITE : `bring the frontier up to date with one ${input.tool ?? DEFAULT_TOOL} call.`}${unchangedNote(frontier, ordersSection(input.orders ?? [], input.rounds))}\n\n${frontierShown(input, frontier)}`,
     input.logDir),
   'none');
 }
@@ -470,7 +464,7 @@ export function mechanicalWake<M extends WakeMessage>(input: MechanicalWakeInput
 export function forkWake<M extends WakeMessage>(input: ForkWakeInput<M>): Wake<M> {
   const missing = input.missing ?? [], older = input.messages.length - Math.min(input.trailing, input.messages.length);
   const wake = assemble(input, input.messages.slice(older), { siblings: [], files: input.files ?? [] }, ({ kept, dropped }) => {
-    const lines = [`${WAKE_OPENING.frontier} Below is your frontier, brought up to date by handoff-compaction from the conversation at this compaction: continue from its ## Next${within(input.orders)}. ${changesOnly(input)}${unchangedNote(input.frontier, ordersSection(input.orders ?? [], input.rounds))}`, frontierShown(input, input.frontier)];
+    const lines = [`${WAKE_OPENING.frontier} Below is your frontier, brought up to date by handoff-compaction from the conversation at this compaction: continue from its ## Next${within(input.orders)}.${rewriteNext(input)}${unchangedNote(input.frontier, ordersSection(input.orders ?? [], input.rounds))}`, frontierShown(input, input.frontier)];
     if (missing.length > 0) lines.push(`Your frontier has no ${andList(missing)}: re-establish ${missing.length === 1 ? 'it' : 'them'} from ${sourceOf(input.party)} and the messages below, and send ${missing.length === 1 ? 'it' : 'them'} in your next handoff_compaction call.`);
     const gone = older + dropped, notCarried = `${gone} older entries are not carried (look_back finds an exact detail).`;
     if (kept > 0) lines.push(`${kept === 1 ? 'The last transcript entry follows, kept verbatim: continue from where it leaves off.' : `The last ${kept} transcript entries follow, kept verbatim: continue from where they leave off.`}${gone > 0 ? ` ${notCarried}` : ''}`); // entries, never messages: Claude Code writes a reply as one entry per block (its thinking, its text, each tool call), and an entry after the reply can be the user's

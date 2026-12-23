@@ -1,4 +1,4 @@
-import { START_END, tokensOf, type WakeMessage } from './kept';
+import { tokensOf, type WakeMessage } from './kept';
 import { k } from './nudge';
 import { sizeTokens, type PartySizes, type Size } from './options';
 
@@ -113,16 +113,15 @@ const wakeChars = (messages: readonly WakeMessage[]): number =>
  * wake (`turnStart`: a turn-end install, one before a call's reply is delivered, /compact), which sends again all the
  * session's first request did, the wake in its conversation's place; within its turn, RESENT_ROWS. The breakdown, never
  * main's first reading, as after a resume that reading holds the whole resumed conversation. For a sub-agent it is
- * its first reading of the session (`first`), as its wake keeps its start (kept.ts `keptStart`), whose messages up to
- * START_END are then not counted again. Undefined when that part is not known: main with no breakdown rows, a
+ * its first reading of the session (`first`) less its brief's characters (`brief`), which that reading held and the wake
+ * carries in its own messages or leaves out. Undefined when that part is not known: main with no breakdown rows, a
  * sub-agent with no first reading (a plugin reloaded since it, a party not judged managed).
  */
-export function afterEstimate(given: { party: 'main' | 'subagent'; turnStart: boolean; breakdown?: UsageBreakdown; first?: number; messages: readonly WakeMessage[]; ratio?: number }): number | undefined {
+export function afterEstimate(given: { party: 'main' | 'subagent'; turnStart: boolean; breakdown?: UsageBreakdown; first?: number; brief?: number; messages: readonly WakeMessage[]; ratio?: number }): number | undefined {
   const rows = given.breakdown?.categories?.filter((row) => row.kind === 'used' && (given.turnStart ? row.id !== 'messages' : RESENT_ROWS.has(row.id ?? '')));
   const left = given.party === 'subagent' ? given.first : rows === undefined || rows.length === 0 ? undefined : rows.reduce((n, row) => n + (row.tokens ?? 0), 0);
   if (left === undefined) return undefined;
-  const start = given.party === 'main' ? -1 : given.messages.findIndex((m) => m.role === 'assistant' && m.text === START_END);
-  return left + tokensOf(wakeChars(given.messages.slice(start + 1)), given.ratio ?? ESTIMATE_RATIO);
+  return left + tokensOf(wakeChars(given.messages) - (given.party === 'main' ? 0 : given.brief ?? 0), given.ratio ?? ESTIMATE_RATIO);
 }
 
 /**

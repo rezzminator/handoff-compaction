@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# One frontier_rewrite run: a real Claude Code chat on Sonnet, started on a private copy of this plugin with one version's
+# One rewrite run: a real Claude Code chat on Sonnet, started on a private copy of this plugin with one version's
 # wording overlaid, whose session already holds a rung as its stored frontier, faces three prompts until its first
 # compaction call after the wake; that call is captured, the chat killed, the run priced and written into the lab.
 # Usage: run.sh --rung <file in rungs/> --version <vN> --effort <medium|high> --run <n>

@@ -44,11 +44,11 @@ export const DEFAULT_IGNORE_MODELS: readonly string[] = ['haiku'];
 export const DEFAULT_IGNORE_CEILING: Size = { tokens: 250_000 };
 /** Skills and commands pinned in every wake by name, as frontmatter's handoff-compaction-keep pins one by its file: none. */
 export const DEFAULT_KEEP_SKILLS: readonly string[] = [];
-/** Agent types whose `handoff_compaction` call compacts at any size: none, every sub-agent's call is judged by its notice point. */
+/** Agent types whose `handoff_compaction` call compacts at any size: none, every sub-agent's call is judged by where its nudges start. */
 export const DEFAULT_SUBAGENT_CALL_COMPACTS: readonly string[] = [];
-/** The frontier's size, in characters of every live item, the goals and next, past which the result of a call whose lists hold no item asks for a shorter goals and next (lists.ts `sizeLines`): 1.5 times the 8,000 a whole-rewrite frontier stayed near, a design budget to tune, never a measured size. */
+/** The frontier's size, in characters of every live item, place and next, past which the result of a call whose lists hold no item asks for a shorter goals and next (lists.ts `sizeLines`): 1.5 times the 8,000 a whole-rewrite frontier stayed near, a design budget to tune, never a measured size. */
 export const DEFAULT_FRONTIER_WARN_CHARS = 12_000;
-/** The frontier's size in tokens past which the wake and the notices ask for a whole rewrite through frontier_rewrite (frontier-rewrite.ts `oversized`): a design budget to tune, never a measured size; 0 turns the flow off. */
+/** The frontier's size in tokens past which the wake and the notices ask for a whole rewrite, a `rewrite: true` call (frontier-rewrite.ts `oversized`): a design budget to tune, never a measured size; 0 turns the flow off. */
 export const DEFAULT_FRONTIER_MAX_TOKENS = 25_000;
 /** The debug log (`debug.jsonl`): a row at every step. */
 export const DEFAULT_DEBUG = true;
@@ -153,7 +153,7 @@ export type ResolvedOptions = {
   subagentCallCompacts: string[];
   /** The frontier's size in characters past which a call's result warns (lists.ts `sizeLines`). */
   frontierWarnChars: number;
-  /** The frontier's size in tokens past which it is over-sized and the model is told to rewrite it whole with frontier_rewrite (frontier-rewrite.ts `oversized`); 0 turns that flow off. */
+  /** The frontier's size in tokens past which it is over-sized and the model is told to rewrite it whole with a `rewrite: true` call (frontier-rewrite.ts `oversized`); 0 turns that flow off. */
   frontierMaxTokens: number;
   debug: boolean;
   /** HANDOFF_COMPACTION_MAIN_FORK: a /compact the user types in an idle main chat gets a frontier written by a fork. */

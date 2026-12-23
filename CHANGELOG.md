@@ -2,6 +2,21 @@
 
 Every release of handoff-compaction, named sub-agent-compact before 1.0.0. Versions follow [semantic versioning](https://semver.org); each release is the `main` commit tagged `handoff-compaction--v<version>` (`forward-compaction--v<version>` through 2.14.0, `sub-agent-compact--v<version>` before 1.0.0), with a GitHub release carrying the section below.
 
+## [Unreleased]
+
+### Changed
+
+- **Breaking: one tool.** `frontier_rewrite` is gone; an over-sized frontier is rewritten by `handoff_compaction` with `"rewrite": true`, with the same saved copy and guards. A permission list or an agent's `tools:` naming the old tool no longer matches anything.
+- **A lean `handoff_compaction`.** Its description and schema, sent with every request, went from 10,479 to 6,549 characters, each rule said once.
+- **The main chat's nudges start where its calls compact.** Its first nudge goes out at 100k (`HANDOFF_COMPACTION_MAIN_FINISH_START`) and one nudge step above its floor, or at its nudge start when that is sooner, after a compaction too; the separate finish notice is gone, as the first nudge carries its rule.
+- **A sub-agent's brief leaves its wake once its frontier holds the task.** With an open goal and a next, a wake says the brief is not carried, that the frontier's orders hold where they differ, and that `look_back` finds it; without them the brief is carried whole. Where a document the brief names differs from the frontier, the frontier holds. A sub-agent's first notice asks for the brief's rules in orders.
+
+### Added
+
+- **`places`.** A map of where things are, `{"what you looked for": "path:line name"}`, kept per chat and sub-agent across every compaction and shown in each wake; `null` removes a key.
+- **Each chat offered the tool is told what handoff-compaction is before its first message.** `handoff_compaction`'s description is a short base prompt, and a sub-agent reads one more note on what becomes of its brief. The rules that always hold (keeping the frontier clean, what goes in storage, how to read a wake) moved there from the nudges and wakes, so the main chat's first nudge is about half as long.
+- **`[Context-size: N%]`** ends a tool result at each new whole percent of the max context, from the point where a call compacts.
+
 ## [4.0.0] — 2026-12-22
 
 ### Changed

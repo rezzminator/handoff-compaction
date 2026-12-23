@@ -34,6 +34,8 @@ export type Script = {
   home?: string;
   agents?: () => unknown;
   compact?: (args?: unknown) => unknown;
+  /** What `$.session.append(args)` answers; the row as stored by default. */
+  append?: (args: unknown) => unknown;
   now?: number;
   /** Answers a `$.process.run` in place of running it (a promise that never settles: a run that never returns); `undefined` runs it for real. */
   run?: (argv: string[], init?: { stdin?: string; cwd?: string }) => { exitCode: number; stdout: string; stderr: string } | Promise<never> | undefined;
@@ -91,6 +93,7 @@ export function fakeEngine(script: Script = {}) {
   const invalidated: string[] = [];
   const presses = new Map<string, () => void>(); // Each Button a render hook drew, by its key: a test presses it as a click does.
   const compactCalls: unknown[][] = [];
+  const appends: unknown[] = []; // `$.session.append` calls
   const forkCalls: { prompt: string; effort?: string }[] = [];
   const completeCalls: TrialRequest[] = [];
   const submitCalls: { text: string }[] = []; // `$.prompt.submit` calls, each answered as the engine answers a plugin's prompt
@@ -124,6 +127,7 @@ export function fakeEngine(script: Script = {}) {
         return script.compact ? script.compact(...args) : { messages: [] };
       },
       authorize: async () => credential,
+      append: async (args: { message: unknown }) => (appends.push(args), script.append === undefined ? { message: args.message, uuid: `u-${appends.length}` } : script.append(args)),
     },
     http: {
       /** The Models API alone: one model by its id, answered only to a request that spends the session's handle, as the real one answers. */
@@ -258,7 +262,7 @@ export function fakeEngine(script: Script = {}) {
   }
 
   return {
-    $, home, vars, screen, configSets, unscripted, invalidated, presses, compactCalls, forkCalls, completeCalls, submitCalls, yielded, fetches, hooks, dispatch,
+    $, home, vars, screen, configSets, unscripted, invalidated, presses, compactCalls, appends, forkCalls, completeCalls, submitCalls, yielded, fetches, hooks, dispatch,
     advance: (ms: number) => void (now += ms),
     texts: () => screen.map((c) => c.text),
     cleanup: () => rmSync(home, { recursive: true, force: true }),
@@ -269,4 +273,4 @@ export function fakeEngine(script: Script = {}) {
 export const usage = (input: number, output?: number) => ({ usage: { input_tokens: input, cache_read_input_tokens: 0, cache_creation_input_tokens: 0, ...(output !== undefined ? { output_tokens: output } : {}) } });
 
 /** A nudge's call words for a fake's main party while it holds no frontier: its storage folder under the fake's `home`, the session `session-1` in the session root `home`. */
-export const nudgeArgs = (f: { home: string }): string => `with goals, next and what the rest of the work needs added to orders, decisions, done, remaining and findings; what only a later step reads goes in storage, and so does every brief you sent an agent, whole, and any command recipe or result table you may need again word for word (write it as a .md file in ${join(f.home, '.local/state/handoff-compaction', basename(f.home), 'session-1', 'storage')}/, then storage.add its name and description); load_files only what the next step reads, a long file by its line range`;
+export const nudgeArgs = (f: { home: string }): string => `with goals, next and what the rest of the work needs added to orders, decisions, done, remaining and findings; your storage folder is ${join(f.home, '.local/state/handoff-compaction', basename(f.home), 'session-1', 'storage')}/`;

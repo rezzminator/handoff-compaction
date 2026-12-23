@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import { heldShown, Parties, type StoredFrontier } from '../plugins/handoff-compaction/src/parties.ts';
-import { nudgeLevel } from '../plugins/handoff-compaction/src/nudge.ts';
 import { PartyFiles } from '../plugins/handoff-compaction/src/disk.ts';
 import { emptyHeld } from '../plugins/handoff-compaction/src/lists.ts';
 
@@ -16,7 +15,7 @@ const frontier = (toolUseId: string, storedAtTokens = 41_200, compacts = true): 
 describe('Parties state', () => {
   it('creates a party on first touch with the defaults', () => {
     const parties = new Parties();
-    expect(parties.get('main')).toMatchObject({ key: 'main', label: 'main', nudgeLevel: 0, absorbNext: false, nudges: 0, finishTold: false, installs: 0 });
+    expect(parties.get('main')).toMatchObject({ key: 'main', label: 'main', absorbNext: false, nudges: 0, installs: 0 });
     expect(parties.get('main').stored).toBeUndefined();
     expect(parties.get('main').reading).toBeUndefined();
     expect(parties.get('agent:a1').label).toBe('agent:a1');
@@ -99,18 +98,10 @@ describe('store and takeStored', () => {
 });
 
 describe('nudgeDue (R30)', () => {
-  it('is true once per level, false on the second call at the same level', () => {
+  it('is true at the first reading asked for, then each time the context has grown by every past the last nudge', () => {
     const parties = new Parties();
-    expect(parties.nudgeDue('main', 2)).toBe(true);
-    expect(parties.nudgeDue('main', 2)).toBe(false);
-  });
-
-  it('is true again at a higher level, false at a lower one', () => {
-    const parties = new Parties();
-    expect(parties.nudgeDue('main', 1)).toBe(true);
-    expect(parties.nudgeDue('main', 2)).toBe(true);
-    expect(parties.nudgeDue('main', 1)).toBe(false);
-    expect(parties.get('main').nudges).toBe(2); // the delivered ones only
+    expect([158_000, 177_999, 178_000, 178_001].map((tokens) => parties.nudgeDue('main', tokens, 20_000))).toEqual([true, false, true, false]);
+    expect(parties.get('main')).toMatchObject({ nudges: 2, nudgedAt: 178_000 }); // the delivered ones only
   });
 
   it('ends the one ask a stored call waits for, and touches no party that stored nothing', () => {
@@ -123,93 +114,23 @@ describe('nudgeDue (R30)', () => {
     expect(parties.get('main').stored).toMatchObject({ toolUseId: 't1', compacts: true, waits: false });
   });
 
-  it('owes nothing at level 0 and nothing while a frontier is stored', () => {
+  it('owes nothing while a frontier waits to install, nor between an install and the next reading', () => {
     const parties = new Parties();
-    expect(parties.nudgeDue('main', 0)).toBe(false);
     parties.store('main', frontier('t1'));
-    expect(parties.nudgeDue('main', 5)).toBe(false);
+    expect(parties.nudgeDue('main', 60_000, 10_000)).toBe(false);
     parties.store('main', frontier('t2', 41_200, false)); // a call that compacts nothing waits for no install
-    expect(parties.nudgeDue('main', 5)).toBe(true);
+    expect(parties.nudgeDue('main', 60_000, 10_000)).toBe(true);
+    parties.installed('main');
+    expect(parties.nudgeDue('main', 90_000, 10_000)).toBe(false);
+    parties.read('main', 30_000);
+    expect(parties.nudgeDue('main', 61_000, 10_000)).toBe(true); // counted from the install, not from the last nudge before it
   });
 
-  it('keeps each party\'s levels apart', () => {
+  it('keeps each party\'s nudges apart, and a held ask owes no extra one', () => {
     const parties = new Parties();
-    expect(parties.nudgeDue('main', 1)).toBe(true);
-    expect(parties.nudgeDue('agent:a1', 1)).toBe(true);
-  });
-
-  it('is the same after a held ask: a held ask owes no extra nudge', () => {
-    const parties = new Parties();
-    expect(parties.nudgeDue('main', 2)).toBe(true);
+    expect([parties.nudgeDue('main', 60_000, 10_000), parties.nudgeDue('agent:a1', 60_000, 10_000)]).toEqual([true, true]);
     parties.asked('main', 'skip');
-    expect(parties.nudgeDue('main', 2)).toBe(false);
-    expect(parties.nudgeDue('main', 3)).toBe(true);
-    parties.asked('agent:a1', 'skip');
-    expect(parties.nudgeDue('agent:a1', 0)).toBe(false);
-  });
-});
-
-describe('the first reading after an install (no re-nudge)', () => {
-  it('absorbs that reading\'s level silently; the next nudge goes only past it', () => {
-    // A 200k-window party, start 30k, every 10k: installed, its first reading 61k is level 4.
-    const parties = new Parties();
-    parties.nudgeDue('agent:a1', 6);
-    parties.installed('agent:a1');
-    expect(parties.get('agent:a1').absorbNext).toBe(true);
-    expect(parties.nudgeDue('agent:a1', 1)).toBe(false); // only the wake's estimate is known yet
-    parties.read('agent:a1', 61_000, 4);
-    expect(parties.get('agent:a1')).toMatchObject({ absorbNext: false, nudgeLevel: 4 });
-    expect(parties.nudgeDue('agent:a1', 4)).toBe(false);
-    expect(parties.nudgeDue('agent:a1', 5)).toBe(true); // 70k
-  });
-
-  it('absorbs a first reading below the start as level 0: the start still nudges', () => {
-    const parties = new Parties();
-    parties.installed('main');
-    parties.read('main', 20_000, 0);
-    expect(parties.nudgeDue('main', 1)).toBe(true);
-  });
-
-  it('absorbs only the first reading: later readings nudge as usual', () => {
-    const parties = new Parties();
-    parties.installed('main');
-    parties.read('main', 61_000, 4);
-    parties.read('main', 72_000, 5);
-    expect(parties.get('main').nudgeLevel).toBe(4);
-    expect(parties.nudgeDue('main', 5)).toBe(true);
-  });
-
-  it('sends no nudge loop after a wake (S2, decisions 0f3e8b92 rows 20-25): the next one only once the context grew by its working room past the first reading', () => {
-    // start 80k, every 20k: the floor each wake settles at (its second reading, the first being 20k lower), the ceiling, and the first reading that is nudged again.
-    const cases: [woke: number, ceiling: number, due: number][] = [
-      [78_000, 800_000, 158_000], // far from the ceiling: the start's 80k of room
-      [66_560, 160_000, 120_000], // held to two every below the ceiling
-      [110_000, 160_000, 130_000], // already past that hold: one every
-    ];
-    for (const [woke, ceiling, first] of cases) {
-      const marks = { room: 80_000, every: 20_000, ceiling };
-      const at = (tokens: number) => nudgeLevel(tokens, 80_000, marks.every);
-      const parties = new Parties();
-      parties.nudgeDue('agent:a1', at(85_000), 85_000, marks);
-      parties.installed('agent:a1');
-      parties.read('agent:a1', woke - 20_000, at(woke - 20_000));
-      const due = (tokens: number) => (parties.read('agent:a1', tokens, at(tokens)), parties.nudgeDue('agent:a1', at(tokens), tokens, marks));
-      expect([woke, woke + 1_000, first - 1, first].map(due), `woke at ${woke}, ceiling ${ceiling}`).toEqual([false, false, false, true]);
-    }
-  });
-
-  it('sends no nudge within every of the last one: a nudge held back to just under a level boundary is not followed by the next level\'s', () => {
-    const marks = { room: 80_000, every: 20_000, ceiling: 800_000 };
-    const at = (tokens: number) => nudgeLevel(tokens, 80_000, marks.every);
-    const parties = new Parties();
-    const due = (tokens: number) => (parties.read('agent:a1', tokens, at(tokens)), parties.nudgeDue('agent:a1', at(tokens), tokens, marks));
-    expect([158_000, 161_000, 177_999, 178_000].map(due)).toEqual([true, false, false, true]); // 161k is the next level, 3k later
-  });
-
-  it('absorbs nothing for a party never installed', () => {
-    const parties = new Parties();
-    parties.read('main', 61_000, 4);
-    expect(parties.nudgeDue('main', 4)).toBe(true);
+    expect([69_999, 70_000].map((tokens) => parties.nudgeDue('main', tokens, 10_000))).toEqual([false, true]);
   });
 });
 
@@ -258,74 +179,18 @@ describe('asked, answered and reactive (D8)', () => {
   });
 });
 
-describe('finishDue', () => {
-  const due = (parties: Parties, tokens: number) => parties.finishDue('main', tokens, 100_000, 50_000);
-
-  it('is true from the finish start on, once', () => {
-    expect([99_999, 100_000, 100_001].map((tokens) => due(new Parties(), tokens))).toEqual([false, true, true]);
-    const parties = new Parties();
-    expect([due(parties, 99_999), due(parties, 100_000), due(parties, 180_000)]).toEqual([false, true, false]);
-    expect(parties.get('main').finishTold).toBe(true);
-  });
-
-  it('is false while a call waits to install, and after a nudge, whose first wordings carry the finish rule', () => {
-    const stored = new Parties();
-    stored.store('main', frontier('t1'));
-    expect(due(stored, 120_000)).toBe(false);
-    stored.store('main', frontier('t2', 41_200, false)); // a call that compacts nothing waits for no install
-    expect(due(stored, 120_000)).toBe(true);
-    const nudged = new Parties();
-    expect(nudged.nudgeDue('main', 1)).toBe(true);
-    expect(due(nudged, 120_000)).toBe(false);
-  });
-
-  it('waits for one nudge step of growth past the floor: a new party\'s first reading, one a restart kept, and after an install the larger of the first two readings', () => {
-    const from = (floor: number) => { const parties = new Parties(); parties.read('main', floor); return parties; };
-    expect([107_999, 108_000].map((tokens) => due(from(58_000), tokens))).toEqual([false, true]);
-    expect([99_999, 100_000].map((tokens) => due(from(30_000), tokens))).toEqual([false, true]); // never under the finish start
-    const kept = () => { const parties = new Parties(); parties.get('main').held = { ...emptyHeld(), floor: 85_000 }; return parties; };
-    expect([134_999, 135_000].map((tokens) => due(kept(), tokens))).toEqual([false, true]);
-    const parties = new Parties();
-    expect(due(parties, 120_000)).toBe(true);
-    parties.installed('main');
-    expect(due(parties, 120_000)).toBe(false); // no reading since the install
-    parties.read('main', 58_000);
-    parties.read('main', 85_000); // the second request carries what Claude Code sends back after a compaction
-    expect([due(parties, 134_999), due(parties, 135_000), due(parties, 135_001)]).toEqual([false, true, false]);
-  });
-
-  it('is owed again after a reading below the floor, a compaction this plugin did not make', () => {
-    const parties = new Parties();
-    parties.read('main', 58_000);
-    expect([due(parties, 150_000), due(parties, 151_000)]).toEqual([true, false]);
-    parties.read('main', 40_000);
-    expect([due(parties, 99_999), due(parties, 100_000)]).toEqual([false, true]);
-  });
-});
-
-describe('compacts: a call compacts only from where the party\'s notice goes', () => {
-  const SUB = { room: 200_000, every: 50_000, ceiling: 600_000 }, MAIN = { ...SUB, finish: 100_000 };
-  const woken = (key: string, first: number, second: number) => { const parties = new Parties(); parties.installed(key); parties.read(key, first); parties.read(key, second); return parties; };
-  const read = (key: string, floor: number) => { const parties = new Parties(); parties.read(key, floor); return parties; };
+describe('compacts: a call compacts only from where the party\'s nudges start', () => {
   const justWoken = (key = 'main') => { const parties = new Parties(); parties.installed(key); return parties; };
   it.each([
-    ['a party with no marks, its window unknown or its model ignored, is not judged', justWoken(), 'main', undefined, 0, undefined, true],
-    ['a party with no reading yet, a process just started, is not judged', new Parties(), 'main', undefined, 0, MAIN, true],
-    ['a woken party with no reading since has grown nothing', justWoken(), 'main', undefined, 0, MAIN, false],
-    ['main one token under a nudge step past its floor', read('main', 58_000), 'main', 107_999, 0, MAIN, false],
-    ['main a nudge step past its floor', read('main', 58_000), 'main', 108_000, 0, MAIN, true],
-    ['main under its finish start, however far past its floor', read('main', 30_000), 'main', 99_999, 0, MAIN, false],
-    ['main at its finish start', read('main', 30_000), 'main', 100_000, 0, MAIN, true],
-    ['main after a wake, under a nudge step past the floor the wake settled at', woken('main', 58_000, 85_000), 'main', 134_999, 0, MAIN, false],
-    ['main after a wake, a nudge step past that floor', woken('main', 58_000, 85_000), 'main', 135_000, 0, MAIN, true],
-    ['a sub-agent under its nudge start', read('agent:a1', 45_000), 'agent:a1', 199_999, 0, SUB, false],
-    ['a sub-agent at its nudge start', read('agent:a1', 45_000), 'agent:a1', 200_000, 1, SUB, true],
-    ['a sub-agent after a wake, past its nudge start but under its room past the settled floor', woken('agent:a1', 45_000, 50_000), 'agent:a1', 249_999, 1, SUB, false],
-    ['a sub-agent after a wake, its room past the settled floor', woken('agent:a1', 45_000, 50_000), 'agent:a1', 250_000, 2, SUB, true],
-    ['a sub-agent of a type the host names, under its nudge start', read('agent:a1', 45_000), 'agent:a1', 60_000, 0, { ...SUB, always: true }, true],
-    ['a sub-agent of such a type, woken with no reading since, has grown nothing', justWoken('agent:a1'), 'agent:a1', undefined, 0, { ...SUB, always: true }, false],
-  ] as const)('%s', (_name, parties, key, tokens, level, marks, want) => {
-    expect(parties.compacts(key, tokens, level, marks)).toBe(want);
+    ['a party with no marks, its window unknown or its model ignored, is not judged', justWoken(), 'main', undefined, undefined, false, true],
+    ['a party with no reading yet, a process just started, is not judged', new Parties(), 'main', undefined, 100_000, false, true],
+    ['a woken party with no reading since has grown nothing', justWoken(), 'main', undefined, 100_000, false, false],
+    ['a party one token under its point', new Parties(), 'main', 99_999, 100_000, false, false],
+    ['a party at its point', new Parties(), 'main', 100_000, 100_000, false, true],
+    ['a sub-agent of a type the host names, under its point', new Parties(), 'agent:a1', 60_000, 200_000, true, true],
+    ['a sub-agent of such a type, woken with no reading since, has grown nothing', justWoken('agent:a1'), 'agent:a1', undefined, 200_000, true, false],
+  ] as const)('%s', (_name, parties, key, tokens, from, always, want) => {
+    expect(parties.compacts(key, tokens, from, always)).toBe(want);
   });
 });
 
@@ -372,16 +237,16 @@ describe('installed', () => {
   it('clears the frontier, the nudges and the reading, counts the install and holds the landing', () => {
     const parties = new Parties();
     parties.read('main', 70_000);
-    parties.nudgeDue('main', 3);
+    parties.nudgeDue('main', 70_000, 10_000);
     parties.asked('main', 'skip');
     parties.store('main', frontier('t1'));
     expect(parties.installed('main', LANDING)).toBeUndefined();
-    expect(parties.get('main')).toMatchObject({ nudgeLevel: 0, nudges: 0, absorbNext: true, installs: 1, lastDecision: 'install', landing: LANDING });
+    expect(parties.get('main')).toMatchObject({ nudges: 0, absorbNext: true, installs: 1, lastDecision: 'install', landing: LANDING });
     expect(parties.get('main').reading).toBeUndefined(); // no estimate stands in for a reading
     expect(parties.get('main').stored).toBeUndefined();
     expect(parties.reactive('main')).toBe(false);
-    parties.read('main', 25_000, 0);
-    expect(parties.nudgeDue('main', 1)).toBe(true);
+    parties.read('main', 25_000);
+    expect(parties.nudgeDue('main', 60_000, 10_000)).toBe(true);
     expect(parties.get('main').nudges).toBe(1); // counted from the install
   });
 

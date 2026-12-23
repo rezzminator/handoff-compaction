@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 // Reads a chat's transcript for one rewrite run: the wake (the first user or system row after a compact boundary that
-// holds the ATTENTION block) and the SIGNAL, the first frontier_rewrite or handoff_compaction call after it, with its
+// holds the ATTENTION block) and the SIGNAL, the first handoff_compaction call after it, with its
 // whole input and whether its result (or a compaction after it) has landed.
 // Usage: node signal.mjs <transcript.jsonl> [--wake]     prints {"wake": line|null, "wakeHead": [first 40 lines]|null, "call": {…}|null}; exit 0 with a landed call (--wake: with the wake), 1 otherwise
 import { readFileSync } from 'node:fs';
 
-const TOOL = /(^|__)(frontier_rewrite|handoff_compaction)$/;
+const TOOL = /(^|__)(handoff_compaction)$/;
 const text = (c) => (typeof c === 'string' ? c : JSON.stringify(c ?? ''));
 
 export function signal(file) {
