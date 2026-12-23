@@ -44,7 +44,7 @@ You need Claude Code with function hooks, an early-access feature.
 **2.** Install the plugin:
 
 ```sh
-claude plugin marketplace add rezzminator/handoff-compaction
+claude plugin marketplace add rezzminator/professor
 claude plugin install handoff-compaction@professor
 ```
 
