@@ -6,6 +6,7 @@ Every release of handoff-compaction, named sub-agent-compact before 1.0.0. Versi
 
 ### Changed
 
+- **A README you can read in a minute.** It opens on a film of a real chat, one dot per token, and shows a real call's list clicked open. Every option, both tools' arguments, logs, limits and the FAQ moved to `docs/reference.md`, the reliability horizon to `docs/benchmark.md`, and `llms.txt` maps the docs for a model.
 - **Breaking: one tool.** `frontier_rewrite` is gone; an over-sized frontier is rewritten by `handoff_compaction` with `"rewrite": true`, with the same saved copy and guards. A permission list or an agent's `tools:` naming the old tool no longer matches anything.
 - **A lean `handoff_compaction`.** Its description and schema, sent with every request, went from 10,479 to 6,549 characters, each rule said once.
 - **The main chat's nudges start where its calls compact.** Its first nudge goes out at 100k (`HANDOFF_COMPACTION_MAIN_FINISH_START`) and one nudge step above its floor, or at its nudge start when that is sooner, after a compaction too; the separate finish notice is gone, as the first nudge carries its rule.

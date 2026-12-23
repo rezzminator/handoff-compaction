@@ -1,6 +1,6 @@
 # handoff-compaction — behaviour reference
 
-This is the full behaviour of the plugin: every rule, limit and edge case the code holds. Start with the [README](../README.md) to install it and pick your settings; option defaults live only in the README's [Options](../README.md#options) table.
+This is the full behaviour of the plugin: every rule, limit and edge case the code holds. Start with the [README](../README.md) to install it; option defaults live only in the reference's [Options](./reference.md#options) table.
 
 ## What a compaction keeps
 
