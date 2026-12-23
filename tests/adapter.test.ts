@@ -30,6 +30,9 @@ async function begin(script: Script = {}, reason = 'startup'): Promise<Fake> {
   return f;
 }
 
+/** A breakdown of Claude Code compacting against the model's own window (no CLAUDE_CODE_AUTO_COMPACT_WINDOW), still asking at 63k: main's marks then follow its window alone. */
+const modelWindow = (rawMaxTokens: number) => ({ rawMaxTokens, autocompactSource: 'model-default', autoCompactThreshold: 63_000, isAutoCompactEnabled: true, model: 'claude-sonnet-4-5' });
+
 const step = (f: Fake, tokens: number, agentId?: string, output?: number, model = 'claude-sonnet-4-5') =>
   f.dispatch('turn.step', { turnId: 't1', index: 0, model, messageCount: 4, ...(agentId ? { agentId } : {}) }, async () => ({ turnId: 't1', index: 0, answer: '', toolUses: [], stopReason: 'tool_use', ...usage(tokens, output) }));
 
@@ -216,7 +219,7 @@ describe('session.compact', () => {
 
   it("re-reads main's window after /model: the ceiling follows the new model's window", async () => {
     let window = 1_000_000;
-    const f = await begin({ window: () => window, env: { HANDOFF_COMPACTION_MAIN_CEILING: '' } });
+    const f = await begin({ window: () => window, breakdown: modelWindow(1_000_000), env: { HANDOFF_COMPACTION_MAIN_CEILING: '' } });
     const mainStep = (tokens: number, model: string) =>
       f.dispatch('turn.step', { turnId: 't1', index: 0, model, messageCount: 4 }, async () => ({ turnId: 't1', index: 0, answer: '', toolUses: [], stopReason: 'tool_use', ...usage(tokens) }));
     await mainStep(40_000, 'claude-opus-5[1m]');
@@ -265,11 +268,11 @@ describe('nudges (R37)', () => {
     expect(first.context[0]).toBe('other');
     await step(f, 52_000);
     const second = await f.dispatch('tool.call', { tool: 'Read', tool_use_id: 'tu-2', file_path: '/x' }, async () => ({ result: 'file' }));
-    expect(second.context ?? []).toEqual([]);
+    expect(second.context ?? []).toEqual(['[Context-size: 52%]']); // of the 100k compaction window
   });
 
   it('starts at 15% of the window and steps every 5%: 60k, then 80k on a 400k window, the second notice in its own words', async () => {
-    const f = await begin({ window: 400_000, env: { HANDOFF_COMPACTION_MAIN_CEILING: '', HANDOFF_COMPACTION_MAIN_NUDGE_START: '', HANDOFF_COMPACTION_MAIN_NUDGE_EVERY: '' } });
+    const f = await begin({ window: 400_000, breakdown: modelWindow(400_000), env: { HANDOFF_COMPACTION_MAIN_CEILING: '', HANDOFF_COMPACTION_MAIN_NUDGE_START: '', HANDOFF_COMPACTION_MAIN_NUDGE_EVERY: '' } });
     const read = (id: string) => f.dispatch('tool.call', { tool: 'Read', tool_use_id: id, file_path: '/x' }, async () => ({ result: 'file' }));
     await step(f, 59_999);
     expect((await read('tu-1')).context ?? []).toEqual([]);
@@ -281,6 +284,20 @@ describe('nudges (R37)', () => {
     expect((await read('tu-4')).context?.at(-1)).toBe('handoff-compaction: context 80k, and every request re-sends all of it. As soon as the step in hand has its result saved and checked, and before any reading for the next step, call mcp__handoff-compaction__handoff_compaction ' + nudgeArgs(f) + '. If the whole work finishes first, call it with the final report passed as reply. Only if mcp__handoff-compaction__handoff_compaction is missing from your tools, carry on without it.');
   });
 
+  it("sizes main's notices against Claude Code's 100k compaction window on a 1M model: the first at a 40k floor, one each 5k, the last at 55k naming the 60k limit", async () => {
+    const f = await begin({ env: { HANDOFF_COMPACTION_MAIN_CEILING: '', HANDOFF_COMPACTION_MAIN_NUDGE_START: '', HANDOFF_COMPACTION_MAIN_NUDGE_EVERY: '' } });
+    const read = async (id: string) => (await f.dispatch('tool.call', { tool: 'Read', tool_use_id: id, file_path: '/x' }, async () => ({ result: 'file' }))).context ?? [];
+    await step(f, 40_000);
+    const first = await read('tu-1');
+    expect([first.length, first[0], first[1]?.startsWith('handoff-compaction: context 40k and increasing. ')]).toEqual([2, '[Context-size: 40%]', true]);
+    await step(f, 44_999);
+    expect(await read('tu-2')).toEqual(['[Context-size: 44%]']);
+    await step(f, 45_000);
+    expect((await read('tu-3')).at(-1)).toContain('context 45k, and every request re-sends all of it.');
+    await step(f, 55_000);
+    expect((await read('tu-4')).at(-1)).toContain("context 55k, the plugin's limit 60k. Last notice:");
+  });
+
   it('a held ask adds no nudge of its own: the level already delivered is not repeated', async () => {
     const f = await begin();
     const read = (id: string) => f.dispatch('tool.call', { tool: 'Read', tool_use_id: id, file_path: '/x' }, async () => ({ result: 'file' }));
@@ -288,7 +305,7 @@ describe('nudges (R37)', () => {
     expect((await read('tu-1')).context?.at(-1)).toContain('context 64k and increasing.');
     await f.dispatch('session.compact', { trigger: 'auto', messages: transcript('tu-none') }, async () => ({ skip: 'native ran' }));
     await step(f, 65_000);
-    expect((await read('tu-2')).context ?? []).toEqual([]);
+    expect((await read('tu-2')).context ?? []).toEqual(['[Context-size: 65%]']); // of the 100k compaction window
   });
 
   it('settles the floor over the first two readings after an install: an agent installed, read at 61k then 66k, is nudged next once it grew by its working room (the 30k start) past the larger, at 96k', async () => {
@@ -567,7 +584,7 @@ describe('audit r4: readings only, measured landed lines, the milestone nudge, l
   };
 
   it('M1 nudges on the last reading alone: results delivered since it add nothing until the next reading, and main past its finish start, one nudge step above its floor, reads its context size and then its first nudge', async () => {
-    const f = await begin({ env: { HANDOFF_COMPACTION_MAIN_NUDGE_START: '150000', HANDOFF_COMPACTION_MAIN_NUDGE_EVERY: '50000', HANDOFF_COMPACTION_MAIN_CEILING: '600000', HANDOFF_COMPACTION_MAIN_MAX_CONTEXT: '1000000' } });
+    const f = await begin({ breakdown: modelWindow(1_000_000), env: { HANDOFF_COMPACTION_MAIN_NUDGE_START: '150000', HANDOFF_COMPACTION_MAIN_NUDGE_EVERY: '50000', HANDOFF_COMPACTION_MAIN_CEILING: '600000', HANDOFF_COMPACTION_MAIN_MAX_CONTEXT: '1000000' } });
     await step(f, 76_800); // main's floor: its first nudge waits one nudge step, 50k, above it
     expect((await read(f, 'tu-floor')).context ?? []).toEqual([]);
     await step(f, 126_799);

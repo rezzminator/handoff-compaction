@@ -257,7 +257,7 @@ describe('with the option on, the model writes its own frontier everywhere else'
     const f = await begin({ fork: () => ANSWER });
     await step(f, 51_000);
     const nudge = await read(f, 'tu-1');
-    expect([nudge.length, nudge[0], nudge[1]!.startsWith('handoff-compaction: context 51k and increasing.')]).toEqual([2, '[Context-size: 5%]', true]);
+    expect([nudge.length, nudge[0], nudge[1]!.startsWith('handoff-compaction: context 51k and increasing.')]).toEqual([2, '[Context-size: 51%]', true]); // of the 100k compaction window
     expect(await f.dispatch('session.compact', { trigger: 'auto', messages: MID }, async () => ({ skip: 'native ran' }))).toHaveProperty('skip');
     expect(f.forkCalls).toEqual([]);
     const all = await rows(f);

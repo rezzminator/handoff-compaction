@@ -462,9 +462,9 @@ async function guard(st: State, $: EngineInterface, where: string, work: () => u
 /** The max context of a sub-agent on `model`, with its source (options.ts `subagentWindow`); no model named is the fallback. */
 const windowOf = (st: State, model: string | undefined): SubagentWindow => subagentWindow(st.config.subagent.maxContext, model, { model: st.mainModel, window: st.mainWindow }, st.windows.get(model));
 
-/** A party's token marks against its max context (main's option or reported window, a sub-agent's `windowOf`; `agent:` alone names no model), an ignored party's ceiling held to the ignore ceiling (window.ts `ignoredMarks`); undefined while main's is not known. */
+/** A party's token marks against its max context (main's option or reported window, held to Claude Code's compaction window, a sub-agent's `windowOf`; `agent:` alone names no model), an ignored party's ceiling held to the ignore ceiling (window.ts `ignoredMarks`); undefined while main's is not known. */
 function marks(st: State, key: string): Marks | undefined {
-  return ignoredMarks(key === 'main' ? partyMarks(st.config.main, st.config.main.maxContext ?? st.mainWindow, st.apiAsk?.tokens) : partyMarks(st.config.subagent, windowOf(st, key === 'agent:' ? undefined : st.parties.get(key).model).maxContext, st.apiAsk?.tokens), key !== 'agent:' && st.parties.ignored(key, st.config.ignoreModels) !== undefined ? st.config.ignoreCeiling : undefined);
+  return ignoredMarks(key === 'main' ? partyMarks(st.config.main, st.config.main.maxContext ?? st.mainWindow, st.apiAsk?.tokens, st.breakdown?.rawMaxTokens) : partyMarks(st.config.subagent, windowOf(st, key === 'agent:' ? undefined : st.parties.get(key).model).maxContext, st.apiAsk?.tokens), key !== 'agent:' && st.parties.ignored(key, st.config.ignoreModels) !== undefined ? st.config.ignoreCeiling : undefined);
 }
 
 /** A sub-agent's step names a model whose window nothing here knows: the Models API is asked beside the step, never ahead of it, once per model id and again after a failure's wait (model-window.ts); `readStep` reads the answer. */

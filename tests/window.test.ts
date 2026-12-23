@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { compactsFrom } from '../plugins/handoff-compaction/src/nudge.ts';
+import { DEFAULT_MAIN, DEFAULT_MAIN_FINISH_START } from '../plugins/handoff-compaction/src/options.ts';
 import { afterEstimate, ESTIMATE_RATIO, askPointOf, ceilingTokens, charsPerToken, ignoredBy, ignoredMarks, partyMarks, RATIO_MIN_GROWTH, RATIO_RANGE, startWarnings, apiChars } from '../plugins/handoff-compaction/src/window.ts';
 
 describe('askPointOf: the ask point from $.session.usage', () => {
@@ -141,6 +143,19 @@ describe('partyMarks: a party sized against its max context', () => {
   it("is undefined while main's max context is not known", () => {
     expect(partyMarks(sub, undefined, 63_000)).toBeUndefined();
   });
+
+  const mainSizes = { ...DEFAULT_MAIN, finishStart: DEFAULT_MAIN_FINISH_START };
+  it.each<[string, number, number | undefined, ReturnType<typeof partyMarks>, number]>([
+    ['a 100k compaction window on a 1M model: every mark against the window, the first nudge below it at a 40k floor', 1_000_000, 100_000, { maxContext: 100_000, askPoint: 63_000, ceiling: 60_000, start: 15_000, every: 5_000, finish: 100_000 }, 15_000],
+    ['a 250k compaction window on a 1M model', 1_000_000, 250_000, { maxContext: 250_000, askPoint: 63_000, ceiling: 150_000, start: 37_500, every: 12_500, finish: 100_000 }, 37_500],
+    ["the model's own window (model-default): the max context as it is", 1_000_000, 1_000_000, { maxContext: 1_000_000, askPoint: 63_000, ceiling: 600_000, start: 150_000, every: 50_000, finish: 100_000 }, 100_000],
+    ['a compaction window past the model window: the model window', 200_000, 1_000_000, { maxContext: 200_000, askPoint: 63_000, ceiling: 120_000, start: 30_000, every: 10_000, finish: 100_000 }, 30_000],
+    ['no compaction window reported: the max context', 1_000_000, undefined, { maxContext: 1_000_000, askPoint: 63_000, ceiling: 600_000, start: 150_000, every: 50_000, finish: 100_000 }, 100_000],
+  ])("holds main's max context to Claude Code's compaction window: %s", (_name, max, window, want, firstNudge) => {
+    const m = partyMarks(mainSizes, max, 63_000, window);
+    expect(m).toEqual(want);
+    expect(compactsFrom({ held: undefined, wokeAt: undefined }, m!, 40_000)).toBe(firstNudge);
+  });
 });
 
 describe('startWarnings: what session.start names once, from the API numbers', () => {
@@ -163,6 +178,19 @@ describe('startWarnings: what session.start names once, from the API numbers', (
       ['ceiling-below-ask', "handoff-compaction: the main ceiling 50k is below Claude Code's ask point 63k; a main with no frontier is compacted at its first ask, past its ceiling."],
       ['ceiling-below-ask:subagent', "handoff-compaction: the sub-agent ceiling 40k is below Claude Code's ask point 63k; a sub-agent with no frontier is compacted at its first ask, past its ceiling."],
     ]);
+  });
+
+  const fixedRows = (fixed: number) => [{ id: 'system_prompt', kind: 'used', tokens: 30_000 }, { id: 'system_tools', kind: 'used', tokens: fixed - 50_000 }, { id: 'skills', kind: 'used', tokens: 20_000 }, { id: 'messages', kind: 'used', tokens: 9_000 }, { id: 'autocompact_buffer', kind: 'buffer', tokens: 33_000 }, { id: 'free_space', kind: 'free', tokens: 50_000 }];
+  const windowed = { maxContext: 100_000, askPoint: 63_000, ceiling: 60_000, start: 15_000, every: 5_000 };
+  const floorLine = (fixed: string) => `handoff-compaction: main's fixed context is ${fixed} (its system prompt, tools, memory files and listings), at or above 63k, where main is compacted with no frontier in Claude Code's 100k compaction window: no compaction goes below it, so Claude Code compacts again before every request until it stops as thrashing. Raise CLAUDE_CODE_AUTO_COMPACT_WINDOW, or load fewer tools, skills and MCP servers.`;
+  it.each<[string, number, string | undefined]>([
+    ['111k of fixed context over a 63k compact point (the thrash incident)', 111_000, floorLine('111k')],
+    ['fixed context at the compact point', 63_000, floorLine('63k')],
+    ['fixed context one token under the compact point', 62_999, undefined],
+  ])("names main's fixed context at or above the point it is compacted at with no frontier: %s", (_name, fixed, want) => {
+    const warnings = startWarnings({ rawMaxTokens: 100_000, autocompactSource: 'env', autoCompactThreshold: 63_000, categories: fixedRows(fixed) }, { tokens: 63_000, source: 'autoCompactThreshold' }, windowed, sub);
+    expect(warnings.find((w) => w.key === 'floor-above-compact')).toEqual(want === undefined ? undefined : { key: 'floor-above-compact', line: want, row: { event: 'floor-above-compact', key: 'floor-above-compact', floor: fixed, compactPoint: 63_000, window: 100_000 } });
+    expect(warnings.map((w) => w.key)).toContain('ceiling-below-ask');
   });
 
   it("names nothing it cannot read: no breakdown, no ask point, or main's marks not known", () => {

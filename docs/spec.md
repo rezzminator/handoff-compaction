@@ -1258,7 +1258,15 @@ N%]` is a percentage of the same max context. The main chat's max context is the
 window Claude Code reports through `$.session.usage()`, read at session
 start, at the main chat's first request when not read yet, and again when its
 model changes (`/model`); `HANDOFF_COMPACTION_MAIN_MAX_CONTEXT` sets it
-instead. Until it is known (set, or reported) the main chat gets no nudge and
+instead. Either is held to Claude Code's compaction window (`rawMaxTokens`,
+`CLAUDE_CODE_AUTO_COMPACT_WINDOW`) when that is smaller: Claude Code compacts
+past that window whatever the plugin holds, so main's nudges, ceiling and
+`[Context-size: N%]` fit inside it. When main's fixed context (every used
+breakdown row but its messages: system prompt, tools, memory files, listings)
+is at or above where main is compacted with no frontier (the higher of its
+ceiling and the ask point), the plugin says so once at start, naming both and
+the window: no compaction goes below that context, so Claude Code compacts
+before every request until its thrash guard stops the turn. Until it is known (set, or reported) the main chat gets no nudge and
 no ceiling. Claude Code's API reports only the main chat's window, so a
 sub-agent's comes from the model id its steps report: one carrying the API's
 own `[1m]` context marker is measured against 1,000,000, one on the model id

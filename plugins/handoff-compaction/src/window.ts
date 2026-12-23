@@ -40,9 +40,15 @@ export function ceilingTokens(size: Size, maxContext: number): number {
 /** A party's token marks: its max context, Claude Code's ask point (held at or below the max context), the ceiling, the nudge start and step, a working room when the user set one, and for main its finish start. */
 export type Marks = { maxContext: number; askPoint: number; ceiling: number; start: number; every: number; room?: number; finish?: number };
 
-/** The marks of a party with these sizes against its max context; undefined while that is not known (main's, before Claude Code reports its window). */
-export function partyMarks(sizes: PartySizes & { finishStart?: Size }, maxContext: number | undefined, apiAsk: number | undefined): Marks | undefined {
-  if (maxContext === undefined) return undefined;
+/**
+ * The marks of a party with these sizes against its max context, held to Claude Code's compaction window (`rawMaxTokens`,
+ * `CLAUDE_CODE_AUTO_COMPACT_WINDOW`) when that is smaller: Claude Code compacts past that window whatever the plugin
+ * holds, so a nudge sized against the model window alone would come after it. Undefined while the max context is not
+ * known (main's, before Claude Code reports its window).
+ */
+export function partyMarks(sizes: PartySizes & { finishStart?: Size }, modelContext: number | undefined, apiAsk: number | undefined, compactWindow?: number): Marks | undefined {
+  if (modelContext === undefined) return undefined;
+  const maxContext = positive(compactWindow) ? Math.min(modelContext, compactWindow) : modelContext;
   return { maxContext, askPoint: Math.min(apiAsk ?? maxContext, maxContext), ceiling: ceilingTokens(sizes.ceiling, maxContext), start: sizeTokens(sizes.nudgeStart, maxContext), every: sizeTokens(sizes.nudgeEvery, maxContext), ...(sizes.nudgeRoom === undefined ? {} : { room: sizeTokens(sizes.nudgeRoom, maxContext) }), ...(sizes.finishStart === undefined ? {} : { finish: sizeTokens(sizes.finishStart, maxContext) }) };
 }
 
@@ -106,6 +112,15 @@ export const ESTIMATE_RATIO = 3.5;
 const wakeChars = (messages: readonly WakeMessage[]): number =>
   messages.reduce((n, m) => n + m.text.length + m.toolUses.reduce((u, use) => u + (use.input === undefined ? 0 : JSON.stringify(use.input).length) + (use.text?.length ?? 0), 0) + (m.toolResults ?? []).reduce((r, result) => r + (result.text?.length ?? 0), 0), 0);
 
+/** The tokens of the breakdown's used rows whose id `keep` takes; undefined with no such row. */
+function usedTokens(breakdown: UsageBreakdown | undefined, keep: (id: string) => boolean): number | undefined {
+  const rows = breakdown?.categories?.filter((row) => row.kind === 'used' && keep(row.id ?? ''));
+  return rows === undefined || rows.length === 0 ? undefined : rows.reduce((n, row) => n + (row.tokens ?? 0), 0);
+}
+
+/** Main's fixed context: every used breakdown row but its messages (system prompt, tools, memory files, listings), what no compaction removes; undefined with no rows. */
+export const fixedContext = (breakdown: UsageBreakdown | undefined): number | undefined => usedTokens(breakdown, (id) => id !== 'messages');
+
 /**
  * A wake's first reading, estimated at its install with no request: what the compaction leaves in place plus the
  * wake's characters at the ratio its first window measured (parties.ts `firstRatio`), ESTIMATE_RATIO without one. For
@@ -118,8 +133,7 @@ const wakeChars = (messages: readonly WakeMessage[]): number =>
  * sub-agent with no first reading (a plugin reloaded since it, a party not judged managed).
  */
 export function afterEstimate(given: { party: 'main' | 'subagent'; turnStart: boolean; breakdown?: UsageBreakdown; first?: number; brief?: number; messages: readonly WakeMessage[]; ratio?: number }): number | undefined {
-  const rows = given.breakdown?.categories?.filter((row) => row.kind === 'used' && (given.turnStart ? row.id !== 'messages' : RESENT_ROWS.has(row.id ?? '')));
-  const left = given.party === 'subagent' ? given.first : rows === undefined || rows.length === 0 ? undefined : rows.reduce((n, row) => n + (row.tokens ?? 0), 0);
+  const left = given.party === 'subagent' ? given.first : usedTokens(given.breakdown, given.turnStart ? (id) => id !== 'messages' : (id) => RESENT_ROWS.has(id));
   if (left === undefined) return undefined;
   return left + tokensOf(wakeChars(given.messages) - (given.party === 'main' ? 0 : given.brief ?? 0), given.ratio ?? ESTIMATE_RATIO);
 }
@@ -135,7 +149,9 @@ export type StartWarning = { key: string; line: string; row: Record<string, unkn
 /**
  * What session.start names once, from Claude Code's own numbers: a compaction window (`rawMaxTokens`) past
  * RECOMMENDED_COMPACT_WINDOW, which holds every frontier back to Claude Code's late ask, and a party whose ceiling is below
- * its ask point. Nothing it cannot read is named.
+ * its ask point, and main's fixed context (`fixedContext`) at or above where main with no frontier is compacted (the
+ * higher of its ceiling and its ask point): every wake then starts past it, so Claude Code compacts before every request
+ * until its thrash guard stops the turn. Nothing it cannot read is named.
  */
 export function startWarnings(breakdown: UsageBreakdown | undefined, apiAsk: AskPoint | undefined, main: Marks | undefined, subagent: Marks): StartWarning[] {
   const out: StartWarning[] = [];
@@ -154,6 +170,15 @@ export function startWarnings(breakdown: UsageBreakdown | undefined, apiAsk: Ask
       key,
       line: `handoff-compaction: the ${kind} ceiling ${k(m.ceiling)} is below Claude Code's ask point ${k(m.askPoint)}; a ${kind} with no frontier is compacted at its first ask, past its ceiling.`,
       row: { event: 'ceiling-below-ask', key, ceiling: m.ceiling, askPoint: m.askPoint },
+    });
+  }
+  const fixed = fixedContext(breakdown);
+  const point = main === undefined ? undefined : Math.max(main.ceiling, main.askPoint);
+  if (fixed !== undefined && point !== undefined && fixed >= point) {
+    out.push({
+      key: 'floor-above-compact',
+      line: `handoff-compaction: main's fixed context is ${k(fixed)} (its system prompt, tools, memory files and listings), at or above ${k(point)}, where main is compacted with no frontier in Claude Code's ${k(main!.maxContext)} compaction window: no compaction goes below it, so Claude Code compacts again before every request until it stops as thrashing. Raise CLAUDE_CODE_AUTO_COMPACT_WINDOW, or load fewer tools, skills and MCP servers.`,
+      row: { event: 'floor-above-compact', key: 'floor-above-compact', floor: fixed, compactPoint: point, window: main!.maxContext },
     });
   }
   return out;

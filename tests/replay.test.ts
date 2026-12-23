@@ -71,7 +71,7 @@ function askPointAt(view: View, key: string): number {
   const api = askPointOf(usage?.breakdown, usage?.window)?.tokens;
   const model: string | undefined = view.find((i) => i.hook === 'turn.step' && party(i.input) === key)?.input?.model;
   const fetched = model === undefined ? undefined : view.flatMap((i) => i.calls).find((c) => c.path === 'http.fetch' && c.args[0] === modelWindowRequest(model).url)?.result; // the plugin's Models API lookup, as recorded
-  const m = key === 'main' ? partyMarks(config.main, config.main.maxContext ?? usage?.window, api) : partyMarks(config.subagent, subagentWindow(config.subagent.maxContext, model, {}, fetched === undefined ? undefined : parseModelWindow(fetched.status, fetched.text)).maxContext, api);
+  const m = key === 'main' ? partyMarks(config.main, config.main.maxContext ?? usage?.window, api, usage?.breakdown?.rawMaxTokens) : partyMarks(config.subagent, subagentWindow(config.subagent.maxContext, model, {}, fetched === undefined ? undefined : parseModelWindow(fetched.status, fetched.text)).maxContext, api);
   return m?.askPoint ?? Number.POSITIVE_INFINITY;
 }
 /** The party's reading the plugin held at `seq`: the last of its steps that had ended by then (a step still open, its tools running, is not read yet). */
