@@ -66,7 +66,6 @@ export async function rows(f: Fake): Promise<Record<string, unknown>[]> {
 export async function level(f: Fake, name: string): Promise<Record<string, unknown>[]> {
   await rows(f);
   const path = join(f.home, `.local/state/handoff-compaction/logs/${name}.jsonl`);
-  for (let i = 0; i < 50 && !existsSync(path); i++) await new Promise((resolve) => setTimeout(resolve, 10));
   return existsSync(path) ? readFileSync(path, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : [];
 }
 /** The msg of each `event` row in the level file `name`. */

@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { notificationText } from '../plugins/handoff-compaction/src/notification.ts';
-import { ANSWERS, SYNTHETIC_HANDLE, SYNTHETIC_MODEL, loadFixture, invocations, replay, recordSynthetic, type Invocation } from './fakes/replay-engine.ts';
+import { ANSWERS, SYNTHETIC_HANDLE, SYNTHETIC_MODEL, loadFixture, invocations, replay, recordSynthetic, type Invocation, type Replay } from './fakes/replay-engine.ts';
 import { DRAWN, ENV_NAMES, PATHS, PART_CHARS, RECORDED, STATE_KEYS, register as recorder, rowFiles, type Row } from '../scripts/replay/recorder.ts';
 import { contextTokens } from '../plugins/handoff-compaction/src/decide.ts';
 import { applyCall, parseCall, toolInput } from '../plugins/handoff-compaction/src/frontier.ts';
@@ -281,8 +281,8 @@ export const INVARIANTS: Record<Name, (view: View, recorded: boolean) => Verdict
 };
 
 /** Both views through every invariant; `exercised` must each have run on at least one subject in both. */
-async function gate(rows: readonly Row[], exercised: readonly Name[]): Promise<string[]> {
-  const { replayed, unrecorded } = await replay(rows);
+async function gate(rows: readonly Row[], exercised: readonly Name[], run: Promise<Replay> = replay(rows)): Promise<string[]> {
+  const { replayed, unrecorded } = await run;
   const views = { recorded: invocations(rows), replayed } as const;
   const out = [...unrecorded];
   for (const [label, view] of Object.entries(views)) {
@@ -329,10 +329,14 @@ function journaled(view: View, from: number): string[][] {
     .map((c) => String(c.args[1]).split('\n').filter(Boolean).map((line) => JSON.parse(line) as { kind: string; text?: string }).flatMap((f) => (f.kind === 'user' && f.text !== undefined ? [f.text] : [])));
 }
 
-// Each replay really runs the plugin's log appends, so a fixture replay takes seconds.
-describe('replay gate (D19)', { timeout: 120_000 }, () => {
+/** The live fixture as recorded, replayed once: every test reading that replay shares it, none writes to it. */
+let liveReplay: Promise<Replay> | undefined;
+const replayedLive = (): Promise<Replay> => (liveReplay ??= replay(LIVE()));
+
+// A replay really runs every log append the session made, hundreds of processes: a minute on a busy machine.
+describe('replay gate (D19)', () => {
   it.each(fixtureDirs())('fixture %s passes every invariant on its recorded and replayed outputs', async (dir) => {
-    expect(await gate(loadFixture(fixtureOf(dir)), LIVE_EXERCISES)).toEqual([]);
+    expect(await gate(loadFixture(fixtureOf(dir)), LIVE_EXERCISES, dir === '2.1.336' ? replayedLive() : undefined)).toEqual([]);
   });
 
   it('the live fixture holds the R40 scenario: session.start, a Skill call with skill.prompt nested, handoff_compaction with a load file carried, an automatic ask (I3, I5)', () => {
@@ -358,7 +362,7 @@ describe('replay gate (D19)', { timeout: 120_000 }, () => {
       const t = texts(wake), from = t.indexOf("## The user's messages"), end = t.indexOf('\n## ', from + 1);
       return from < 0 ? [] : t.slice(from, end < 0 ? undefined : end).split('\n### ').slice(1).map((e) => e.slice(e.indexOf('\n') + 1).trimEnd()).filter((text) => text.startsWith('queued '));
     };
-    for (const [label, view] of [['recorded', invocations(rows)], ['replayed', (await replay(rows)).replayed]] as const) {
+    for (const [label, view] of [['recorded', invocations(rows)], ['replayed', (await replayedLive()).replayed]] as const) {
       const main = view.filter((i) => party(i.input) === 'main');
       const submitted = (text: string): number => main.find((i) => i.hook === 'prompt.submit' && i.input.text === text)?.seq ?? -1;
       const pulled = submitted('queued DELTA pulled back and never sent'), hotel = submitted(H);
@@ -385,7 +389,7 @@ describe('replay gate (D19)', { timeout: 120_000 }, () => {
     const draws = rows.filter((r) => r.phase === 'draw' && (r.input as any).text === K && (r.input as any).isExpanded === false).map((r) => [(r.input as any).requestId, r.seq > appends[0]!.endSeq, r.result]);
     expect(draws).toEqual([['placeholder', false, { type: 'engine', ref: 1 }], [appends[0]!.input.uuid, true, { type: 'engine', ref: 1 }], [appends[1]!.input.uuid, true, { type: 'Box', props: { display: 'none' } }]]);
     // Main's prompts at each save from the first entry on, recorded and replayed: KILO once, its copy never.
-    for (const [label, view] of [['recorded', invocations(rows)], ['replayed', (await replay(rows)).replayed]] as const) {
+    for (const [label, view] of [['recorded', invocations(rows)], ['replayed', (await replayedLive()).replayed]] as const) {
       const saves = label === 'recorded'
         ? view.filter((i) => party(i.input) === 'main' && i.seq >= appends[0]!.seq).flatMap((i) => i.calls.filter((c) => c.path === 'state.set' && (c.args[0] as any)?.key === 'prompts' && String((c.args[0] as any)?.id).endsWith('/main')).map((c) => count((c.args[1] as { text: string }[]).map((p) => p.text).join('\n'), K)))
         : journaled(view, appends[0]!.seq).map((texts) => count(texts.join('\n'), K));
@@ -396,7 +400,7 @@ describe('replay gate (D19)', { timeout: 120_000 }, () => {
   it("carries a skill each call's keep_skills names whole in that call's wake, the reply call's installed at the end of a turn that installed once already, and the call rows name it (S14)", async () => {
     const rows = LIVE(), S = 'handoff-compaction:replay-rules';
     const skills = (wake: readonly any[]): string[] => texts(wake).split('\n').filter((line) => line.startsWith(`### ${S} (`) || line.startsWith(`- ${S} (`)).map((line) => (line.startsWith('###') ? `carried ${/, ([^,)]+)\)$/.exec(line)?.[1]}` : 'listed'));
-    for (const [label, view] of [['recorded', invocations(rows)], ['replayed', (await replay(rows)).replayed]] as const) {
+    for (const [label, view] of [['recorded', invocations(rows)], ['replayed', (await replayedLive()).replayed]] as const) {
       const main = view.filter((i) => party(i.input) === 'main');
       const from = main.find((i) => i.hook === 'prompt.submit' && String(i.input.text).startsWith('Call the Skill tool for handoff-compaction:replay-rules.'))!.seq;
       const to = main.find((i) => i.hook === 'prompt.submit' && i.seq > from)!.seq;
@@ -418,7 +422,7 @@ describe('replay gate (D19)', { timeout: 120_000 }, () => {
   it("draws each install's estimated size until its first request measures it, within ESTIMATE_BOUND of that measurement", async () => {
     // The estimate a card is saved with before its after is measured, and the after measured later, by card, as the replayed plugin saved them.
     const estimated = new Map<string, number>(), measured = new Map<string, number>();
-    for (const call of (await replay(LIVE())).replayed.flatMap((i) => i.calls).filter((c) => c.path === 'state.set' && (c.args[0] as any)?.key === 'cards')) {
+    for (const call of (await replayedLive()).replayed.flatMap((i) => i.calls).filter((c) => c.path === 'state.set' && (c.args[0] as any)?.key === 'cards')) {
       for (const [key, card] of Object.entries(call.args[1] as Record<string, WakeCard>)) {
         if (card.after === undefined && card.estimate !== undefined && !estimated.has(key)) estimated.set(key, card.estimate);
         if (card.after !== undefined) measured.set(key, card.after);

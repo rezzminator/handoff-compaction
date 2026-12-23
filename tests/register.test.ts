@@ -85,7 +85,7 @@ describe('the plugin as loaded', () => {
           return { exitCode: out.status ?? -1, stdout: out.stdout, stderr: out.stderr };
         },
       },
-      clock: { now: async () => Date.now(), after: (ms: number, fn: () => void) => { const t = setTimeout(fn, ms); return { cancel: () => clearTimeout(t) }; } },
+      clock: { now: async () => Date.now(), after: () => ({ cancel: () => undefined }) },
       ui: { log: (text: string) => void screen.push(text) },
       agent: { list: async () => [] },
       tool: { register: async (spec: { name: string; description: string; inputSchema: unknown; isDeferred?: boolean }) => (registered.push(spec), { tool: `mcp__handoff-compaction__${spec.name}` }) },

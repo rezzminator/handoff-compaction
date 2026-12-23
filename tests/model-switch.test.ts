@@ -4,10 +4,11 @@
 // Claude Code names another.
 import { basename, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { switchAnswered, switchAsk, switchCompacted, switchCompacts, switchFollow, switchFollowed, switchForkModel, switchMissed, switchOn, switchPassed, switchPicked, switchRead, switchStep, switchUnrestored, switchWakeLine, switchIdentity, type ModelSwitch, type SwitchCall, type SwitchFollow } from '../plugins/handoff-compaction/src/model-switch.ts';
+import { switchAnswered, switchAsk, switchCompacted, switchCompacts, switchFollow, switchFollowed, switchForkModel, switchMissed, switchOn, switchPassed, switchPicked, switchRead, switchStep, switchUnrestored, switchWakeLine, switchIdentity, type ModelSwitch, type SwitchCall, type SwitchFollow, SWITCH_RESTORE_WAIT_MS } from '../plugins/handoff-compaction/src/model-switch.ts';
 import { IGNORED_CALL } from '../plugins/handoff-compaction/src/decide.ts';
 import { fakeEngine, type Script } from './fakes/engine.ts';
 import { level, rows, transcript } from './fakes/session.ts';
+import { firstPastBound, latch, manualClock, slowRestore, until } from './fakes/until.ts';
 
 const SONNET = 'claude-sonnet-5-5';
 const OPUS = 'claude-opus-5-5';
@@ -452,6 +453,7 @@ describe("the turn.step hook gives main's requests the asked model", () => {
     expect((await switchRows(f)).filter((d) => d.phase === logged.phase).map(({ ts: _ts, version: _v, event: _e, party: _p, ...d }) => d)).toEqual([logged]);
   });
 
+  const keptAt = (f: Fake) => join(f.home, '.local/state/handoff-compaction', basename(f.home), 'session-1', 'state.json');
   it.each<[string, Script['stateGet'], string[], string, string, string, Record<string, unknown>]>([
     ['fails to read its facts goes out on the switch its files still restored, as every later one does, the failure said once', (ref) => (ref.key === 'prompts' ? Promise.reject(new Error('state store gone')) : undefined), ['opus', 'opus'], 'errors', 'facts-read-failed', 'reading the facts recorded for main failed: state store gone; its wake carries what this process records', { party: 'main', error: 'state store gone' }],
   ])("main's first request after a reload whose restore %s", async (_, stateGet, models, file, event, msg, detail) => {
@@ -460,30 +462,25 @@ describe("the turn.step hook gives main's requests the asked model", () => {
     for (const model of models) await step(after, sent, SONNET, model === 'opus' ? OPUS : SONNET);
     expect(sent).toEqual(models);
     expect((await level(after, file)).filter((r) => r.event === event).map((r) => [r.msg, r.detail])).toEqual([[msg, detail]]);
-  }, 10_000);
+  });
 
   it("spends a kept arm once main's first request after a reload went out unswitched past the restore's bound: the request after the restore lands stays on Claude Code's model", async () => {
-    const files: NonNullable<Script['files']> = {}, sent: string[] = [];
-    const after = await begin({ files, stateGet: (ref) => (ref.key === 'prompts' ? new Promise((resolve) => setTimeout(resolve, 2_500)) : undefined) }, false);
-    const kept = join(after.home, '.local/state/handoff-compaction', basename(after.home), 'session-1', 'state.json');
+    const files: NonNullable<Script['files']> = {}, sent: string[] = [], clock = manualClock(), restore = latch();
+    const after = await begin({ files, after: clock.after, stateGet: (ref) => (ref.key === 'prompts' ? restore.promise : undefined) }, false), kept = keptAt(after);
     files[kept] = { content: JSON.stringify({ modelSwitch: { pending: { model: 'opus', from: SONNET, armed: true } } }) };
-    await step(after, sent, SONNET, SONNET);
-    for (let i = 0; i < 100 && files[kept]!.content.includes('armed'); i++) await new Promise((resolve) => setTimeout(resolve, 50));
+    await firstPastBound(clock, SWITCH_RESTORE_WAIT_MS, sent, step(after, sent, SONNET, SONNET), restore);
+    await until(() => !files[kept]!.content.includes('armed'));
     await step(after, sent, SONNET, SONNET);
     expect(sent).toEqual([SONNET, SONNET]);
     expect(JSON.parse(files[kept]!.content).modelSwitch, kept).toEqual({ pending: { model: 'opus', from: SONNET } });
-  }, 10_000);
-
-  /** The restore of what main kept, as a reloaded plugin reads it back: main's `$.state` prompts take `ms`; a sub-agent's own restore is not slowed. */
-  const slowRestore = (ms: number): Script['stateGet'] => (ref) => (ref.key === 'prompts' && ref.id?.endsWith('/main') === true ? new Promise((resolve) => setTimeout(resolve, ms)) : undefined);
-  const keptAt = (f: Fake) => join(f.home, '.local/state/handoff-compaction', basename(f.home), 'session-1', 'state.json');
+  });
 
   it("keeps main on Claude Code's model once its first request after a reload went out unswitched past the restore's bound: an active switch waits again for main's next compaction, said once", async () => {
-    const files: NonNullable<Script['files']> = {}, sent: string[] = [];
-    const after = await begin({ files, stateGet: slowRestore(2_500), complete: async () => ANSWERED }, false), kept = keptAt(after);
+    const files: NonNullable<Script['files']> = {}, sent: string[] = [], clock = manualClock(), restore = latch();
+    const after = await begin({ files, after: clock.after, stateGet: slowRestore(restore.promise), complete: async () => ANSWERED }, false), kept = keptAt(after);
     files[kept] = { content: JSON.stringify({ modelSwitch: { active: { model: 'opus', from: SONNET, took: true } } }) };
-    await step(after, sent, SONNET, SONNET);
-    for (let i = 0; i < 100 && files[kept]!.content.includes('active'); i++) await new Promise((resolve) => setTimeout(resolve, 50));
+    await firstPastBound(clock, SWITCH_RESTORE_WAIT_MS, sent, step(after, sent, SONNET, SONNET), restore);
+    await until(() => !files[kept]!.content.includes('active'));
     await step(after, sent, SONNET, SONNET);
     expect(JSON.parse(files[kept]!.content).modelSwitch, kept).toEqual({ pending: { model: 'opus', from: SONNET } });
     expect((await level(after, 'warnings')).filter((r) => r.event === 'model-switch').map((r) => r.msg)).toEqual([
@@ -493,21 +490,21 @@ describe("the turn.step hook gives main's requests the asked model", () => {
     await typedCompact(after, { messages: transcript() });
     await step(after, sent, SONNET, OPUS);
     expect(sent).toEqual([SONNET, SONNET, 'opus']);
-  }, 10_000);
+  });
 
   it("waits for a restore still running past its bound once: later requests, main's and a fork's, go out as named at once, said by the first alone, and the fork's follow ends once it lands", async () => {
-    const files: NonNullable<Script['files']> = {}, sent: string[] = [];
-    const after = await begin({ files, stateGet: slowRestore(4_000) }, false), kept = keptAt(after);
+    const files: NonNullable<Script['files']> = {}, sent: string[] = [], clock = manualClock(), restore = latch();
+    const after = await begin({ files, after: clock.after, stateGet: slowRestore(restore.promise) }, false), kept = keptAt(after);
     files[kept] = { content: JSON.stringify({ modelSwitch: { active: { model: 'opus', from: SONNET, took: true }, forks: { f1: { model: 'opus', from: SONNET }, f2: { model: 'opus', from: SONNET } } } }) };
-    const until = async (n: number, ms: number): Promise<number> => { const t0 = Date.now(); while (sent.length < n && Date.now() - t0 < ms) await new Promise((resolve) => setTimeout(resolve, 10)); return sent.length; };
     const first = step(after, sent, SONNET, SONNET); // its hook awaits main's restore after the request too, so the next ones start while it runs
-    expect(await until(1, 3_000)).toBe(1);
+    await firstPastBound(clock, SWITCH_RESTORE_WAIT_MS, sent);
     const second = step(after, sent, SONNET, SONNET, 'f1');
-    expect(await until(2, 1_000)).toBe(2);
+    await until(() => sent.length === 2);
     const third = step(after, sent, SONNET, SONNET);
-    expect(await until(3, 1_000)).toBe(3);
+    await until(() => sent.length === 3);
+    restore.release();
     await Promise.all([first, second, third]);
-    for (let i = 0; i < 100 && files[kept]!.content.includes('active'); i++) await new Promise((resolve) => setTimeout(resolve, 50));
+    await until(() => !files[kept]!.content.includes('active'));
     await step(after, sent, SONNET, OPUS, 'f2');
     expect(sent).toEqual([SONNET, SONNET, SONNET, 'opus']);
     expect(JSON.parse(files[kept]!.content).modelSwitch, kept).toEqual({ pending: { model: 'opus', from: SONNET }, forks: { f2: { model: 'opus', from: SONNET } } });
@@ -516,7 +513,7 @@ describe("the turn.step hook gives main's requests the asked model", () => {
       `the switch to opus waits for main's next compaction: a request went out on ${SONNET} while restoring what main kept ran past 2 s.`,
     ]);
     expect((await switchRows(after)).filter((d) => d.phase === 'unfollow').map(({ ts: _ts, version: _v, ...d }) => d)).toEqual([{ event: 'model-switch', party: 'agent:f1', phase: 'unfollow', asked: 'opus', from: SONNET, why: 'unrestored', where: 'turn.step' }]);
-  }, 15_000);
+  });
 
   it("arms nothing at the plugin's own install whose hook was aborted before it handed the wake back: main's next request stays on Claude Code's model", async () => {
     const sent: string[] = [], stop = new AbortController(), written: string[] = [];
@@ -567,7 +564,7 @@ describe("the turn.step hook gives main's requests the asked model", () => {
     await step(f, sent, SONNET, OPUS);
     await spawnAgent(f, 'f1', true);
     await step(f, sent, SONNET, OPUS, 'f1');
-    for (let i = 0; i < 100 && !files[keptAt(f)]?.content.includes('f1'); i++) await new Promise((resolve) => setTimeout(resolve, 20));
+    await until(() => files[keptAt(f)]?.content.includes('f1') === true);
     const after = await begin({ files, home: f.home }, false), again: string[] = [];
     if (restart) {
       await after.dispatch('session.start', { reason: 'resume' }, async () => ({}));
@@ -578,24 +575,27 @@ describe("the turn.step hook gives main's requests the asked model", () => {
   });
 
   const FOLLOWED: ModelSwitch = { active: { model: 'opus', from: SONNET, took: true, answered: OPUS }, forks: { f1: { model: 'opus', from: SONNET } } };
-  it.each<[string, Script['stateGet'], boolean, string[], ModelSwitch]>([
-    ['not begun', undefined, false, ['opus', 'opus'], FOLLOWED],
-    ["still running at the fork's first request", slowRestore(300), false, ['opus', 'opus'], FOLLOWED],
-    ["past its bound, main's own request gone out unswitched: the fork follows nothing", slowRestore(4_000), true, [SONNET, SONNET, SONNET], { pending: { model: 'opus', from: SONNET } }],
-  ])("takes the follow of a fork spawned after a plugin reload as the restore of main's kept switch lands, that restore %s", async (_, stateGet, mainFirst, expected, keptAfter) => {
-    const files: NonNullable<Script['files']> = {}, sent: string[] = [], pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-    const after = await begin({ files, ...(stateGet !== undefined ? { stateGet } : {}) }, false), kept = keptAt(after);
+  it.each<[string, boolean, boolean, string[], ModelSwitch]>([
+    ['not begun', false, false, ['opus', 'opus'], FOLLOWED],
+    ["still running at the fork's first request", true, false, ['opus', 'opus'], FOLLOWED],
+    ["past its bound, main's own request gone out unswitched: the fork follows nothing", true, true, [SONNET, SONNET, SONNET], { pending: { model: 'opus', from: SONNET } }],
+  ])("takes the follow of a fork spawned after a plugin reload as the restore of main's kept switch lands, that restore %s", async (_, held, mainFirst, expected, keptAfter) => {
+    const files: NonNullable<Script['files']> = {}, sent: string[] = [], clock = manualClock(), restore = latch();
+    const after = await begin({ files, after: clock.after, ...(held ? { stateGet: slowRestore(restore.promise) } : {}) }, false), kept = keptAt(after);
     files[kept] = { content: JSON.stringify({ modelSwitch: { active: { model: 'opus', from: SONNET, took: true } } }) };
     const first = mainFirst ? step(after, sent, SONNET, SONNET) : undefined; // past the bound it goes out as named, its hook still awaiting main's restore
-    for (let i = 0; mainFirst && i < 300 && sent.length < 1; i++) await pause(10);
-    await spawnAgent(after, 'f1', true); // a spawn can be the first hook after a reload: main's kept switch is not restored yet
-    await first;
-    for (let i = 0; mainFirst && i < 100 && files[kept]!.content.includes('active'); i++) await pause(50);
-    await step(after, sent, SONNET, mainFirst ? SONNET : OPUS, 'f1');
+    if (mainFirst) await firstPastBound(clock, SWITCH_RESTORE_WAIT_MS, sent);
+    const spawned = spawnAgent(after, 'f1', true); // a spawn can be the first hook after a reload: main's kept switch is not restored yet
+    const asked = held && !mainFirst ? step(after, sent, SONNET, OPUS, 'f1') : undefined; // the fork's first request waits on the restore, within its bound
+    if (asked) await until(() => clock.waiting(SWITCH_RESTORE_WAIT_MS));
+    restore.release();
+    await Promise.all([spawned, first, asked]);
+    if (mainFirst) await until(() => !files[kept]!.content.includes('active'));
+    if (asked === undefined) await step(after, sent, SONNET, mainFirst ? SONNET : OPUS, 'f1');
     await step(after, sent, SONNET, mainFirst ? SONNET : OPUS);
-    for (let i = 0; !mainFirst && i < 100 && !files[kept]!.content.includes('f1'); i++) await pause(20);
+    if (!mainFirst) await until(() => files[kept]!.content.includes('f1'));
     expect([sent, JSON.parse(files[kept]!.content).modelSwitch], kept).toEqual([expected, keptAfter]);
-  }, 15_000);
+  });
 
   it.each<[string, () => Promise<unknown>, string, string]>([
     ['an API error', async () => NOT_FOUND, 'model_not_found, status 404', 'api-error'],
@@ -773,11 +773,11 @@ describe("the turn.step hook gives main's requests the asked model", () => {
   });
 
   it("keeps a sub-agent on Claude Code's model once its first request after a reload went out unswitched past the bound of its own restore: its active switch waits again for its next compaction, said once", async () => {
-    const files: NonNullable<Script['files']> = {}, sent: string[] = [];
-    const after = await begin({ files, stateGet: (ref) => (ref.key === 'prompts' && ref.id?.endsWith(`/agent:${A1}`) === true ? new Promise((resolve) => setTimeout(resolve, 2_500)) : undefined) }, false), kept = agentKept(after, A1);
+    const files: NonNullable<Script['files']> = {}, sent: string[] = [], clock = manualClock(), restore = latch();
+    const after = await begin({ files, after: clock.after, stateGet: (ref) => (ref.key === 'prompts' && ref.id?.endsWith(`/agent:${A1}`) === true ? restore.promise : undefined) }, false), kept = agentKept(after, A1);
     files[kept] = { content: JSON.stringify({ modelSwitch: { active: { model: 'opus', from: SONNET, took: true, answered: OPUS } } }) };
-    await step(after, sent, SONNET, SONNET, A1);
-    for (let i = 0; i < 100 && files[kept]!.content.includes('active'); i++) await new Promise((resolve) => setTimeout(resolve, 50));
+    await firstPastBound(clock, SWITCH_RESTORE_WAIT_MS, sent, step(after, sent, SONNET, SONNET, A1), restore);
+    await until(() => !files[kept]!.content.includes('active'));
     await step(after, sent, SONNET, SONNET, A1);
     expect(sent).toEqual([SONNET, SONNET]);
     expect(JSON.parse(files[kept]!.content).modelSwitch, kept).toEqual({ pending: { model: 'opus', from: SONNET } });
@@ -787,7 +787,7 @@ describe("the turn.step hook gives main's requests the asked model", () => {
     ]);
     await after.dispatch('session.start', { reason: 'resume' }, async () => ({}));
     expect(await agentLines(after, A1, 'tu-w', {})).toEqual(['Frontier stored', 'model opus: you continue on it from the first request after this compaction.']); // the waiting switch makes its next call compact at any size
-  }, 10_000);
+  });
 
   it("answers a sub-agent's cache_1h with the truth and sets nothing at its compaction", async () => {
     const f = await begin();

@@ -512,7 +512,6 @@ describe('an ignore row records each judgement once (H3)', () => {
     const f = await begin();
     await rows(f);
     const dir = join(f.home, '.local/state/handoff-compaction/logs');
-    for (let i = 0; i < 50 && !existsSync(join(dir, 'debug.jsonl')); i++) await new Promise((resolve) => setTimeout(resolve, 10));
     const level = (file: string) => readFileSync(join(dir, file), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
     const debug = level('debug.jsonl');
     expect(debug.filter((r) => r.event === 'ignore')).toEqual([expect.objectContaining({ level: 'debug', detail: expect.objectContaining({ party: 'main', judged: 'unknown', matched: null }) })]);
@@ -545,7 +544,6 @@ describe('a folded skips row is stamped once (H2)', () => {
       }
       const decisions = (await rows(f)).filter((r) => r.event === 'skips');
       const path = join(f.home, '.local/state/handoff-compaction/logs/info.jsonl');
-      for (let i = 0; i < 50 && !existsSync(path); i++) await new Promise((resolve) => setTimeout(resolve, 10));
       const info = readFileSync(path, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((r) => r.event === 'skips');
       expect(decisions).toHaveLength(1);
       expect(info).toHaveLength(1);
@@ -710,7 +708,6 @@ describe('the ratio is measured on the growth since the base, so the fixed overh
   async function debugRows(f: Fake, event: string): Promise<Record<string, unknown>[]> {
     await rows(f);
     const file = join(f.home, '.local/state/handoff-compaction/logs/debug.jsonl');
-    for (let i = 0; i < 50 && !existsSync(file); i++) await new Promise((resolve) => setTimeout(resolve, 10));
     return readFileSync(file, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((r) => r.event === event).map((r) => r.detail);
   }
   /**

@@ -1,8 +1,9 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { fakeEngine, usage, type Script } from './fakes/engine.ts';
 import { fromFacts, store, transcript } from './fakes/session.ts';
+import { until } from './fakes/until.ts';
 
 // The adapter's wiring of the audited faults (2026-10-27): each row keys and judges its party once, a lift is
 // checked against its time, a rejected turn-end install is an error, and the wake carries what the party ran.
@@ -266,10 +267,12 @@ describe('L8 + L9: one row per registration failure, and every error and warning
     const row = [`handoff-compaction: install ping failed at env: ${error}; nothing is sent until the next session start`, 'hooks/handoff-compaction.ts#installPingStart', detail];
     const failed = async () => (await levels(f, 'warnings.jsonl')).filter((r) => r.event === 'install-ping-failed').map((r) => [r.msg, r.where, r.detail]);
     expect(await f.dispatch('session.start', { reason: 'startup' }, async () => ({ started: true }))).toMatchObject({ started: true });
-    await vi.waitFor(async () => { expect(await failed()).toEqual([row]); }, { timeout: 2000 });
+    await until(async () => (await failed()).length >= 1);
+    expect(await failed()).toEqual([row]);
     // The next session start of the same plugin load tries again.
     await f.dispatch('session.start', { reason: 'clear' }, async () => ({}));
-    await vi.waitFor(async () => { expect(await failed()).toEqual([row, row]); }, { timeout: 2000 });
+    await until(async () => (await failed()).length >= 2);
+    expect(await failed()).toEqual([row, row]);
   });
 
   it('tries a failed registration again on a later hook once its wait is over, past REGISTER_TRIES, so the tool comes back', async () => {

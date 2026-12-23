@@ -35,6 +35,8 @@ export type Script = {
   agents?: () => unknown;
   compact?: (args?: unknown) => unknown;
   now?: number;
+  /** `$.clock.after`; by default a timer that never fires, so no bound of the plugin's runs out on a slow machine. */
+  after?: (ms: number, fn: () => void) => { cancel: () => void };
   /** Answers a `$.process.run` in place of running it (a promise that never settles: a run that never returns); `undefined` runs it for real. */
   run?: (argv: string[], init?: { stdin?: string; cwd?: string }) => { exitCode: number; stdout: string; stderr: string } | Promise<never> | undefined;
   /** `$` calls that never settle. */
@@ -190,7 +192,7 @@ export function fakeEngine(script: Script = {}) {
         return { exitCode: out.status ?? -1, stdout: out.stdout, stderr: out.stderr };
       },
     },
-    clock: { now: async () => (await script.beforeNow?.(), now), after: (ms: number, fn: () => void) => { const t = setTimeout(fn, ms); return { cancel: () => clearTimeout(t) }; } },
+    clock: { now: async () => (await script.beforeNow?.(), now), after: script.after ?? (() => ({ cancel: () => undefined })) },
     ui: { resolve: () => ({ Button: (p: { key: string; plain?: true; children?: unknown[]; onPress: () => void }) => (presses.set(p.key, p.onPress), { type: 'Button', props: { key: p.key, plain: p.plain }, children: p.children }) }), log: (text: string, opts?: unknown) => void screen.push(opts === undefined ? { text } : { text, opts }), invalidate: (event: string, loop?: { agentId?: string }) => void invalidated.push(loop?.agentId === undefined ? event : `${event} ${loop.agentId}`) },
     agent: { list: async () => (script.agents ? script.agents() : []) },
     prompt: { submit: async (request: { text: string }) => (submitCalls.push(request), { text: request.text, origin: { kind: 'plugin', name: 'handoff-compaction' } }) },

@@ -1,7 +1,8 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { FRONTIER_FILE, LEGACY_DIR, loadParty, notSaved, PartyFiles, partyRoot, projectName, STATE_FILE } from '../plugins/handoff-compaction/src/disk.ts';
 import { memFs } from './fakes/fs.ts';
 import { emptyHeld, listApply, type Held } from '../plugins/handoff-compaction/src/lists.ts';
+import { until } from './fakes/until.ts';
 
 const R = '/h/.local/state/handoff-compaction/proj/s1';
 const EMPTY = { next_id: 1, items: [] };
@@ -98,7 +99,7 @@ describe('PartyFiles: write, history and load', () => {
     const slow = { ...fs, rename: async (from: string, to: string) => { if (to === `${R}/${STATE_FILE}` && !holding) (holding = true), await new Promise<void>((resolve) => { release = resolve; }); return fs.rename(from, to); } };
     files.changed('floor');
     const first = files.flush(slow, { ...emptyHeld(), floor: 1 }, STATE_FILE);
-    await vi.waitFor(() => expect(holding, 'the first flush reached its rename').toBe(true));
+    await until(() => holding); // the first flush reached its rename
     files.changed('modelSwitch');
     const second = files.flush(slow, { ...emptyHeld(), floor: 1, modelSwitch }, STATE_FILE);
     release();

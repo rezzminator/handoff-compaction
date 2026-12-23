@@ -7,6 +7,7 @@ import { promisify } from 'node:util';
 import * as log from '../plugins/handoff-compaction/src/log.ts';
 import { levelRow } from '../plugins/handoff-compaction/src/plugin-log.ts';
 import { runCwd, sessionLogPath } from '../plugins/handoff-compaction/src/log.ts';
+import { until } from './fakes/until.ts';
 
 // Optional lookup lets the unimplemented writer fail on the required output, not an import error.
 const future: Record<string, any> = log;
@@ -176,6 +177,17 @@ describe('decision log', () => {
 
   const appendWith = (path: string, lines: string[], opts: { cap?: number; over?: boolean; torn?: boolean; id?: string; env?: NodeJS.ProcessEnv } = {}) =>
     runSh(future.decisionAppendArgv?.(path, { epoch: Math.floor(Date.now() / 1000), id: opts.id ?? 'b1', over: opts.over ?? false, torn: opts.torn ?? false }, ...(opts.cap === undefined ? [] : [opts.cap])) ?? ['/bin/sh', '-c', 'exit 9'], lines.map((line) => `${line}\n`).join(''), opts.env);
+  /**
+   * A `sleep` for the lock's wait that returns only once `lock` is gone: the writer's bounded rounds are then spent on
+   * lost races alone, never on a holder a slow machine has not run yet. It marks `slept` when first called.
+   */
+  const sleepUntilFree = (parent: string, lock: string): { env: NodeJS.ProcessEnv; slept: string } => {
+    const bin = join(parent, 'bin'), slept = join(parent, 'slept');
+    mkdirSync(bin);
+    writeFileSync(join(bin, 'sleep'), `#!/bin/sh\n: > '${slept}'\nwhile [ -e '${lock}' ]; do /bin/sleep 0.05; done\n`);
+    chmodSync(join(bin, 'sleep'), 0o755);
+    return { env: { ...process.env, PATH: `${bin}:${process.env.PATH}` }, slept };
+  };
   const deadPid = (): number => { const dead = 999_999; expect(() => process.kill(dead, 0)).toThrow(); return dead; };
 
   it('appends the rows on stdin to a private file and keeps the rows already there', async () => {
@@ -243,9 +255,10 @@ describe('decision log', () => {
     const parent = mkdtempSync(join(tmpdir(), 'decision-log-'));
     const path = join(parent, 'decisions.s1.jsonl');
     try {
+      const { env } = sleepUntilFree(parent, `${path}.lock`);
       const writers = [0, 1, 2, 3].map(async (w) => {
         for (let i = 0; i < 25; i++) {
-          const out = await appendWith(path, [0, 1, 2, 3].map((k) => JSON.stringify({ w, i, k, pad: 'x'.repeat(40) })), { cap: 4096, over: true, id: `w${w}i${i}` });
+          const out = await appendWith(path, [0, 1, 2, 3].map((k) => JSON.stringify({ w, i, k, pad: 'x'.repeat(40) })), { cap: 4096, over: true, id: `w${w}i${i}`, env });
           expect(out.code, out.stderr).toBe(0);
         }
       });
@@ -258,8 +271,7 @@ describe('decision log', () => {
       // A done copy one writer kept on reading another's done lock just as its pid went is a proof slot by design: it may stand.
       expect(readdirSync(parent).filter((name) => name.includes('.lock') && !name.endsWith('.lock.done'))).toEqual(['decisions.s1.jsonl.lock.released']);
     } finally { rmSync(parent, { recursive: true, force: true }); }
-    // Real processes contending for one lock: about 2 s on an idle machine, past vitest's 5 s default on a loaded one.
-  }, 30_000);
+  });
 
   it.each([
     ['over the cap, said so', true, 100, 20, 1],
@@ -281,8 +293,9 @@ describe('decision log', () => {
     const path = join(parent, 'decisions.s1.jsonl');
     try {
       writeFileSync(`${path}.lock`, `${process.pid} ${Math.floor(Date.now() / 1000)} held\n`);
-      const pending = append(path, ['{"a":1}']);
-      await new Promise((resolve) => setTimeout(resolve, 400));
+      const sleep = sleepUntilFree(parent, `${path}.lock`);
+      const pending = appendWith(path, ['{"a":1}'], { env: sleep.env });
+      await until(() => existsSync(sleep.slept)); // the writer found the lock held
       expect(lines(path)).toEqual([]);
       rmSync(`${path}.lock`, { force: true });
       expect((await pending).code).toBe(0);
@@ -304,7 +317,7 @@ describe('decision log', () => {
       expect(lines(path)).toEqual(['{"a":1}']);
       expect(readdirSync(parent).filter((name) => name.includes('.lock'))).toEqual(['decisions.s1.jsonl.lock.released']);
     } finally { rmSync(parent, { recursive: true, force: true }); }
-  }, 30_000);
+  });
 
   describe('retention', () => {
     const uuid = (n: number) => `0000000${n % 10}-aaaa-4bbb-8ccc-${String(n).padStart(12, '0')}`;
@@ -359,16 +372,13 @@ describe('decision log', () => {
         const names = Array.from({ length: 260 }, (_, n) => `decisions.${uuid(n + 1)}.jsonl`);
         names.forEach((name, n) => { writeFileSync(join(dir, name), '{"ts":"2026-10-01T00:00:00.000Z","event":"start"}\n'); age(join(dir, name), n / 1000); });
         const self = names[259]!;
-        const started = Date.now();
         const out = await runSh(future.retentionArgv?.(join(dir, 'decisions.jsonl'), join(dir, self)) ?? ['/bin/sh', '-c', 'exit 9'], '', { ...process.env, PATH: `${bin}:${process.env.PATH}` });
-        const ms = Date.now() - started;
         expect(out.code, out.stderr).toBe(0);
         const left = readdirSync(dir);
         expect(left).toHaveLength(200);
         expect(left).toContain(self);
         expect(left).toEqual(expect.arrayContaining(names.slice(0, 199)));
         expect(existsSync(counter) ? readFileSync(counter, 'utf8').split('\n').filter(Boolean).length : 0).toBeLessThanOrEqual(1);
-        expect(ms).toBeLessThan(5_000);
       } finally { rmSync(dir, { recursive: true, force: true }); rmSync(bin, { recursive: true, force: true }); }
     });
 

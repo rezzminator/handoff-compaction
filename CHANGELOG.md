@@ -2,6 +2,13 @@
 
 Every release of handoff-compaction, named sub-agent-compact before 1.0.0. Versions follow [semantic versioning](https://semver.org); each release is the `main` commit tagged `handoff-compaction--v<version>` (`forward-compaction--v<version>` through 2.14.0, `sub-agent-compact--v<version>` before 1.0.0), with a GitHub release carrying the section below.
 
+## [Unreleased]
+
+### Changed
+
+- **The test suite never fails because the machine is slow.** Tests and hooks have no time limit and every CI job has `timeout-minutes`; waits are on conditions with no deadline, the plugin's own time bounds fire only when a test fires them, and no test asserts elapsed time. One replay of the recorded session is shared by the tests that read it.
+- **Development packages: Vitest 5, TypeScript 7.** Running the checks needs Node `^22.12.0 || >=24.0.0`; the workflows use `actions/checkout` 7 and `actions/setup-node` 7.
+
 ## [4.0.0] — 2026-12-22
 
 ### Changed

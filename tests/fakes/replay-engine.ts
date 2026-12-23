@@ -183,7 +183,7 @@ async function drive(recorded: Invocation[], root: string): Promise<Replay> {
     const args = argv.map((a, i) => (i === 0 || (i === 2 && argv[1] === '-c') || !a.startsWith('/') ? a : inside(a)));
     // runCwd gives `/` when every path is absolute: the sandbox stands in for it.
     const cwd = init?.cwd === undefined || init.cwd === '/' ? root : inside(init.cwd);
-    const r = spawnSync(args[0]!, args.slice(1), { cwd, input: init?.stdin ?? '', encoding: 'utf8', timeout: init?.timeoutMs, env: { PATH: process.env.PATH, HOME: home === undefined ? root : `${root}${home}` } });
+    const r = spawnSync(args[0]!, args.slice(1), { cwd, input: init?.stdin ?? '', encoding: 'utf8', env: { PATH: process.env.PATH, HOME: home === undefined ? root : `${root}${home}` } });
     if (r.error) throw r.error;
     return { exitCode: r.status ?? 1, stdout: r.stdout, stderr: r.stderr, isStdoutTruncated: false, isStderrTruncated: false };
   }
@@ -460,6 +460,6 @@ export async function recordSynthetic(dir: string): Promise<string> {
   await call('tool.call', { tool: FORWARD, tool_use_id: 'tu-h', agentId: A1, ...SECTIONS });
   await step(64_000);
   await call('session.compact', { trigger: 'auto', agentId: A1, messages: askMessages() }, async () => ({ summary: 'the native summarizer ran' }));
-  await new Promise((resolve) => setTimeout(resolve, 50));
+  await new Promise((resolve) => setImmediate(resolve)); // the recorder's row writes are queued microtasks
   return rows;
 }

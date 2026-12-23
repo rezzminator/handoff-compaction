@@ -109,7 +109,7 @@ async function rows(f: Fake): Promise<Record<string, unknown>[]> {
 }
 
 // Each case drives several frontier cycles through the hooks: CPU-bound seconds that a loaded host stretches past vitest's 5 s default.
-describe('the standing orders and the other lists, through the hooks and their files', { timeout: 30_000 }, () => {
+describe('the standing orders and the other lists, through the hooks and their files', () => {
   it('keeps an order a later call leaves out, answers a lift with orders.remove, and drops it only on its number', async () => {
     const f = await begin();
     await say(f, 'Alright, do not spawn more, let these finish and finilize it');

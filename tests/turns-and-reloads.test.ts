@@ -5,6 +5,7 @@ import { basename, join } from 'node:path';
 import { fakeEngine, typePrompt, usage, type Script } from './fakes/engine.ts';
 import { PROMPT_WORDS_KEPT } from '../plugins/handoff-compaction/src/ledger.ts';
 import { fromFacts, store, transcript } from './fakes/session.ts';
+import { until } from './fakes/until.ts';
 
 // The adapter's wiring of session-lifetime facts: a new turn ends the request-too-long inference (D8), the user's
 // messages outlive a plugin reload through the host's session state, finished tool calls record the party's work, and a
@@ -228,7 +229,7 @@ describe("the user's answers to AskUserQuestion", () => {
     const questions = [{ question: 'What should notes and guidance show?', header: 'Quotes', options: [], multiSelect: false }];
     const result = { questions, answers: { 'What should notes and guidance show?': 'Quote if verbatim, else segment' }, annotations: {} };
     const read = f.dispatch('tool.call', { tool: 'Read', tool_use_id: 'tu-r1', file_path: '/work/a.ts' }, async () => (reading = true, { result: 'read' }));
-    for (let i = 0; i < 400 && release === undefined; i++) await new Promise((resolve) => setTimeout(resolve, 5));
+    await until(() => release !== undefined);
     expect(release, "the Read's clock call is held").toBeDefined();
     await f.dispatch('tool.call', { tool: 'AskUserQuestion', tool_use_id: 'tu-q1', questions }, async () => ({ result }));
     release!();

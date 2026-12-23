@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fakeEngine, usage, type Script } from './fakes/engine.ts';
+import { until } from './fakes/until.ts';
 
 // A hook that waits on past its dispatch's abort is a "runaway plugin in the hooks worker" to Claude Code: after a few
 // in a row, every other plugin's tool.call fails open ("ignored its signal 2 times in a row"). These drive the hooks
@@ -16,8 +17,8 @@ afterEach(() => {
   }
 });
 
-const HUNG = Symbol('hung');
-const tick = (ms: number) => new Promise<typeof HUNG>((resolve) => setTimeout(() => resolve(HUNG), ms));
+/** One turn of the event loop: the hook under test runs on to the `$` call that holds it. */
+const turn = () => new Promise<void>((resolve) => setImmediate(resolve));
 
 function engine(hang: Script['hang']): Fake {
   const f = fakeEngine({ env: { CLAUDE_CODE_AUTO_COMPACT_WINDOW: '100000' }, hang });
@@ -25,13 +26,13 @@ function engine(hang: Script['hang']): Fake {
   return f;
 }
 
-/** The hook's result, with the dispatch aborted a moment in; HUNG when it is still waiting well after. */
+/** The hook's result, with the dispatch aborted once it waits. A hook that waits on past its abort never answers: the test hangs. */
 async function afterAbort(run: (signal: AbortSignal) => Promise<unknown>): Promise<unknown> {
   const controller = new AbortController();
   const hook = run(controller.signal);
-  await tick(10);
+  await turn();
   controller.abort();
-  return Promise.race([hook, tick(300)]);
+  return hook;
 }
 
 describe('hooks return once their dispatch is aborted', () => {
@@ -54,9 +55,9 @@ describe('hooks return once their dispatch is aborted', () => {
     const f = fakeEngine({ env: { CLAUDE_CODE_AUTO_COMPACT_WINDOW: '100000' }, beforeNow: () => (holding ? new Promise<void>((resolve) => void held.push(resolve)) : undefined) });
     fakes.push(f);
     await f.dispatch('session.start', { reason: 'startup' }, async () => ({}));
-    await tick(50);
+    await turn();
     holding = true;
-    const out = await Promise.race([f.dispatch('skill.prompt', { skill: 'dataviz', text: 'DATAVIZ BODY', frontmatter: {} }, async () => ({ text: 'DATAVIZ BODY' }), AbortSignal.abort()), tick(300)]);
+    const out = await f.dispatch('skill.prompt', { skill: 'dataviz', text: 'DATAVIZ BODY', frontmatter: {} }, async () => ({ text: 'DATAVIZ BODY' }), AbortSignal.abort());
     expect(out).toEqual({ text: 'DATAVIZ BODY' });
     expect(held.length, 'clock reads held when the hook settled').toBeGreaterThan(0);
     holding = false;
@@ -92,11 +93,10 @@ describe('a hook waiting on a restore another hook began returns once its dispat
     await f.dispatch('session.start', { reason: 'startup' }, async () => ({}));
     // The first hook of the party begins its restore, whose `$.state.get` never settles, and is never aborted.
     void f.dispatch('session.compact', { trigger: 'auto', agentId: A, messages: brief }, async () => ({ skip: 'native ran' }));
-    await tick(10);
+    await turn();
     const out = await afterAbort((signal) => run(signal, f));
-    expect(out).not.toBe(HUNG);
     expect(pick === undefined ? out : (pick as (o: unknown) => unknown)(out)).toEqual(expected);
-    await tick(50);
+    await until(() => decisions(f).some((r) => r.event === 'hook-aborted'));
     expect(decisions(f).filter((r) => r.event === 'hook-aborted').map((r) => r.where), `rows of ${decisionDir(f)}`).toEqual([where]);
   });
 });
@@ -105,11 +105,8 @@ const decisionDir = (f: Fake) => join(f.home, '.local/state/handoff-compaction/l
 /** Every decision row the session wrote. */
 function decisions(f: Fake): Record<string, unknown>[] {
   const dir = decisionDir(f);
+  if (!existsSync(dir)) return [];
   return readdirSync(dir).filter((n) => n.endsWith('.jsonl')).flatMap((n) => readFileSync(join(dir, n), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)));
-}
-/** Polls, bounded, until `ready` holds. */
-async function until(ready: () => boolean): Promise<void> {
-  for (let i = 0; i < 400 && !ready(); i++) await tick(5);
 }
 
 describe('look_back returns once its dispatch is aborted', () => {
@@ -141,11 +138,11 @@ describe("an aborted handoff_compaction call's answer holds", () => {
     await until(() => release !== undefined);
     expect(release, "the call's read of the session's folder is held").toBeDefined();
     controller.abort();
-    const out = await Promise.race([hook, tick(300)]);
-    expect(out).not.toBe(HUNG);
+    const out = await hook;
     expect((out as { result: string }).result.split('\n')[0]).toBe("handoff_compaction failed, nothing stored: main's handoff_compaction call: the hook's dispatch was aborted while it waited");
     release!(f.home);
-    await tick(50);
+    await until(() => outcome(f).length === 1);
+    await turn();
     expect(outcome(f), `rows of ${decisionDir(f)}`).toEqual([{ event: 'hook-aborted', where: 'answerForward', applying: false }]);
   });
 
@@ -159,8 +156,7 @@ describe("an aborted handoff_compaction call's answer holds", () => {
     await until(() => answer !== undefined);
     expect(answer, "the call's model trial is held").toBeDefined();
     controller.abort();
-    const out = await Promise.race([hook, tick(300)]);
-    expect(out).not.toBe(HUNG);
+    const out = await hook;
     expect((out as { result: string }).result.split('\n')[0]).toBe("handoff_compaction: main's handoff_compaction call was being applied when the hook's dispatch was aborted; it goes on and is stored once applied, and a failure is said then");
     answer!(ANSWERED);
     await until(() => outcome(f).length === 2);

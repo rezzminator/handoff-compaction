@@ -85,7 +85,7 @@ afterEach(() => {
 
 // Each case drives several frontier cycles over a 200k-character transcript through the hooks:
 // CPU-bound seconds that a loaded host stretches past vitest's 5 s default.
-describe('a sub-agent\'s skills through the hooks', { timeout: 30_000 }, () => {
+describe('a sub-agent\'s skills through the hooks', () => {
   async function begin(env: Record<string, string> = {}, script: Script = {}): Promise<Fake> {
     const f = fakeEngine({ window: 1_000_000, ...script, env: { CLAUDE_CODE_AUTO_COMPACT_WINDOW: '100000', HANDOFF_COMPACTION_SUBAGENT_NUDGE_START: '30000', HANDOFF_COMPACTION_SUBAGENT_NUDGE_EVERY: '10000', ...env } });
     fakes.push(f);
@@ -199,7 +199,7 @@ describe('a sub-agent\'s skills through the hooks', { timeout: 30_000 }, () => {
   });
 });
 
-describe("main's keep_skills through the hooks", { timeout: 30_000 }, () => {
+describe("main's keep_skills through the hooks", () => {
   it("carries a skill main's call names whole in the wake that installs it, and lists it at the next install, whose call does not name it", async () => {
     const f = fakeEngine({ window: 1_000_000, env: { CLAUDE_CODE_AUTO_COMPACT_WINDOW: '100000', HANDOFF_COMPACTION_MAIN_CEILING: '120000', HANDOFF_COMPACTION_MAIN_NUDGE_START: '30000', HANDOFF_COMPACTION_MAIN_NUDGE_EVERY: '10000' } });
     fakes.push(f);

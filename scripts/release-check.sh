@@ -19,8 +19,10 @@ grep -qE "^## \[$v\] — [0-9]{4}-[0-9]{2}-[0-9]{2}$" CHANGELOG.md || { echo "FA
 tb=$(grep -oE 'badge/tests-[0-9]+%20passing' README.md | sed -E 's/badge\/tests-|%20passing//g' | head -1)
 [ -x node_modules/.bin/vitest ] || { echo "ERROR cannot read the test count: run npm ci"; exit 2; }
 errors=$(mktemp) || { echo "ERROR mktemp failed"; exit 2; }
-trap 'rm -f "$errors"' EXIT
-report=$(node_modules/.bin/vitest run --dir tests --reporter=json 2>"$errors"); ran=$?
+json=$(mktemp) || { echo "ERROR mktemp failed"; exit 2; }
+trap 'rm -f "$errors" "$json"' EXIT
+node_modules/.bin/vitest run --dir tests --reporter=json --outputFile="$json" >/dev/null 2>"$errors"; ran=$?
+report=$(cat "$json")
 counts=$(printf '%s' "$report" | node -e 'const j = JSON.parse(require("fs").readFileSync(0, "utf8")); process.stdout.write(`${j.numPassedTests} ${j.numFailedTests} ${j.numFailedTestSuites}`)' 2>/dev/null) ||
   { echo "ERROR cannot read the test count: vitest gave no JSON report (exit $ran): $(grep -m 1 -E '^[A-Za-z]*Error: ' "$errors" || tail -n 1 "$errors")"; exit 2; }
 read -r passed failed broken <<<"$counts"
