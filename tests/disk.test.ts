@@ -1,7 +1,8 @@
-import { describe, expect, it, vi } from 'vitest';
-import { FRONTIER_FILE, LEGACY_DIR, loadParty, notSaved, PartyFiles, partyRoot, projectName, STATE_FILE } from '../plugins/handoff-compaction/src/disk.ts';
+import { describe, expect, it } from 'vitest';
+import { FRONTIER_FILE, LEGACY_DIR, loadParty, notSaved, PartyFiles, partyRoot, projectName, STATE_FILE, writeWhole } from '../plugins/handoff-compaction/src/disk.ts';
 import { memFs } from './fakes/fs.ts';
 import { emptyHeld, listApply, type Held } from '../plugins/handoff-compaction/src/lists.ts';
+import { until } from './fakes/until.ts';
 
 const R = '/h/.local/state/handoff-compaction/proj/s1';
 const EMPTY = { next_id: 1, items: [] };
@@ -98,7 +99,7 @@ describe('PartyFiles: write, history and load', () => {
     const slow = { ...fs, rename: async (from: string, to: string) => { if (to === `${R}/${STATE_FILE}` && !holding) (holding = true), await new Promise<void>((resolve) => { release = resolve; }); return fs.rename(from, to); } };
     files.changed('floor');
     const first = files.flush(slow, { ...emptyHeld(), floor: 1 }, STATE_FILE);
-    await vi.waitFor(() => expect(holding, 'the first flush reached its rename').toBe(true));
+    await until(() => holding); // the first flush reached its rename
     files.changed('modelSwitch');
     const second = files.flush(slow, { ...emptyHeld(), floor: 1, modelSwitch }, STATE_FILE);
     release();
@@ -153,6 +154,16 @@ describe('PartyFiles: write, history and load', () => {
     files.changed('done');
     expect(await files.flush(fs, held)).toEqual([]);
     expect([fs.files[`${R}/history/unreadable/${FRONTIER_FILE}`], frontierOf(fs).done]).toEqual(['{broken', { next_id: 9, items: [{ id: 8, text: 'z' }] }]);
+  });
+
+  it('never writes over a file it cannot read at all, and reports it at each write', async () => {
+    const fs = memFs({ [`${R}/${FRONTIER_FILE}`]: 'kept' }, { read: { [`${R}/${FRONTIER_FILE}`]: 'EACCES: permission denied' } });
+    const files = new PartyFiles(R), { held } = await files.load(fs);
+    held.lists.done = listApply('done', held.lists.done, { add: ['z'] }).list;
+    files.changed('done');
+    const refused = [{ file: FRONTIER_FILE, error: 'EACCES: permission denied' }];
+    expect([await files.flush(fs, held), await files.flush(fs, held)]).toEqual([refused, refused]);
+    expect([fs.files[`${R}/${FRONTIER_FILE}`], files.due]).toEqual(['kept', true]);
   });
 
   it('writes a list or text of frontier.json that is none back as it was read when a call changes another, until a call changes it', async () => {
@@ -290,6 +301,22 @@ describe('the old layout, moved to frontier.json and state.json at the first loa
     const a = await loadParty(oldWins, R, async () => []), b = await loadParty(newWins, R, async () => []);
     expect([got(a.held), a.migrated, Object.keys(oldWins.files).sort()]).toEqual([WANT, ['orders.json'], [`${R}/${FRONTIER_FILE}`, `${R}/${STATE_FILE}`, `${R}/history/done.jsonl`, `${R}/${LEGACY_DIR}/orders.json`].sort()]);
     expect([got(b.held).orders, b.migrated, `${R}/orders.json` in newWins.files]).toEqual([{ next_id: 1, items: [] }, [], false]);
+  });
+
+  const busy = (op: string) => `handoff-compaction: $.fs.${op}(/x) failed: EBUSY`;
+  it.each<[string, 'write' | 'rename', string, number, number, string | undefined]>([
+    ['a write refused once with EBUSY is tried again', 'write', busy('write'), 1, 2, undefined],
+    ['a rename refused twice with EBUSY is tried again', 'rename', busy('rename'), 2, 3, undefined],
+    ['a write refused every time is thrown after the last try', 'write', busy('write'), 3, 3, busy('write')],
+    ['a rename refused every time is thrown after the last try', 'rename', busy('rename'), 3, 3, busy('rename')],
+    ['another error is never tried again', 'write', 'EACCES: permission denied', 1, 1, 'EACCES: permission denied'],
+  ])('%s', async (_name, op, message, refusals, tries, thrown) => {
+    const disk = memFs({ [`${R}/a`]: 'as it was' }), temps: string[] = [];
+    let left = refusals;
+    const refuse = (which: string) => { if (which === op && left > 0) { left -= 1; throw new Error(message); } };
+    const fs = { ...disk, write: async (path: string, text: string) => { temps.push(path); refuse('write'); await disk.write(path, text); }, rename: async (from: string, to: string) => { refuse('rename'); await disk.rename(from, to); } };
+    const caught = await writeWhole(fs, `${R}/a`, 'new').then(() => undefined, (error: Error) => error.message);
+    expect([caught, temps.length, new Set(temps).size, disk.files]).toEqual([thrown, tries, tries, { [`${R}/a`]: thrown === undefined ? 'new' : 'as it was' }]);
   });
 
   it.each([

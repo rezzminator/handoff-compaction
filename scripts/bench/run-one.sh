@@ -92,11 +92,12 @@ tmux -L "$sock" new-session -d -s chat -x 200 -y 50 "$dir/launch.sh"
 pane() { tmux -L "$sock" capture-pane -p -t chat 2>/dev/null || true; }
 limit_hit() { pane | grep -qiE 'usage limit|rate limit|limit reached|limit will reset|out of extra usage'; }
 
-# Startup: the folder trust dialog opens on "No, exit": Down picks "Yes, I trust this folder", Enter confirms.
+# Startup: the trust dialog is answered "Yes, I trust this folder" or, in a git repository, "Yes, I trust this repository", wherever its cursor opens.
 ready=
 for _ in $(seq 1 60); do
   p=$(pane)
-  if grep -q 'Yes, I trust this folder' <<<"$p"; then tmux -L "$sock" send-keys -t chat Down; sleep 1; tmux -L "$sock" send-keys -t chat Enter; sleep 2; continue; fi
+  if grep -q '❯.*Yes, I trust' <<<"$p"; then tmux -L "$sock" send-keys -t chat Enter; sleep 2; continue; fi
+  if grep -qE 'Yes, I trust this (folder|repository)' <<<"$p"; then tmux -L "$sock" send-keys -t chat Down; sleep 1; continue; fi
   if grep -qE 'for shortcuts|❯' <<<"$p"; then ready=1; break; fi
   sleep 2
 done

@@ -25,6 +25,8 @@ function plant(opts: { badge: string; testBody?: string }): string {
     join(root, 'tests/planted.test.ts'),
     opts.testBody ?? "import { expect, it } from 'vitest';\nit.each([1, 2, 3])('planted %i', (n) => { expect(n).toBeGreaterThan(0); });\n",
   );
+  // The nested run takes the suite's own rule: a slow machine fails no test.
+  writeFileSync(join(root, 'vitest.config.mjs'), 'export default { test: { testTimeout: 0, hookTimeout: 0 } };\n');
   symlinkSync(join(REPO, 'node_modules'), join(root, 'node_modules'));
   return root;
 }

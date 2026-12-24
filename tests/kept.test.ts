@@ -1,47 +1,19 @@
 import { describe, expect, it } from 'vitest';
-import { fitTail, keptStart, splitAtCall, START_END } from '../plugins/handoff-compaction/src/kept.ts';
+import { briefMessages, fitTail, splitAtCall } from '../plugins/handoff-compaction/src/kept.ts';
 import { assistant, results, user, type Msg } from './fakes/messages.ts';
 
-describe("keptStart: a sub-agent's first messages, handed back before every wake", () => {
-  const brief = user('Fix the parser. No git stash.', 'engine-brief');
-  const built = { role: 'assistant', text: START_END, toolUses: [] };
-  const facts = user('[handoff-compaction: facts] earlier', 'engine-f');
+describe("briefMessages: the user messages a sub-agent's transcript opens with", () => {
+  const brief = user('Fix the parser. No git stash.'), more = user('One more thing: keep the old flag.'), facts = user('[handoff-compaction: facts] earlier');
 
-  it('takes every user message the transcript opens with, and builds the line that ends them', () => {
-    const more = user('One more thing: keep the old flag.', 'engine-more');
-    expect(keptStart([brief, more, assistant('reading'), user('later')])).toEqual({ start: [brief, more], end: built });
-    expect(keptStart([brief, more])!.start).toEqual([brief, more]);
-  });
-
-  it("hands back the engine's own end line once a wake has installed it", () => {
-    const own = assistant(START_END, [], 'engine-end');
-    const got = keptStart([brief, own, facts])!;
-    expect(got.start).toEqual([brief]);
-    expect(got.start[0]).toBe(brief);
-    expect(got.end).toBe(own);
-  });
-
-  it.each([
-    ['an assistant line of other words', assistant('I will read the parser first.', [], 'engine-1')],
-    ['the end line beside a tool call', assistant(START_END, [{ id: 't1', tool: 'Read' }], 'engine-1')],
-    ['the end line with no handle', { role: 'assistant', text: START_END, toolUses: [] } as unknown as Msg],
-    ['a wake message, the start ending there', facts],
-  ])('builds the end line when the start is followed by %s', (_name, next) => {
-    const got = keptStart([brief, next])!;
-    expect(got.start).toEqual([brief]);
-    expect(got.end).toEqual(built);
-    expect(got.end).not.toBe(next);
-  });
-
-  it.each([
-    ['no message', []],
-    ['a wake built without a start', [facts, user('[handoff-compaction: frontier] earlier', 'engine-h')]],
-    ["a mechanical wake's note", [user('[handoff-compaction: no frontier written by the model] earlier', 'engine-n')]],
-    ['a message with no handle', [{ role: 'user', text: 'built', toolUses: [] } as unknown as Msg, assistant('hi')]],
-    ['an assistant message', [assistant('hi'), brief]],
-    ['tool results', [results(['t1', 'r']), brief]],
-  ])('has no start for a transcript that opens with %s', (_name, messages) => {
-    expect(keptStart(messages)).toBeUndefined();
+  it.each<[string, Msg[], Msg[]]>([
+    ['every one before its first reply', [brief, more, assistant('reading'), user('later')], [brief, more]],
+    ['all of a transcript with no reply yet', [brief, more], [brief, more]],
+    ['none of the messages a wake opens with', [facts, user('[handoff-compaction: frontier] earlier'), user('later')], []],
+    ['those before a wake', [brief, facts], [brief]],
+    ['none before tool results', [results(['t1', 'r']), brief], []],
+    ['none of an empty transcript', [], []],
+  ])('is %s', (_name, messages, want) => {
+    expect(briefMessages(messages)).toEqual(want);
   });
 });
 

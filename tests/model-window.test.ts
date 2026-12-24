@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { fakeEngine, usage, type Script } from './fakes/engine.ts';
 import { fromFacts } from './fakes/session.ts';
 import { MODEL_WINDOW_TIMEOUT_MS, ModelWindows, askModelWindow, modelWindowRequest, parseModelWindow, type ModelWindowAnswer, type ModelWindowIo } from '../plugins/handoff-compaction/src/model-window.ts';
+import { until } from './fakes/until.ts';
 
 /** The Models API's answers as recorded live on 2026-11-12, cut to the fields the plugin reads beside the ones that name the model. */
 const listed = (id: string, window: number): string => JSON.stringify({ type: 'model', id, display_name: 'A model', max_input_tokens: window, max_tokens: 128_000, lifecycle: 'active' });
@@ -163,7 +164,7 @@ describe("a sub-agent measured against its own model's window, no max context se
     await step(f, 20_000, mainModel);
     let asked = -1;
     await step(f, 700_000, model, A1, async () => {
-      for (let turn = 0; turn < 50 && f.fetches.length === 0; turn++) await new Promise((resolve) => setImmediate(resolve));
+      await until(() => f.fetches.length > 0);
       asked = f.fetches.length;
     });
     expect(asked, 'requests made while the step that names the model is still out: the lookup runs beside it, never after it').toBe(1);
@@ -219,7 +220,6 @@ describe("a sub-agent measured against its own model's window, no max context se
     ]);
     expect(f.fetches).toEqual([request('claude-no-such-model-9'), request('claude-no-such-model-8')]);
     const path = join(f.home, '.local/state/handoff-compaction/logs/warnings.jsonl');
-    for (let i = 0; i < 50 && !existsSync(path); i++) await new Promise((resolve) => setTimeout(resolve, 10));
     const warned = readFileSync(path, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((r) => r.event === 'window-unknown');
     const msg = `${LABEL}'s context window is unknown: ${why}; it is measured against the 200000-token fallback — fix: give the session an Anthropic credential the Models API takes, or pin the window with HANDOFF_COMPACTION_SUBAGENT_MAX_CONTEXT`;
     expect(warned.map((r) => [r.level, r.msg, r.detail])).toEqual([['warning', msg, { party: PARTY, label: LABEL, model: 'claude-no-such-model-9', maxContext: 200_000, source: 'fallback', ceiling: 160_000, unknown: why }]]);

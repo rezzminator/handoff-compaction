@@ -132,17 +132,24 @@ export type TurnEndInput = {
   reason: string;
   /** A frontier is stored for the party. */
   stored: boolean;
+  /** An earlier turn end already compacted for it without this plugin (`StoredFrontier.passedOver`). */
+  passedOver: boolean;
 };
 
-export type TurnEnd = { compact: true } | { compact: false; why: 'not-main' | 'not-answered' | 'nothing-stored' };
+export type TurnEnd = { compact: true } | { compact: false; why: 'not-main' | 'not-answered' | 'nothing-stored' | 'passed-over' };
 
-/** Row P1: whether main's turn end calls `$.session.compact()`: a frontier stored. Everything else keeps the frontier stored for the next door. */
-export function turnEndDoor({ main, reason, stored }: TurnEndInput): TurnEnd {
+/** Row P1: whether main's turn end calls `$.session.compact()`: a frontier stored that no turn end was passed over with. Everything else keeps the frontier stored for the next door. */
+export function turnEndDoor({ main, reason, stored, passedOver }: TurnEndInput): TurnEnd {
   if (!main) return { compact: false, why: 'not-main' };
   if (reason !== 'answer') return { compact: false, why: 'not-answered' };
   if (!stored) return { compact: false, why: 'nothing-stored' };
+  if (passedOver) return { compact: false, why: 'passed-over' };
   return { compact: true };
 }
+
+/** The warning of a turn-end compaction that ran without installing main's frontier; `asked`: whether this plugin's `session.compact` hook was called for it, and so was aborted. */
+export const passedOverLine = (asked: boolean): string =>
+  `handoff-compaction: Claude Code ran its own summary at main's turn end and did not install its frontier: ${asked ? "this plugin's hook was aborted while it answered" : 'it never asked this plugin, as on a Team or Enterprise account or a machine with managed settings, where its built-in cc-plugin-sec-default keeps personal plugins out of compaction'}. The frontier stays held for Claude Code's next compaction ask; no later turn end compacts for it again.`;
 
 /** The warning rows of an install the user should know of: a frontier without its goals or next, and one whose call is not in the messages compacted (`placed` false), carried with the newest messages that fit. */
 export function installWarnings(label: string, toolUseId: string, missing: readonly string[], placed: boolean): { line: string; row: Record<string, unknown> }[] {

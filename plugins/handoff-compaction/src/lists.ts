@@ -27,8 +27,8 @@ export type Left = { id: number; text: string; left: 'removed' | 'edited' | 'clo
 /** One storage entry as the wake lists it (storage.ts). */
 export type StorageEntry = { name: string; description: string };
 
-/** Everything the plugin holds of one party's frontier. `rounds`: the compactions installed for the party while it held an item, absent is 0; each item's rounds unchanged are counted against it. `floor`: the party's context, in tokens as Claude Code reported it, at its first reading ever, or after its last compaction the larger of its first two readings, `settling` while only the first is in; a compaction that frees next to nothing is told by it (parties.ts `finishReached`), and with a working room set the party's nudges start that room above it (nudge.ts `nudgeStart`). */
-export type Held = { next?: string; lists: Record<ListName, List>; storage: StorageEntry[]; rounds?: number; floor?: number; settling?: true; modelSwitch?: ModelSwitch };
+/** Everything the plugin holds of one party's frontier. `rounds`: the compactions installed for the party while it held an item, absent is 0; each item's rounds unchanged are counted against it. `floor`: the party's context, in tokens as Claude Code reported it, at its first reading ever, or after its last compaction the larger of its first two readings, `settling` while only the first is in; a compaction that frees next to nothing is told by it (nudge.ts `compactsFrom`), and with a working room set the party's nudges start that room above it (nudge.ts `nudgeStart`). */
+export type Held = { next?: string; lists: Record<ListName, List>; storage: StorageEntry[]; /** Where things are, by the key the model looked them up under; absent holds none. */ places?: Record<string, string>; rounds?: number; floor?: number; settling?: true; modelSwitch?: ModelSwitch };
 
 export const emptyList = (): List => ({ next_id: 1, items: [] });
 export const emptyHeld = (): Held => ({ lists: Object.fromEntries(LISTS.map((name) => [name, emptyList()])) as Record<ListName, List>, storage: [] });
@@ -252,11 +252,41 @@ export function roundPassed(held: Held): Held {
 /** What a held frontier lacks for a whole wake: a goal, never held yet (one closed is finished work, nothing missing), and next. */
 export const missingOf = (held: Held): string[] => [...(held.lists.goals.items.length === 0 && held.lists.goals.next_id === 1 ? ['goals'] : []), ...(held.next === undefined ? ['next'] : [])];
 
-/** The frontier's size: the characters of every live item and next; the live items, and each list's items and characters. */
-export type FrontierSize = { chars: number; items: number; lists: { name: ListName; items: number; chars: number }[] };
+/** Whether a frontier holds its party's task by itself: an open goal and a next. A sub-agent's wake then leaves its brief out (wake.ts `renderFacts`); without either, nothing else holds the task. */
+export const holdsTask = (held: Held | undefined): boolean => held !== undefined && held.lists.goals.items.length > 0 && held.next !== undefined;
+
+/** What one call's `places` did: the map after it (absent: empty), its result lines and notes, and whether it changed. */
+export type PlacesOutcome = { places?: Record<string, string>; lines: string[]; notes: string[]; changed: boolean };
+
+/** One call's `places` on the held map: a key (trimmed) sent with a text takes its place, sent with null leaves; an empty key, a blank text or any other value is one note and skipped, as is removing a key not held. */
+export function placesApply(held: Record<string, string> | undefined, sent: unknown): PlacesOutcome {
+  const map = new Map(Object.entries(held ?? {})), notes: string[] = [];
+  let set = 0, removed = 0;
+  if (!isObject(sent)) notes.push(`places must be an object of {key: place}; got ${kind(sent)}: nothing changed.`);
+  else for (const [name, value] of Object.entries(sent)) {
+    const key = name.trim();
+    if (key === '') notes.push('places holds an empty key: skipped.');
+    else if (value === null) {
+      if (map.delete(key)) removed++;
+      else notes.push(`places["${key}"] is not held: nothing removed.`);
+    } else if (typeof value !== 'string') notes.push(`places["${key}"] must be a text or null; got ${kind(value)}: skipped.`);
+    else if (value.trim() === '') notes.push(`places["${key}"] is blank: skipped.`);
+    else if (map.get(key) !== value) map.set(key, value), set++;
+  }
+  const said = [...(set > 0 ? [`${set} set`] : []), ...(removed > 0 ? [`${removed} removed`] : [])].join(', ');
+  return { ...(map.size > 0 ? { places: Object.fromEntries(map) } : {}), lines: said === '' ? [] : [`Places: ${said}`], notes, changed: said !== '' };
+}
+
+/** The places as a wake shows them, one line each. */
+export const placeLines = (places: Record<string, string> | undefined): string[] => Object.entries(places ?? {}).map(([key, place]) => `- ${key}: ${place}`.replace(/\s*\n\s*/g, ' '));
+
+/** The frontier's size: the characters of every live item, place and next; the live items, and each list's items and characters, the places as one list more when any is held. */
+export type FrontierSize = { chars: number; items: number; lists: { name: ListName | 'places'; items: number; chars: number }[] };
 
 export function frontierSize(held: Held): FrontierSize {
-  const lists = LISTS.map((name) => ({ name, items: held.lists[name].items.length, chars: held.lists[name].items.reduce((sum, item) => sum + item.text.length, 0) }));
+  const lists: FrontierSize['lists'] = LISTS.map((name) => ({ name, items: held.lists[name].items.length, chars: held.lists[name].items.reduce((sum, item) => sum + item.text.length, 0) }));
+  const places = Object.entries(held.places ?? {});
+  if (places.length > 0) lists.push({ name: 'places', items: places.length, chars: places.reduce((sum, [key, place]) => sum + key.length + place.length, 0) });
   const chars = lists.reduce((sum, l) => sum + l.chars, 0) + (held.next?.length ?? 0);
   return { chars, items: lists.reduce((sum, l) => sum + l.items, 0), lists };
 }

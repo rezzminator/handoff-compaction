@@ -294,7 +294,7 @@ export function pluginLogEvent(row: Record<string, unknown>): Omit<PluginLogFiel
   if (event === 'compact' && row.decision === 'error') event = 'compact-error';
   if (event === 'window' && typeof row.unknown === 'string') event = 'window-unknown';
   const errors = ['option-error', 'tool-register-failed', 'look-back-manual-error', 'compact-error', 'turn-end-rejected'];
-  const warnings = ['decision-retention-failed', 'state-retention-failed', 'unseen-compaction', 'compact-window', 'ceiling-below-ask', 'window-unknown'];
+  const warnings = ['decision-retention-failed', 'state-retention-failed', 'unseen-compaction', 'compact-window', 'ceiling-below-ask', 'floor-above-compact', 'window-unknown'];
   // Rows every process or party writes whatever happens (a process's start and its tool registrations, a party's ignore
   // judgement and known window) filled info.jsonl to its cap in days: they go to the debug log, the decision log keeps them.
   const debug = ['start', 'tool-registered', 'ignore', 'window', 'withheld', 'facts-healed'];

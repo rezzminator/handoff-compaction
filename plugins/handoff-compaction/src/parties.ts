@@ -2,7 +2,7 @@ import type { Landing } from './wake';
 import { ignoredBy, type RatioBase } from './window';
 import type { PlanSeen } from './plan';
 import type { LoadFile } from './frontier';
-import { emptyHeld, roundPassed, type Held, type Item, type StorageEntry } from './lists';
+import { emptyHeld, holdsTask, roundPassed, type Held, type Item, type StorageEntry } from './lists';
 import { renderFrontier } from './goals';
 import { waitsShown, WAITS_GONE, WAITS_UNKNOWN } from './goals-text';
 import type { AgentRow } from './wake';
@@ -10,7 +10,6 @@ import type { PartyFiles } from './disk';
 import type { ModelSwitch } from './model-switch';
 import { storageDir } from './storage';
 import type { SubagentWindow } from './options';
-import { roomAbove, type NudgeMarks } from './nudge';
 
 /** A `handoff_compaction` call since the party's last wake, held until a door installs the frontier: the frontier itself is the party's held lists (`PartyState.held`), rendered at the wake. */
 export type StoredFrontier = {
@@ -25,10 +24,12 @@ export type StoredFrontier = {
   seq: number;
   /** When it was stored ($.clock ms): a restart re-derives `since` from it (ledger-rebuild.ts `seqAfter`), as a new process numbers its ledger again. */
   at?: number;
-  /** Whether a door installs it (`Parties.compacts`): a call made before the party's context reached where a notice goes only changes its held frontier, and nothing compacts. */
+  /** Whether a door installs it (`Parties.compacts`): a call made before the party's context reached where its nudges start only changes its held frontier, and nothing compacts. */
   compacts: boolean;
   /** The call ended at a broken field or left the frontier without its goals or next (decide.ts `callWaits`): one automatic ask is held before it installs (decide.ts `decide`), and `waited` ends the wait. */
   waits?: boolean;
+  /** Main's turn end compacted for it and Claude Code's own summary ran without this plugin (`Parties.passedOver`): no later turn end tries it again (decide.ts `turnEndDoor`), an ask still installs it. */
+  passedOver?: true;
   /** The loaded, unpinned skills and commands the call's keep_skills named (carry.ts `keepOutcome`): the wake that installs this frontier carries them whole; absent when it named none, and a later call's store replaces it. */
   keepSkills?: string[];
 };
@@ -79,9 +80,7 @@ export type PartyState = {
   lastDecision?: AskDecision;
   /** False from a skip until a request completes: the next ask is then a prompt too long (D8). */
   answeredSinceSkip: boolean;
-  /** The highest nudge level delivered, or absorbed after an install, since the last install. */
-  nudgeLevel: number;
-  /** True from an install until the party's next reading, whose nudge level is then absorbed silently. */
+  /** True from an install until the party's next reading: no size is measured between them. */
   absorbNext: boolean;
   /** The party's floor after its last install (`Held.floor`): its next nudge waits until the context has grown by its room past it (nudge.ts `roomAbove`). */
   wokeAt?: number;
@@ -89,8 +88,8 @@ export type PartyState = {
   nudgedAt?: number;
   /** The nudges delivered since the last install: the count a nudge's wording goes by (nudge.ts `nudgeText`). */
   nudges: number;
-  /** The finish notice went out since the last install (`finishDue`). */
-  finishTold: boolean;
+  /** The whole percent of its max context the party was last shown since its last install, or since its reading fell below its floor (nudge.ts `contextSizeLine`). */
+  percentShown?: number;
   /** The party's completed requests. */
   requests: number;
   installs: number;
@@ -106,7 +105,7 @@ export type PartyState = {
   reply?: { text: string; joinsAt: number };
   /** The party's stored frontier is over HANDOFF_COMPACTION_FRONTIER_MAX_TOKENS (frontier-rewrite.ts `oversized`), evaluated after each stored call and at each install. */
   oversized?: boolean;
-  /** The file the party's last frontier_rewrite saved the frontier it replaced to, absolute, until the wake that names it installs. */
+  /** The file the party's last rewrite call saved the frontier it replaced to, absolute, until the wake that names it installs. */
   replaced?: string;
   /** When the party's last frontier call stored its frontier, or its last wake installed ($.clock ms), whichever is later: the user's prompts after it are the notice's (nudge.ts `withPrompts`); kept across a restart. */
   frontierAt?: number;
@@ -116,15 +115,8 @@ export type PartyState = {
   raise?: true;
 };
 
-/**
- * Where main's finish notice goes: a reading (`tokens`) of `start` or more that has grown by `every` past the party's
- * floor (`Held.floor`, which a restart keeps). A compaction sooner frees next to nothing: the context it leaves is the
- * floor again.
- */
-const finishReached = (state: PartyState, tokens: number, start: number, every: number): boolean => tokens >= start && (state.held?.floor === undefined || tokens >= state.held.floor + every);
-
 /** A party never seen: what `Parties.get` creates, and what a restart's restore fills (`Parties.restoreKept`). */
-const freshParty = (key: string): PartyState => ({ key, label: key, answeredSinceSkip: true, nudgeLevel: 0, absorbNext: false, nudges: 0, finishTold: false, requests: 0, installs: 0, joins: 0 });
+const freshParty = (key: string): PartyState => ({ key, label: key, answeredSinceSkip: true, absorbNext: false, nudges: 0, requests: 0, installs: 0, joins: 0 });
 
 const isNum = (v: unknown): boolean => typeof v === 'number' && Number.isFinite(v);
 const isStr = (v: unknown): boolean => typeof v === 'string';
@@ -133,13 +125,13 @@ const isObj = (v: unknown, check: (o: Record<string, unknown>) => boolean): bool
 /**
  * What a restart keeps of a party beyond its files, each field with the check a kept value passes before it is put back.
  * `lasting` is kept with the conversation (`$.state` `lasts: 'transcript'`), so a resume brings it back too: what the party
- * was told and when (its nudges, finish notice, wake floor), how it is described and judged, the frontier stored for the
+ * was told and when (its nudges, context size, wake floor), how it is described and judged, the frontier stored for the
  * next install, the landing still waiting for its measure, its ratio base. `live` holds for the session's processes alone:
  * the reading and its ask bookkeeping, which a resumed process measures again at its first request.
  */
 const KEPT = {
   lasting: {
-    label: isStr, type: isStr, model: isStr, judged: (v: unknown) => v === 'managed' || v === 'ignored' || v === 'unknown', first: isNum, firstRatio: isNum, nudgeLevel: isNum, nudgedAt: isNum, nudges: isNum, finishTold: isBool, absorbNext: isBool, wokeAt: isNum, frontierAt: isNum, promptsShownAt: isNum, installs: isNum, windowed: isStr, oversized: isBool, replaced: isStr,
+    label: isStr, type: isStr, model: isStr, judged: (v: unknown) => v === 'managed' || v === 'ignored' || v === 'unknown', first: isNum, firstRatio: isNum, nudgedAt: isNum, nudges: isNum, percentShown: isNum, absorbNext: isBool, wokeAt: isNum, frontierAt: isNum, promptsShownAt: isNum, installs: isNum, windowed: isStr, oversized: isBool, replaced: isStr,
     base: (v: unknown) => isObj(v, (o) => isNum(o.chars) && isNum(o.tokens)),
     plan: (v: unknown) => isObj(v, (o) => isBool(o.mode)),
     landing: (v: unknown) => isObj(v, (o) => (o.kind === 'frontier' || o.kind === 'mechanical') && isStr(o.label)),
@@ -259,6 +251,14 @@ export class Parties {
     return replaced;
   }
 
+  /** Whether a compaction that ran for `tried`, the frontier stored for the party before it, left it stored: marked then, so no turn end compacts for it again. */
+  passedOver(key: string, tried: StoredFrontier | undefined): boolean {
+    const state = this.states.get(key);
+    if (state?.stored === undefined || state.stored !== tried) return false;
+    state.stored = { ...tried, passedOver: true }; // a new object: `state.json` is written when the one last kept differs (disk.ts `keep`)
+    return true;
+  }
+
   /** The one ask held for the party's stored call that waits (`StoredFrontier.waits`) has passed: the next ask installs it. A party never seen gains no state. */
   waited(key: string): void {
     const stored = this.states.get(key)?.stored;
@@ -293,17 +293,15 @@ export class Parties {
   }
 
   /**
-   * A completed request's reading and its nudge level; that request also answers a held ask. The first reading after
-   * an install is the party's floor plus what it kept: its level is absorbed, so the next nudge goes only past it.
+   * A completed request's reading; that request also answers a held ask.
    * The party's first reading ever, its first after an install and any reading below its floor (a compaction this
    * plugin did not make) is its new floor (`Held.floor`), due in its file. After an install the floor settles at the
    * second reading, as the larger of the two: only the second request carries what Claude Code sends back after a
    * compaction (its skill, tool and agent listings). A reading below a settled floor also starts the notices over, as
-   * an install does: its level is absorbed, the next nudge is the first again, the finish notice is owed again, and
-   * a woken party's room is measured from it.
+   * an install does: the next nudge is the first again, and a woken party's room is measured from it.
    * Returns the landing that reading measures, taken: its line is due now.
    */
-  read(key: string, tokens: number, level = 0): Landing | undefined {
+  read(key: string, tokens: number): Landing | undefined {
     const state = this.get(key);
     const landing = state.landing;
     state.reading = tokens;
@@ -319,11 +317,10 @@ export class Parties {
       state.held = held;
       state.files?.changed('floor');
     }
-    if (fell) Object.assign(state, { nudgeLevel: level, nudges: 0, nudgedAt: undefined, finishTold: false, ...(state.wokeAt === undefined ? {} : { wokeAt: tokens }) });
+    if (fell) Object.assign(state, { nudges: 0, nudgedAt: undefined, percentShown: undefined, ...(state.wokeAt === undefined ? {} : { wokeAt: tokens }) });
     if (second && state.wokeAt !== undefined) state.wokeAt = state.held!.floor;
     if (first) {
       state.absorbNext = false;
-      state.nudgeLevel = Math.max(state.nudgeLevel, level);
       state.wokeAt = tokens;
     }
     this.answered(key);
@@ -386,59 +383,35 @@ export class Parties {
   }
 
   /**
-   * Whether a nudge goes out now, recorded as sent: once per level while no call waits to install. None goes between an
-   * install and the party's next reading: until then no size is measured. After a wake none goes until the reading
-   * (`tokens`) has grown by the party's room (nudge.ts `roomAbove`) past the first one after it: a wake lands
-   * near or above the nudge start, and a nudge a few thousand tokens later makes the party compact in a loop. None
-   * goes within `every` of the last one either: a nudge held back past a level boundary is not followed by the next level's.
+   * Whether a nudge goes out at this reading, one a call would compact at (`compacts`), recorded as sent: the party's
+   * first since its last install, then one each time its context has grown by `every` past the last. None goes while a
+   * call waits to install, nor between an install and the party's next reading: until then no size is measured.
    */
-  nudgeDue(key: string, level: number, tokens?: number, marks?: NudgeMarks): boolean {
+  nudgeDue(key: string, tokens: number, every: number): boolean {
     const state = this.get(key);
-    if (state.stored?.compacts === true || state.absorbNext || level <= state.nudgeLevel) return false;
-    if (tokens !== undefined && marks !== undefined) {
-      if (state.wokeAt !== undefined && tokens < state.wokeAt + roomAbove(state.wokeAt, marks)) return false;
-      if (state.nudgedAt !== undefined && tokens < state.nudgedAt + marks.every) return false;
-    }
-    state.nudgeLevel = level;
+    if (state.stored?.compacts === true || state.absorbNext || (state.nudgedAt !== undefined && tokens < state.nudgedAt + every)) return false;
     state.nudgedAt = tokens;
     state.nudges += 1;
     return true;
   }
 
   /**
-   * Whether the finish notice goes out now, recorded as sent: once since the party's last install, at a reading
-   * (`tokens`) of `start` or more, while no call waits to install and no nudge has gone, as a nudge's first wordings carry
-   * the finish rule themselves, and only where `finishReached` holds.
+   * Whether a call from the party compacts: only once its context (`tokens`, its last reading) has reached `from`, where
+   * its nudges start (nudge.ts `compactsFrom`). Before that a call only changes the party's held frontier: a compaction
+   * writes the whole context again, which costs more than a small context saves, and a party that keeps its frontier
+   * current would compact at every step. A woken party with no reading since has grown nothing. Not judged, so its call
+   * compacts: a party no notice can reach (no `from`: its window unknown, or its model on the ignore list) and one with
+   * no reading yet (a process just started). `always`: a sub-agent whose definition picks the moment (its type is on
+   * the host's list) compacts at any size once it has a reading since its last wake.
    */
-  finishDue(key: string, tokens: number, start: number, every: number): boolean {
-    const state = this.get(key);
-    if (state.finishTold || state.nudges > 0 || state.stored?.compacts === true || state.absorbNext || !finishReached(state, tokens, start, every)) return false;
-    state.finishTold = true;
-    return true;
+  compacts(key: string, tokens: number | undefined, from?: number, always = false): boolean {
+    if (from === undefined) return true;
+    if (this.get(key).absorbNext) return false;
+    return tokens === undefined || always || tokens >= from;
   }
 
   /**
-   * Whether a call from the party compacts: only once its context (`tokens`, its last reading) has reached where a
-   * notice goes since its last install: main's finish notice (`finishReached`), or a nudge (`level` 1 or more and,
-   * after a wake, grown by the party's room past the floor the wake left). Before that a call only changes the
-   * party's held frontier: a compaction writes the whole context again, which costs more than a small context
-   * saves, and a party that keeps its frontier current would compact at every step. A woken party with no reading
-   * since has grown nothing. Not judged, so its call compacts: a party no notice can reach (no `marks`: its window
-   * unknown, or its model on the ignore list) and one with no reading yet (a process just started). `always`: a
-   * sub-agent whose definition picks the moment (its type is on the host's list) compacts at any size once it has a
-   * reading since its last wake.
-   */
-  compacts(key: string, tokens: number | undefined, level = 0, marks?: NudgeMarks & { finish?: number; always?: true }): boolean {
-    const state = this.get(key);
-    if (marks === undefined) return true;
-    if (state.absorbNext) return false;
-    if (tokens === undefined || marks.always === true) return true;
-    if (marks.finish !== undefined && finishReached(state, tokens, marks.finish, marks.every)) return true;
-    return level > 0 && (state.wokeAt === undefined || tokens >= state.wokeAt + roomAbove(state.wokeAt, marks));
-  }
-
-  /**
-   * A compaction installed: the frontier goes, the nudges and the finish notice start over from the next reading's level, and no reading
+   * A compaction installed: the frontier goes, the nudges and the context size start over, and no reading
    * stands until the next request measures one, whose landing line then goes out. A party holding any item has passed one more round: its count
    * moves, due in its file. Returns a landing still waiting from an earlier install.
    */
@@ -448,9 +421,8 @@ export class Parties {
       stored: undefined,
       lastDecision: 'install',
       answeredSinceSkip: true,
-      nudgeLevel: 0,
       nudges: 0,
-      finishTold: false,
+      percentShown: undefined,
       absorbNext: true,
       wokeAt: undefined,
       nudgedAt: undefined,
@@ -488,8 +460,8 @@ export const waitsOf = (agents: readonly AgentRow[] | { error: string } | undefi
   return waitsShown(item.waits, agents === undefined ? undefined : 'error' in agents ? WAITS_UNKNOWN : agent?.status ?? WAITS_GONE); // undefined: a wake that lists no agents (the error path) shows the waits alone
 };
 
-/** What a wake shows of a party's held frontier: its live orders, its storage listing (with no files, none) and its goals and lists rendered, each step's waits read against `agents`. */
-export function heldShown(party: { held?: Held; files?: PartyFiles }, agents?: readonly AgentRow[] | { error: string }): { orders: Item[]; rounds: number; storage?: { dir: string; entries: StorageEntry[] }; frontier: string } {
+/** What a wake shows of a party's held frontier: its live orders, its storage listing (with no files, none), whether it holds the task (lists.ts `holdsTask`) and its goals and lists rendered, each step's waits read against `agents`. */
+export function heldShown(party: { held?: Held; files?: PartyFiles }, agents?: readonly AgentRow[] | { error: string }): { orders: Item[]; rounds: number; storage?: { dir: string; entries: StorageEntry[] }; holdsTask: boolean; frontier: string } {
   const held = party.held ?? emptyHeld(), frontier = renderFrontier(held, waitsOf(agents));
-  return { orders: held.lists.orders.items, rounds: held.rounds ?? 0, ...(party.files !== undefined ? { storage: { dir: storageDir(party.files), entries: held.storage } } : {}), frontier };
+  return { orders: held.lists.orders.items, rounds: held.rounds ?? 0, ...(party.files !== undefined ? { storage: { dir: storageDir(party.files), entries: held.storage } } : {}), holdsTask: holdsTask(held), frontier };
 }

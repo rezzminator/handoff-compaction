@@ -41,10 +41,9 @@ describe('bounded with a signal', () => {
   it('ends the wait at once when the signal aborts, though the promise never settles and the timer never fires', async () => {
     const { timers, after } = clock();
     const controller = new AbortController();
-    const hung = Symbol('hung');
     const waiting = bounded(new Promise<string>(() => {}), 5_000, after, controller.signal);
     controller.abort();
-    const out = await Promise.race([waiting, new Promise((resolve) => setTimeout(() => resolve(hung), 50))]);
+    const out = await waiting;
     expect(out).toEqual({ timedOut: true, aborted: true });
     expect(timers.every((t) => t.cancelled)).toBe(true);
   });
@@ -65,10 +64,9 @@ describe('unlessAborted', () => {
 
   it('gives undefined once the signal aborts, though the promise never settles', async () => {
     const controller = new AbortController();
-    const hung = Symbol('hung');
     const waiting = unlessAborted(new Promise<string>(() => {}), controller.signal);
     controller.abort();
-    expect(await Promise.race([waiting, new Promise((resolve) => setTimeout(() => resolve(hung), 50))])).toBeUndefined();
+    await expect(waiting).resolves.toBeUndefined();
   });
 });
 

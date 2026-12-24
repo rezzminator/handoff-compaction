@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { fakeEngine, usage } from './fakes/engine.ts';
 import { PLUGIN_VERSION } from '../plugins/handoff-compaction/src/wake.ts';
 import { LEVEL_STALL_MS } from '../plugins/handoff-compaction/src/plugin-log.ts';
+import { until } from './fakes/until.ts';
 
 // A decision log that cannot be written fails every append the same way. The user is told once per distinct
 // failure, not on every row, while every hook keeps deciding as if the log were fine.
@@ -108,7 +109,7 @@ describe('a decision log that cannot be written, through the adapter', () => {
     await cc.end();
     expect(failures(cc.texts())).toEqual([
       `writing the decision log for ${PATH} failed: EACCES: permission denied; its 1 row is kept and written with the next`,
-      `writing the decision log for ${PATH} failed: ENOSPC: no space left; its 4 rows are kept and written with the next`,
+      `writing the decision log for ${PATH} failed: ENOSPC: no space left; its 3 rows are kept and written with the next`,
       `writing the decision log for ${PATH} failed: EIO: i/o error`,
     ]);
   });
@@ -126,7 +127,7 @@ describe('a decision log that cannot be written, through the adapter', () => {
     const [, total, dropped] = /^(\d+) decision rows were not written to \/logs\/handoff-compaction\/decisions\/session-1\.jsonl \((\d+) of them dropped past the 2000-row hold\): EACCES: permission denied$/.exec(gone[0]!) ?? [];
     expect(Number(dropped)).toBeGreaterThanOrEqual(3);
     expect(Number(total)).toBe(2_000 + Number(dropped));
-  }, 30_000);
+  });
 
   it('starts a cleared session with no loss carried over from the one before it', async () => {
     const cc = engine(() => 'EACCES: permission denied');
@@ -137,7 +138,7 @@ describe('a decision log that cannot be written, through the adapter', () => {
     await cc.ask();
     await cc.end();
     expect(lost(cc.texts())).toHaveLength(1);
-  }, 30_000);
+  });
 });
 
 describe('a plugin log that cannot be written, through the adapter', () => {
@@ -166,7 +167,7 @@ describe('a plugin log that cannot be written, through the adapter', () => {
     const path = join(f.home, '.local/state/handoff-compaction/logs/errors.jsonl');
     const errors = (existsSync(path) ? readFileSync(path, 'utf8') : '').split('\n').filter(Boolean).map((line) => JSON.parse(line));
     expect(errors.filter((row) => row.event === 'plugin-log-rows-dropped').map((row) => row.detail)).toEqual([{ rows: 6 }]);
-  }, 60_000);
+  });
 });
 
 describe('a plugin log whose write never returns, through the adapter', () => {
@@ -199,9 +200,10 @@ describe('a plugin log whose write never returns, through the adapter', () => {
       vi.useRealTimers();
     }
     expect(stalled()).toEqual([`plugin log ${dir} has written nothing for 60 s; 10 rows wait in memory, lost if the hooks worker ends`]);
-    for (let i = 0; i < 50 && !existsSync(join(dir, 'decisions')); i++) await new Promise((resolve) => setTimeout(resolve, 10));
     const decisions = join(dir, 'decisions');
-    const written = readdirSync(decisions).filter((n) => n.endsWith('.jsonl')).flatMap((n) => readFileSync(join(decisions, n), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)));
+    const read = () => (existsSync(decisions) ? readdirSync(decisions).filter((n) => n.endsWith('.jsonl')).flatMap((n) => readFileSync(join(decisions, n), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l))) : []);
+    await until(() => read().some((r) => r.event === 'plugin-log-stalled'));
+    const written = read();
     expect(written.map((r) => Object.keys(r).slice(0, 2).join() + ` ${r.version}`)).toEqual(written.map(() => `ts,version ${PLUGIN_VERSION}`));
     expect(written.filter((r) => r.event === 'plugin-log-stalled').map(({ ts: _ts, version: _v, ...r }) => r), `rows of ${decisions}`).toEqual([{ event: 'plugin-log-stalled', dir, rows: 10, waitedMs: LEVEL_STALL_MS, boundMs: LEVEL_STALL_MS }]);
   });

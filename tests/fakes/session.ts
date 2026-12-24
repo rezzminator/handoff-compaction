@@ -48,7 +48,7 @@ export function transcript(id = 'tu-h') {
   ];
 }
 
-/** An installed wake from its facts message on, [facts, head, ...tail]: a sub-agent's kept start, its first messages and their end line, stands before them. */
+/** An installed wake from its facts message on: [facts, head, ...tail]. */
 export function fromFacts(wake: { messages: { text: string }[] }): { text: string }[] {
   const at = wake.messages.findIndex((m) => m.text.startsWith('[handoff-compaction: facts]'));
   if (at < 0) throw new Error(`no facts message in the wake: ${JSON.stringify(wake.messages.map((m) => m.text.slice(0, 80)))}`);
@@ -66,7 +66,6 @@ export async function rows(f: Fake): Promise<Record<string, unknown>[]> {
 export async function level(f: Fake, name: string): Promise<Record<string, unknown>[]> {
   await rows(f);
   const path = join(f.home, `.local/state/handoff-compaction/logs/${name}.jsonl`);
-  for (let i = 0; i < 50 && !existsSync(path); i++) await new Promise((resolve) => setTimeout(resolve, 10));
   return existsSync(path) ? readFileSync(path, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : [];
 }
 /** The msg of each `event` row in the level file `name`. */

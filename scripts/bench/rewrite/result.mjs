@@ -39,7 +39,7 @@ const sig = signal(transcript);
 const call = sig.call, failed = arg('failed');
 const input = call?.input ?? {};
 let newLists, newObjective, newNext, newSource;
-if (call?.tool === 'frontier_rewrite') {
+if (String(call?.input?.rewrite) === 'true' && !String(call.result ?? '').includes('rewrite ignored')) {
   newLists = Object.fromEntries(LISTS.map((n) => [n, textsOf(input[n])]));
   [newObjective, newNext, newSource] = [input.objective, input.next, 'the call input'];
 } else if (call !== null && existsSync(join(out, 'state/frontier.json'))) {

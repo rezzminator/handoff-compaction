@@ -121,6 +121,7 @@ function envGet($: EngineInterface, name: string): Promise<string | undefined> {
 function envSet($: EngineInterface, name: string, value: string | undefined): unknown {
   switch (name) {
     case 'CLAUDE_CODE_PROMPT_CACHE_TTL': return $.env.set('CLAUDE_CODE_PROMPT_CACHE_TTL', value);
+    case 'HANDOFF_PLUGIN_RUNNING_IN': return $.env.set('HANDOFF_PLUGIN_RUNNING_IN', value);
     default: throw new Error(`recorder: env ${name} is set by no case in envSet (scripts/replay/recorder.ts)`);
   }
 }
@@ -166,7 +167,7 @@ const given = (...args: unknown[]): unknown[] => {
  * this list to the adapter's. Each call is answered by the engine and written with its path, arguments and outcome;
  * a path missing here is written as an error row and throws, so the recording shows it.
  */
-export const PATHS = ['agent.list', 'clock.after', 'clock.now', 'clock.sleep', 'config.list', 'config.set', 'env.get', 'env.set', 'fs.exists', 'fs.read', 'fs.remove', 'fs.rename', 'fs.stat', 'fs.write', 'http.fetch', 'model.complete', 'model.fork', 'plugin.root', 'process.run', 'prompt.submit', 'session.authorize', 'session.compact', 'session.cwd', 'session.id', 'session.messages', 'session.root', 'session.usage', 'state.get', 'state.set', 'tool.register', 'ui.invalidate', 'ui.log', 'ui.resolve'] as const;
+export const PATHS = ['agent.list', 'clock.after', 'clock.now', 'clock.sleep', 'config.list', 'config.set', 'env.get', 'env.set', 'fs.exists', 'fs.read', 'fs.remove', 'fs.rename', 'fs.stat', 'fs.write', 'http.fetch', 'model.complete', 'model.fork', 'plugin.root', 'process.run', 'prompt.submit', 'session.append', 'session.authorize', 'session.compact', 'session.cwd', 'session.id', 'session.messages', 'session.root', 'session.usage', 'state.get', 'state.set', 'tool.register', 'ui.invalidate', 'ui.log', 'ui.resolve'] as const;
 /** Written to a row in place of the handle `$.session.authorize()` answers, in that answer and in the request that spends it: the handle stands for the session's credential, so no row carries it, and a replayed lookup passes this word back as recorded. */
 export const CREDENTIAL_HANDLE = 'credential-handle';
 
@@ -218,6 +219,7 @@ function engineFor($: EngineInterface, id: number): any {
     prompt: { submit: (args: any) => call('prompt.submit', [args], () => $.prompt.submit(args)) },
     process: { run: (argv: string[], init?: any) => call('process.run', given(argv, init), () => $.process.run(argv, init)) },
     session: {
+      append: (args: any) => call('session.append', [args], () => $.session.append(args)),
       authorize: () => call('session.authorize', [], () => $.session.authorize(), (auth: any) => (auth ? { ...auth, handle: CREDENTIAL_HANDLE } : auth)),
       compact: (args?: any) => call('session.compact', given(args), () => (args === undefined ? $.session.compact() : $.session.compact(args))),
       cwd: () => call('session.cwd', [], () => $.session.cwd()),
@@ -308,7 +310,7 @@ async function* invokeSteps(hook: string, $: EngineInterface, e: unknown, next: 
 }
 
 /** Every event the plugin registers. Claude Code reads `on("<event>", hook)` statically, so each is written out; a hook the plugin adds and this list lacks is named in the version row, and sanitize refuses the recording. */
-export const RECORDED = ['session.start', 'tool.call', 'session.compact', 'turn.step', 'turn.start', 'turn.complete', 'prompt.submit', 'prompt.attachment', 'prompt.section', 'session.append', 'skill.prompt', 'tool.offer', 'agent.spawn', 'classic.Stop', 'classic.SubagentStop', 'session.end'] as const;
+export const RECORDED = ['session.start', 'tool.call', 'session.compact', 'turn.step', 'turn.start', 'turn.complete', 'prompt.submit', 'prompt.attachment', 'prompt.section', 'session.append', 'skill.prompt', 'tool.offer', 'agent.spawn', 'classic.SessionStart', 'classic.Stop', 'classic.SubagentStop', 'session.end'] as const;
 let unrecorded: string[] = [];
 /** The recorded events the plugin registers under a matcher, each recorded under that same matcher: what the engine narrows to is what the recording holds. */
 export const MATCHED: Partial<Record<(typeof RECORDED)[number], Record<string, string | readonly string[]>>> = { 'session.append': { door: ['delivery', 'prompt', 'command', 'note'] } };
@@ -370,6 +372,7 @@ export const register: Register = (on: On, options) => {
   on('skill.prompt', async ($, e, next) => invoke('skill.prompt', $, e, next) as any);
   on('tool.offer', async ($, e, next) => invoke('tool.offer', $, e, next) as any);
   on('agent.spawn', async ($, e, next) => invoke('agent.spawn', $, e, next) as any);
+  on('classic.SessionStart', async ($, e, next) => invoke('classic.SessionStart', $, e, next) as any);
   on('classic.Stop', async ($, e, next) => invoke('classic.Stop', $, e, next) as any);
   on('classic.SubagentStop', async ($, e, next) => invoke('classic.SubagentStop', $, e, next) as any);
   on('session.end', async ($, e, next) => invoke('session.end', $, e, next) as any);

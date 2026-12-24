@@ -1,4 +1,4 @@
-import { START_END, tokensOf, type WakeMessage } from './kept';
+import { tokensOf, type WakeMessage } from './kept';
 import { k } from './nudge';
 import { sizeTokens, type PartySizes, type Size } from './options';
 
@@ -102,6 +102,15 @@ const RESENT_ROWS: ReadonlySet<string> = new Set(['system_prompt', 'system_tools
 /** Characters per token for an estimate while the party's ratio is unmeasured, a design budget: prose and code tokenize near it. shortcut: one figure for every text; a party with a measured ratio (`charsPerToken`) uses its own. */
 export const ESTIMATE_RATIO = 3.5;
 
+/** The tokens of the breakdown's used rows whose id `keep` takes; undefined with no such row. */
+function usedTokens(breakdown: UsageBreakdown | undefined, keep: (id: string) => boolean): number | undefined {
+  const rows = breakdown?.categories?.filter((row) => row.kind === 'used' && keep(row.id ?? ''));
+  return rows === undefined || rows.length === 0 ? undefined : rows.reduce((n, row) => n + (row.tokens ?? 0), 0);
+}
+
+/** Every used row but the messages: at a turn's first request, what no compaction removes. */
+const FIXED = (id: string): boolean => id !== 'messages';
+
 /** A wake's characters, counted as `apiChars` counts a live window: text, tool inputs as JSON, tool results' text. */
 const wakeChars = (messages: readonly WakeMessage[]): number =>
   messages.reduce((n, m) => n + m.text.length + m.toolUses.reduce((u, use) => u + (use.input === undefined ? 0 : JSON.stringify(use.input).length) + (use.text?.length ?? 0), 0) + (m.toolResults ?? []).reduce((r, result) => r + (result.text?.length ?? 0), 0), 0);
@@ -113,16 +122,14 @@ const wakeChars = (messages: readonly WakeMessage[]): number =>
  * wake (`turnStart`: a turn-end install, one before a call's reply is delivered, /compact), which sends again all the
  * session's first request did, the wake in its conversation's place; within its turn, RESENT_ROWS. The breakdown, never
  * main's first reading, as after a resume that reading holds the whole resumed conversation. For a sub-agent it is
- * its first reading of the session (`first`), as its wake keeps its start (kept.ts `keptStart`), whose messages up to
- * START_END are then not counted again. Undefined when that part is not known: main with no breakdown rows, a
+ * its first reading of the session (`first`) less its brief's characters (`brief`), which that reading held and the wake
+ * carries in its own messages or leaves out. Undefined when that part is not known: main with no breakdown rows, a
  * sub-agent with no first reading (a plugin reloaded since it, a party not judged managed).
  */
-export function afterEstimate(given: { party: 'main' | 'subagent'; turnStart: boolean; breakdown?: UsageBreakdown; first?: number; messages: readonly WakeMessage[]; ratio?: number }): number | undefined {
-  const rows = given.breakdown?.categories?.filter((row) => row.kind === 'used' && (given.turnStart ? row.id !== 'messages' : RESENT_ROWS.has(row.id ?? '')));
-  const left = given.party === 'subagent' ? given.first : rows === undefined || rows.length === 0 ? undefined : rows.reduce((n, row) => n + (row.tokens ?? 0), 0);
+export function afterEstimate(given: { party: 'main' | 'subagent'; turnStart: boolean; breakdown?: UsageBreakdown; first?: number; brief?: number; messages: readonly WakeMessage[]; ratio?: number }): number | undefined {
+  const left = given.party === 'subagent' ? given.first : usedTokens(given.breakdown, given.turnStart ? FIXED : (id) => RESENT_ROWS.has(id));
   if (left === undefined) return undefined;
-  const start = given.party === 'main' ? -1 : given.messages.findIndex((m) => m.role === 'assistant' && m.text === START_END);
-  return left + tokensOf(wakeChars(given.messages.slice(start + 1)), given.ratio ?? ESTIMATE_RATIO);
+  return left + tokensOf(wakeChars(given.messages) - (given.party === 'main' ? 0 : given.brief ?? 0), given.ratio ?? ESTIMATE_RATIO);
 }
 
 /**
@@ -135,8 +142,9 @@ export type StartWarning = { key: string; line: string; row: Record<string, unkn
 
 /**
  * What session.start names once, from Claude Code's own numbers: a compaction window (`rawMaxTokens`) past
- * RECOMMENDED_COMPACT_WINDOW, which holds every frontier back to Claude Code's late ask, and a party whose ceiling is below
- * its ask point. Nothing it cannot read is named.
+ * RECOMMENDED_COMPACT_WINDOW, which holds every frontier back to Claude Code's late ask, a party whose ceiling is below
+ * its ask point, and main's fixed context at or above where main with no frontier is compacted (the higher of its ceiling
+ * and its ask point), as every wake then starts past that point. Nothing it cannot read is named.
  */
 export function startWarnings(breakdown: UsageBreakdown | undefined, apiAsk: AskPoint | undefined, main: Marks | undefined, subagent: Marks): StartWarning[] {
   const out: StartWarning[] = [];
@@ -155,6 +163,14 @@ export function startWarnings(breakdown: UsageBreakdown | undefined, apiAsk: Ask
       key,
       line: `handoff-compaction: the ${kind} ceiling ${k(m.ceiling)} is below Claude Code's ask point ${k(m.askPoint)}; a ${kind} with no frontier is compacted at its first ask, past its ceiling.`,
       row: { event: 'ceiling-below-ask', key, ceiling: m.ceiling, askPoint: m.askPoint },
+    });
+  }
+  const fixed = usedTokens(breakdown, FIXED), point = main === undefined ? undefined : Math.max(main.ceiling, main.askPoint);
+  if (fixed !== undefined && point !== undefined && fixed >= point) {
+    out.push({
+      key: 'floor-above-compact',
+      line: `handoff-compaction: main's fixed context is ${k(fixed)} (its system prompt, tools, memory files and listings), at or above ${k(point)}, where main is compacted with no frontier: no compaction goes below it, so main is compacted again and again. Load fewer tools, skills and MCP servers (a gateway without tool search is sent every tool whole), or raise main's ceiling.`,
+      row: { event: 'floor-above-compact', key: 'floor-above-compact', fixed, compactPoint: point },
     });
   }
   return out;

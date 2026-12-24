@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { EDIT_DESCRIPTION, GOALS_ADD, GOALS_CLOSE, GOALS_DESCRIPTION } from '../plugins/handoff-compaction/src/goals-text.ts';
+import { FORWARD_INPUT_SCHEMA } from '../plugins/handoff-compaction/src/frontier-schema.ts';
 import { forkEndLine, forkFields, forkIdle, forkPrompt, forkReply, forkRow, forkStartLine, forkTrailing, forkTranscript, completeFits, completePrompt, COMPLETE_MAX_TOKENS } from '../plugins/handoff-compaction/src/fork.ts';
 import { emptyHeld, type Held } from '../plugins/handoff-compaction/src/lists.ts';
 import { assistant, results, user, type Msg } from './fakes/messages.ts';
@@ -52,20 +52,16 @@ describe('forkFields', () => {
     const schema = { properties: { next: { description: 'The next step.' }, done: { description: 'Finished.', properties: { add: { description: 'New items.' } } }, load_files: { description: 'Files.', items: { properties: { path: { description: 'Absolute path.' }, lines: {} } } } } };
     expect(forkFields(schema)).toEqual(['- `next`: The next step.', '- `done`: Finished.', '  - `add`: New items.', '- `load_files`: Files.', '  - `path`: Absolute path.']);
   });
-  it("is generated from the registered tool's own schema", () => {
-    expect(forkFields().slice(0, 5)).toEqual([
-      `- \`goals\`: ${GOALS_DESCRIPTION}`,
-      `  - \`add\`: ${GOALS_ADD}`,
-      `  - \`edit\`: ${EDIT_DESCRIPTION}`,
-      `  - \`close\`: ${GOALS_CLOSE}`,
-      '- `next`: Every call: the first concrete action after the wake.',
-    ]);
+  it("is generated from the registered tool's own schema, neither reply nor rewrite among the fields", () => {
+    const fields = forkFields();
+    expect(fields.slice(0, 2)).toEqual([`- \`goals\`: ${FORWARD_INPUT_SCHEMA.properties.goals.description}`, '- `next`: Every call: the first concrete action after the wake.']);
+    expect(fields.map((line) => line.split('`')[1])).toEqual(['goals', 'next', 'decisions', 'done', 'remaining', 'blocked', 'findings', 'orders', 'places', 'storage', 'load_files', 'keep_skills', 'model', 'cache_1h']);
   });
 });
 
 const HOW = `## How to write it
 
-- Send changes only: \`add\` new items; \`remove\` and \`edit\` by the numbers shown above. What you leave out stays as it is.
+- Send changes only: \`add\` new items; \`remove\` and \`edit\` by the numbers shown above. What you leave out stays as it is. Each list takes \`add\` [{"title": "two or three words", "text": "..."}], \`edit\` [{"id": 4, "text": "..."}] and \`remove\` [2, 5]; \`goals.add\` takes plain strings.
 - Clean as you go: remove each \`remaining\` step that is finished, replaced or listed twice, each \`blocked\` question the user answered, each \`findings\` item the rest of the work no longer needs. A finished step becomes one \`done\` item saying how it was verified.
 - \`next\` every time: the first action after the wake, exact enough to take with nothing else in view. When a step was in progress, name it and what it waits for: a running agent or command by its name or id, a file half edited.
 - Keep what cannot be found again: a ruling or number the user gave, a decision of your own with its reason, an error text, a command that worked, an id or path the next steps need. For what a file or a command holds, name the path or the command instead of copying it.
@@ -83,6 +79,11 @@ describe('forkPrompt (golden)', () => {
   held.lists.done.items = [{ id: 1, text: 'Old step.' }, { id: 2, text: 'Tests pass.', round: 1 }];
   held.lists.remaining.items = [{ id: 3, text: 'Write the docs.', waits: 'docs-writer' }];
   const schema = { properties: { next: { description: 'The next step.' } } };
+
+  it('shows the held places as one block before the storage files', () => {
+    const { text } = forkPrompt({ held: { ...held, places: { gate: 'b.ts:2' } }, storage: [], tool: 't', schema });
+    expect(text.slice(text.indexOf('## Places'), text.indexOf('## Storage files'))).toBe('## Places\n- gate: b.ts:2\n\n');
+  });
 
   it('a typed /compact: the turn-end stand, the frontier numbered, storage listed, the fields from the schema', () => {
     const { text, sizes } = forkPrompt({ held, storage: [{ name: 'plan.md', description: 'the plan' }], tool: 'handoff_compaction', schema });
@@ -128,7 +129,7 @@ Reply with one JSON object and nothing else: the arguments of one \`handoff_comp
 - \`next\`: The next step.
 
 ${HOW}`);
-    expect(sizes).toEqual({ chars: 2283, frontier: 240, storage: 19, typed: 0, fields: 24 });
+    expect(sizes).toEqual({ chars: 2443, frontier: 240, storage: 19, typed: 0, fields: 24 });
   });
 
   it.each([
@@ -171,7 +172,7 @@ describe('forkRow and its lines', () => {
 
 describe('forkWake: the frontier a fork wrote', () => {
   const frontier = '## Objective\nship\n## Next\nz';
-  const opening = '[handoff-compaction: frontier] Below is your frontier, brought up to date by handoff-compaction from the conversation at this compaction: continue from its ## Next. When a notice next asks for a handoff_compaction call, send only changes, by item number; whatever you leave out stays.';
+  const opening = '[handoff-compaction: frontier] Below is your frontier, brought up to date by handoff-compaction from the conversation at this compaction: continue from its ## Next.';
   const exp = '\nhandoff-compaction is experimental. If it gave you any trouble, append a short note of what happened to your reply.';
   const tail = (n: number) => Array.from({ length: n }, (_, i) => assistant(`${i}`.repeat(1000), [], `f${i}`));
   const useA = assistant('x'.repeat(4000), [{ id: 'r1', tool: 'Read' }]), answer = results(['r1', 'y'.repeat(4000)]);

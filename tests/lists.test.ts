@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { emptyHeld, emptyList, frontierSize, listApply, missingOf, roundPassed, sizeLines, textApply, type Item, type List, type ListName } from '../plugins/handoff-compaction/src/lists.ts';
+import { emptyHeld, emptyList, frontierSize, holdsTask, listApply, missingOf, roundPassed, sizeLines, textApply, type Item, type List, type ListName } from '../plugins/handoff-compaction/src/lists.ts';
 
 const list = (...texts: string[]): List => ({ next_id: texts.length + 1, items: texts.map((text, i) => ({ id: i + 1, text })) });
 const shown = (l: List): string[] => l.items.map((item) => `[${item.id}] ${item.text}`);
@@ -103,6 +103,7 @@ describe('the frontier\'s rounds, what it lacks, and its size', () => {
   it('names an open goal and next as missing while the frontier lacks them', () => {
     const goal = { ...emptyHeld().lists, goals: { next_id: 2, items: [{ id: 1, text: 'g' }] } };
     expect([missingOf(emptyHeld()), missingOf({ ...emptyHeld(), next: 'n' }), missingOf({ ...emptyHeld(), lists: goal }), missingOf({ ...emptyHeld(), lists: goal, next: 'n' }), missingOf({ ...emptyHeld(), lists: { ...goal, goals: { next_id: 2, items: [] } }, next: 'n' })]).toEqual([['goals', 'next'], ['goals'], ['next'], [], []]); // every goal closed: finished, nothing missing
+    expect([undefined, emptyHeld(), { ...emptyHeld(), next: 'n' }, { ...emptyHeld(), lists: goal }, { ...emptyHeld(), lists: goal, next: 'n' }, { ...emptyHeld(), lists: { ...goal, goals: { next_id: 2, items: [] } }, next: 'n' }].map(holdsTask)).toEqual([false, false, false, false, true, false]); // a task needs an open goal
   });
 
   it('counts the characters of every live item and next', () => {

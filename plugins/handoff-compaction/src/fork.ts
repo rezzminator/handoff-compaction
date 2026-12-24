@@ -3,7 +3,7 @@
 // call, and the rows and lines that record it. Pure: the adapter awaits the fork and hands its reply in.
 import { FORWARD_INPUT_SCHEMA } from './frontier-schema';
 import { repairJson } from './repair';
-import { itemLines, LISTS, num, TEXTS, type Held, type StorageEntry } from './lists';
+import { itemLines, LISTS, num, TEXTS, type Held, type StorageEntry, placeLines } from './lists';
 import type { WakeMessage } from './kept';
 
 /**
@@ -102,7 +102,7 @@ export type SchemaNode = { description?: string; properties?: Readonly<Record<st
 /** One line per described field of `schema`, `- \`name\`: description`, nested fields indented under theirs: the tool's own words, never retyped. */
 export function forkFields(schema: SchemaNode = FORWARD_INPUT_SCHEMA as SchemaNode, depth = 0): string[] {
   const properties = schema.properties ?? schema.items?.properties ?? {};
-  return Object.entries(properties).filter(([name]) => depth > 0 || name !== 'reply').flatMap(([name, node]) => [...(node.description === undefined ? [] : [`${'  '.repeat(depth)}- \`${name}\`: ${node.description}`]), ...forkFields(node, depth + 1)]);
+  return Object.entries(properties).filter(([name]) => depth > 0 || (name !== 'reply' && name !== 'rewrite')).flatMap(([name, node]) => [...(node.description === undefined ? [] : [`${'  '.repeat(depth)}- \`${name}\`: ${node.description}`]), ...forkFields(node, depth + 1)]);
 }
 
 /** The frontier as stored, every text and list under its name, items numbered as a wake shows them. */
@@ -110,7 +110,8 @@ function storedFrontier(held: Held): string {
   const block = (name: string, lines: readonly string[]): string => `### ${name}\n${lines.length === 0 ? '(empty)' : lines.join('\n')}`;
   const texts = TEXTS.map((name) => block(name, held[name] === undefined ? [] : [held[name]!]));
   const lists = LISTS.map((name) => block(name, held.lists[name].items.map((item) => `[${item.id}] ${item.text}${item.waits === undefined ? '' : ` (waits on ${item.waits})`}`)));
-  return [...texts, ...lists].join('\n\n');
+  const places = held.places === undefined ? [] : [`## Places\n${placeLines(held.places).join('\n')}`];
+  return [...texts, ...lists, ...places].join('\n\n');
 }
 
 /** Where the turn stands at a typed /compact: main is idle. */
@@ -136,7 +137,7 @@ export function forkPrompt({ held, storage, tool, schema, instructions }: ForkPr
     [
       '## How to write it',
       '',
-      '- Send changes only: `add` new items; `remove` and `edit` by the numbers shown above. What you leave out stays as it is.',
+      '- Send changes only: `add` new items; `remove` and `edit` by the numbers shown above. What you leave out stays as it is. Each list takes `add` [{"title": "two or three words", "text": "..."}], `edit` [{"id": 4, "text": "..."}] and `remove` [2, 5]; `goals.add` takes plain strings.',
       '- Clean as you go: remove each `remaining` step that is finished, replaced or listed twice, each `blocked` question the user answered, each `findings` item the rest of the work no longer needs. A finished step becomes one `done` item saying how it was verified.',
       '- `next` every time: the first action after the wake, exact enough to take with nothing else in view. When a step was in progress, name it and what it waits for: a running agent or command by its name or id, a file half edited.',
       '- Keep what cannot be found again: a ruling or number the user gave, a decision of your own with its reason, an error text, a command that worked, an id or path the next steps need. For what a file or a command holds, name the path or the command instead of copying it.',

@@ -1,12 +1,12 @@
 // The over-sized frontier: its size in tokens, whether it is over the limit (HANDOFF_COMPACTION_FRONTIER_MAX_TOKENS),
-// a frontier_rewrite call read as the change that replaces the whole frontier, the text the replaced frontier is saved
+// a `rewrite: true` call read as the change that replaces the whole frontier, the text the replaced frontier is saved
 // as, and the rewrite's receipt. The wording is frontier-rewrite-text.ts's; nothing here blocks, trims or splits.
 
 import { freeName, writeWhole, type Fs } from './disk';
 import { applyCall, type Applied, type ParsedCall } from './frontier';
-import { REPLACED_EMPTY, rewriteLines, type RewriteSize } from './frontier-rewrite-text';
+import { REPLACED_EMPTY, rewriteLines, rewriteNotes, type RewriteSize } from './frontier-rewrite-text';
 import { tokensOf } from './kept';
-import { frontierSize, itemLines, LISTS, num, plain, TEXTS, type Held, type Left, type ListName } from './lists';
+import { frontierSize, itemLines, LISTS, num, placesApply, plain, TEXTS, type Held, type Left, type ListName } from './lists';
 import { renderFrontier } from './goals';
 import { goalNotes, OBJECTIVE_TAKEN, waitsShown } from './goals-text';
 
@@ -30,14 +30,17 @@ function titled(sent: Sent, held: Held['lists'][ListName]): Sent {
   return title === undefined ? sent : { ...(typeof sent === 'string' ? { text } : sent), title };
 }
 
-/** A list as a rewrite sent it, as its texts: an array's texts (an entry's `text` too, kept with its title, and with its waits but in goals and orders), a change's `add` texts, a single text as one item; each entry skipped is noted. A list sent as any other shape (a change that also edits or removes, a number) is undefined: kept as it was, never emptied. */
+/** A list as a rewrite sent it, as its texts: an array's texts (an entry's `text` too, kept with its title, and with its waits but in goals and orders), an object's `add`, a single text as one item; each entry skipped is noted, and so is every other operation of an object, which has nothing to act on. An object without `add`, or any other shape, is undefined: kept as it was, never emptied. */
 function rewriteTexts(name: ListName, sent: unknown, notes: string[]): Sent[] | undefined {
   if (sent === undefined) return [];
   if (typeof sent === 'string') return sent.trim() === '' ? [] : [sent];
-  const onlyAdd = isObject(sent) && Array.isArray(sent.add) && Object.keys(sent).every((key) => key === 'add');
-  const entries = Array.isArray(sent) ? sent : onlyAdd ? (sent as { add: unknown[] }).add : undefined;
-  if (entries === undefined) return (notes.push(`${name} must be an array of texts: it is kept as it was.`), undefined);
-  if (!Array.isArray(sent)) notes.push(`${name} was sent as changes: its add texts are the whole list now.`);
+  let entries: unknown[] | undefined = Array.isArray(sent) ? sent : undefined;
+  if (isObject(sent)) {
+    const { add, ...others } = sent;
+    for (const key of Object.keys(others)) notes.push(rewriteNotes.nothingToActOn(`${name}.${key}`));
+    entries = Array.isArray(add) ? add : typeof add === 'string' ? [add] : undefined;
+  }
+  if (entries === undefined) return (notes.push(rewriteNotes.keptAsWas(name)), undefined);
   const texts = entries.map((entry): Sent | undefined => (typeof entry === 'string' ? unnumbered(entry) : isObject(entry) && typeof entry.text === 'string' ? (name === 'goals' ? unnumbered(entry.text) : name === 'orders' ? { text: unnumbered(entry.text), ...(entry.title === undefined ? {} : { title: entry.title }) } : { ...entry, text: unnumbered(entry.text) }) : undefined));
   const skipped = texts.filter((t) => t === undefined).length;
   if (skipped > 0) notes.push(`${name}: ${skipped} ${skipped === 1 ? 'entry that is' : 'entries that are'} no text skipped.`);
@@ -48,9 +51,11 @@ function rewriteTexts(name: ListName, sent: unknown, notes: string[]): Sent[] | 
 const unnumbered = (text: string): string => text.replace(/^\s*\[\d+\]\s+/, '');
 
 /**
- * A frontier_rewrite call applied to `held`: each list replaced whole by the texts sent (every live item removed, each text
+ * A `rewrite: true` call applied to `held`: each list replaced whole by the texts sent (every live item removed, each text
  * added, so numbers go on from where they were and the history files keep every removed item), next replaced or, left
- * out, gone. An older `objective` joins
+ * out, gone. `places`, when sent
+ * with a place in it or empty, replaces the whole map, else it stays; a map of nulls alone removes those keys, and a
+ * cut-off call's map is applied as changes. An older `objective` joins
  * the goals as one more. A call that ended cut off or arrived unreadable (`endedBroken`) never reached what it left
  * out: those lists and texts are kept as they were. The rest of the call (storage, load_files, keep_skills, model, reply)
  * is read as any call's.
@@ -74,7 +79,16 @@ export function rewriteApply(held: Held, call: ParsedCall, now?: number): Applie
   if (lists.goals !== undefined && !goalsKept) base.lists.goals = { ...held.lists.goals, items: [] };
   for (const name of TEXTS) if (!(call.endedBroken === true && call.texts[name] === undefined)) delete base[name];
   const { objective: _taken, ...rest } = call; // the objective joined the goals above
+  if (isObject(rest.places) && call.endedBroken !== true) {
+    const entries = Object.entries(rest.places), sent = Object.fromEntries(entries.filter(([, v]) => v !== null));
+    // a map of removals alone is no whole map: it is applied to the held one, as in any call
+    if (entries.length === 0 || Object.keys(sent).length > 0) {
+      if (entries.length === 0 || placesApply(undefined, sent).places !== undefined) delete base.places;
+      rest.places = sent; // the whole map is sent: a null has nothing to remove
+    }
+  }
   const applied = applyCall(base, { ...rest, lists, notes: [...call.notes, ...notes] }, now);
+  if (held.places !== undefined && applied.held.places === undefined) applied.changed.push({ key: 'places', left: [] });
   for (const name of TEXTS) {
     const old = held[name];
     if (old !== undefined && old !== applied.held[name]) applied.changed = [...applied.changed.filter((c) => c.key !== name), { key: name, left: [old] }];
@@ -103,23 +117,24 @@ export async function replacedSave(fs: Fs, root: string, held: Held): Promise<st
 }
 
 /** Each list's and the whole frontier's items and tokens. */
-function sizes(held: Held): { total: RewriteSize; lists: Record<ListName, RewriteSize> } {
+function sizes(held: Held): { total: RewriteSize; lists: Partial<Record<ListName | 'places', RewriteSize>> } {
   const size = frontierSize(held);
   return {
     total: { items: size.items, tokens: num(tokensOf(size.chars, FRONTIER_CHARS_PER_TOKEN)) },
-    lists: Object.fromEntries(size.lists.map((l) => [l.name, { items: l.items, tokens: num(tokensOf(l.chars, FRONTIER_CHARS_PER_TOKEN)) }])) as Record<ListName, RewriteSize>,
+    lists: Object.fromEntries(size.lists.map((l) => [l.name, { items: l.items, tokens: num(tokensOf(l.chars, FRONTIER_CHARS_PER_TOKEN)) }])) as Partial<Record<ListName | 'places', RewriteSize>>,
   };
 }
 
 /** A rewrite's receipt: the whole frontier and each list that held or holds an item, old → new; over `limit` still, the line saying so. */
 export function rewriteReceipt(before: Held, after: Held, limit: number): string[] {
   const b = sizes(before), a = sizes(after);
-  const lists = LISTS.filter((name) => b.lists[name].items + a.lists[name].items > 0).map((name) => ({ name, before: b.lists[name], after: a.lists[name] }));
+  const none: RewriteSize = { items: 0, tokens: '0' };
+  const lists = ([...LISTS, 'places'] as const).map((name) => ({ name, before: b.lists[name] ?? none, after: a.lists[name] ?? none })).filter((l) => l.before.items + l.after.items > 0);
   return rewriteLines({ before: b.total, after: a.total }, lists, oversized(after, limit) ? { tokens: num(frontierTokens(after)), limit: num(limit) } : undefined);
 }
 
-/** What a wake shows of a party's over-sized state: `limit` while over it and frontier_rewrite is registered (a wake never names a tool the model lacks), the file its last rewrite saved, and the tool its lines name, frontier_rewrite while over-sized. */
-export function rewriteWake(party: { oversized?: boolean; replaced?: string }, limit: number, tools: { handoff_compaction?: string; frontier_rewrite?: string }): { oversized?: number; replaced?: string; tool?: string } {
-  const over = party.oversized === true && tools.frontier_rewrite !== undefined, tool = over ? tools.frontier_rewrite ?? tools.handoff_compaction : tools.handoff_compaction;
+/** What a wake shows of a party's over-sized state: `limit` while over it and handoff_compaction is registered (a wake never names a tool the model lacks), the file its last rewrite saved, and the tool its lines name. */
+export function rewriteWake(party: { oversized?: boolean; replaced?: string }, limit: number, tools: { handoff_compaction?: string }): { oversized?: number; replaced?: string; tool?: string } {
+  const tool = tools.handoff_compaction, over = party.oversized === true && tool !== undefined;
   return { ...(over ? { oversized: limit } : {}), ...(party.replaced !== undefined ? { replaced: party.replaced } : {}), ...(tool !== undefined ? { tool } : {}) };
 }

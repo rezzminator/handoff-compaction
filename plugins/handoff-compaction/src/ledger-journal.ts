@@ -43,6 +43,8 @@ function dropOf(line: string): string | undefined {
 }
 /** The dropped facts already handled: retracted from their journal, or never in one. */
 const retracted = new WeakSet<LedgerEntry>();
+/** Unreadable journal files in a row that mean the folder itself cannot be read: the load stops there. */
+const UNREADABLE_IN_A_ROW = 3;
 const KINDS: ReadonlySet<string> = new Set(['user', 'notice', 'received', 'brief', 'skill', 'work']);
 
 /** One party's journal: what its files hold, and the facts waiting to join them. */
@@ -50,6 +52,8 @@ export class FactsJournal {
   /** The file facts join now, and the lines it holds. */
   private chunk = 1;
   private lines: string[] = [];
+  /** Set when the folder cannot be read: what it holds is unknown, so nothing is written over it. */
+  private unreadable = false;
   /** Lines and skill texts not yet written, in order. */
   private pending: { line: string; skill?: { file: string; text: string } }[] = [];
   private writing: Promise<FileProblem[]> = Promise.resolve([]);
@@ -59,11 +63,13 @@ export class FactsJournal {
   /**
    * The facts the journal holds, oldest first; `found` false when it has no file yet. A line that is no fact, or a skill
    * whose text file cannot be read, is left out and named in `problems`. A file that cannot be read is named and skipped,
-   * and new facts begin a file past it, so none is written over.
+   * and new facts begin a file past it, so none is written over; several in a row are the folder, named once, and no fact
+   * is written to it.
    */
   async load(fs: Fs): Promise<{ facts: EntryInput[]; found: boolean; problems: FileProblem[]; healed: Healed[] }> {
     const facts: EntryInput[] = [], kept: string[] = [], problems: FileProblem[] = [], healed: Healed[] = []; // `kept`: each fact's line, for a drop line to find
-    let found = false;
+    let found = false, failed = 0;
+    this.unreadable = false;
     for (let n = 1; ; n++) {
       let text: string;
       try {
@@ -72,9 +78,12 @@ export class FactsJournal {
         if (absent(error)) break;
         problems.push({ file: factsFile(n), error: message(error) });
         (found = true), (this.chunk = n + 1), (this.lines = []);
-        continue;
+        if (++failed < UNREADABLE_IN_A_ROW) continue;
+        this.unreadable = true;
+        problems.splice(-failed, failed, { file: factsFile(n).split('/')[0]!, error: `${failed} files in a row could not be read, so no fact is written there: ${message(error)}` });
+        break;
       }
-      found = true;
+      (found = true), (failed = 0);
       const all = text.split('\n').filter((l) => l !== ''), lines = [...new Set(all)]; // every fact carries its millisecond `at`: a byte-identical later line is a copy (a merged state folder doubled chunks), first occurrences keep their order
       if (lines.length < all.length) { // the clean chunk is written back now: only the newest chunk is ever rewritten by `write`, so an older doubled one would never heal otherwise
         const row: Healed = { file: factsFile(n), dropped: all.length - lines.length };
@@ -126,6 +135,7 @@ export class FactsJournal {
   }
 
   private async write(fs: Fs): Promise<FileProblem[]> {
+    if (this.unreadable) return []; // said at load; the facts wait in memory
     while (this.pending.length > 0) {
       const room = FACTS_PER_CHUNK - this.lines.length, taken = this.pending.slice(0, room), file = factsFile(this.chunk);
       try {

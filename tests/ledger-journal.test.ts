@@ -49,6 +49,15 @@ describe('the facts journal', () => {
     expect([fs.files[`${R}/${factsFile(1)}`], fs.files[`${R}/${factsFile(2)}`]]).toEqual(['kept', `${JSON.stringify(said(1))}\n{"kind":"nope"}\n${JSON.stringify(said(2))}\n`]);
   });
 
+  it('stops at a folder it cannot read, names it once, and writes no fact over what it holds', async () => {
+    const fs = memFs({ [`${R}/${factsFile(1)}`]: 'kept' });
+    const unreadable = { ...fs, read: async () => Promise.reject(new Error('EACCES: permission denied')) };
+    const journal = new FactsJournal(R);
+    expect(await journal.load(unreadable)).toEqual({ facts: [], found: true, problems: [{ file: 'facts', error: '3 files in a row could not be read, so no fact is written there: EACCES: permission denied' }], healed: [] });
+    journal.add(said(1));
+    expect([await journal.flush(fs), Object.entries(fs.files)]).toEqual([[], [[`${R}/${factsFile(1)}`, 'kept']]]);
+  });
+
   it('drops a byte-identical repeated line from every chunk it reads, keeping first-occurrence order, writes each clean chunk back, and names what it dropped', async () => {
     const [a, b, c] = [1, 2, 3].map((n) => JSON.stringify(said(n))), d = JSON.stringify({ drop: a });
     const fs = memFs({ [`${R}/${factsFile(1)}`]: `${[a, b, a, b, c, c].join('\n')}\n`, [`${R}/${factsFile(2)}`]: `${[c, d, d].join('\n')}\n`, [`${R}/${factsFile(3)}`]: `${a}\n` });

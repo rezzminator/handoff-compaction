@@ -7,7 +7,6 @@
 import { SUBAGENT_CACHE } from './cache-ttl';
 import type { SkillNames } from './carry';
 import { FORWARD_TOOL } from './frontier-schema';
-import { REWRITE_TOOL } from './frontier-rewrite-text';
 import { labelOf, pageOf, type Para } from './item-page';
 import { LEFT_SHOWN_CHARS, LISTS, num, TEXTS, titleOf, type Held, type ListName, type TextName } from './lists';
 import { k } from './nudge';
@@ -63,7 +62,7 @@ export type ListChange = { added: number[]; edited: number[]; removed: number[];
 export type CallSetting = { state: 'changes' | 'waits' | 'same' | 'refused' | 'ignored'; value?: string; note?: string };
 
 /** What a call's result says it did and holds. `model`, `cache`: the call's model and cache_1h, absent when it sent none. `when`: the receipt's own words for the install; `sizes`: the result's size line, `held` each list's items by it (a list it leaves out holds none); `storage.held`: the listed files by the result's storage line, absent when it has none. */
-export type CallStats = {
+export type CallStats = { places?: { held?: number; set?: number; removed?: number };
   compacts: boolean; when?: string; files: number; without?: string;
   lists: Partial<Record<ListName, ListChange>>; texts: Partial<Record<TextName, 'set' | 'replaced'>>;
   storage: { stored: string[]; described: string[]; unlisted: string[]; held?: string[] };
@@ -105,9 +104,11 @@ export function callStats(result: string): CallStats | undefined {
   if (door === undefined || door === null) return undefined;
   const when = /[Ii]t installs ([^.:,]+)/.exec(door[0])?.[1]?.replace(/\byour\b/g, 'the'); // the receipt's first words on the install: "at the end of this turn"
   const stats: CallStats = { compacts: door[1] === 'stored', files: Number(door[2] ?? 0), lists: {}, texts: {}, storage: { stored: [], described: [], unlisted: [] }, ...(when !== undefined && door[1] === 'stored' ? { when } : {}), ...(door[3] !== undefined ? { without: door[3] } : {}) };
+  const places = (): NonNullable<CallStats['places']> => (stats.places ??= {});
   const change = (name: string): ListChange | undefined => (isList(name) ? (stats.lists[name] ??= { added: [], edited: [], removed: [], was: {} }) : undefined);
   for (const line of lines) {
     const setting = settingOf(line); if (setting !== undefined) { stats[setting.key] = setting.setting; continue; }
+    const moved = /^Places: (?:(\d+) set)?(?:, )?(?:(\d+) removed)?$/.exec(line); if (moved !== null) { Object.assign(places(), { set: Number(moved[1] ?? 0), removed: Number(moved[2] ?? 0) }); continue; }
     if (line.startsWith('next kept: ')) { stats.next = line.slice(11); continue; }
     const list = /^(Added to|Edited in|Removed from) (\w+): (.*)$/.exec(line), text = /^(\w+) (set|replaced)$/.exec(line), size = /^Frontier: ([\d,]+) characters in (\d+) items(?: \((.+)\))?$/.exec(line), store = /^Storage: (?:none|\d+ files? \((.*)\))$/.exec(line);
     const closed = /^Closed goal \[(\d+)\](?:: (.*)\. Remove or edit every item only it needed)?/.exec(line); if (closed !== null) { const goals = change('goals')!; goals.removed.push(Number(closed[1])); if (closed[2] !== undefined) goals.was[Number(closed[1])] = closed[2]; continue; }
@@ -117,7 +118,7 @@ export function callStats(result: string): CallStats | undefined {
       if (c !== undefined && list[1] !== 'Added to' && left !== null) c.was[Number(left[1])] = left[2]!;
     }
     else if (text !== null && (TEXTS as readonly string[]).includes(text[1]!)) stats.texts[text[1] as TextName] = text[2] as 'set' | 'replaced';
-    else if (size !== null) (stats.sizes = { chars: size[1]!, items: size[2]! }), (stats.held = Object.fromEntries(LISTS.map((name) => [name, Number(new RegExp(`\\b${name} (\\d+)`).exec(size[3] ?? '')?.[1] ?? 0)])) as Record<ListName, number>);
+    else if (size !== null) (stats.sizes = { chars: size[1]!, items: size[2]! }), (stats.held = Object.fromEntries(LISTS.map((name) => [name, Number(new RegExp(`\\b${name} (\\d+)`).exec(size[3] ?? '')?.[1] ?? 0)])) as Record<ListName, number>), /\bplaces (\d+)/.test(size[3] ?? '') && (places().held = Number(/\bplaces (\d+)/.exec(size[3]!)![1]));
     else if (store !== null) stats.storage.held = store[1] === undefined ? [] : store[1].split(', ');
     else if (line.startsWith('Stored ')) stats.storage.stored.push(line.slice(7).split(' ')[0]!);
     else if (line.startsWith('Described ')) stats.storage.described.push(line.slice(10));
@@ -268,6 +269,14 @@ function nextLine(stats: CallStats, input: unknown, lacks: string[]): RowNode {
   return { type: 'Box', props: { flexDirection: 'row' }, children: [{ type: 'Box', props: { flexShrink: 0 }, children: [quiet(`${GUTTER}${'next'.padEnd(LABEL_WIDTH)}`), ...mark] }, { type: 'Text', props: { maxLines: 3 }, children: [held] }] };
 }
 
+/** The line of places, only for a frontier that holds or changed one: how many are held, then the keys the call set (green `+`) and removed (red `-`). */
+function placesLine(stats: CallStats, input: unknown): RowNode | undefined {
+  if (stats.places === undefined) return undefined;
+  const sent = (typeof input === 'object' && input !== null ? (input as Record<string, unknown>).places : undefined), entries = typeof sent === 'object' && sent !== null && !Array.isArray(sent) ? Object.entries(sent).filter(([key]) => key.trim() !== '') : [];
+  const named = (mark: string, keys: string[], color: string): RowNode | undefined => (keys.length === 0 ? undefined : text(keys.map((key) => `${mark}${key.trim()}`).join(' · '), { color }));
+  return labelled('places', joined([stats.places.held === undefined ? undefined : text(String(stats.places.held)), named('+', entries.filter(([, v]) => typeof v === 'string' && v.trim() !== '').map(([key]) => key), 'success'), named('-', entries.filter(([, v]) => v === null).map(([key]) => key), 'error')], '  '));
+}
+
 /**
  * The block under a call's row, in three parts with a line between: the next step (`nextLine`); each list that holds or changed an item
  * (`listLines`), then on one dim line the lists that hold nothing; then what comes `with` the call, only what it has: the storage's files and its changes by name,
@@ -296,6 +305,7 @@ function statLines(stats: CallStats, input: unknown, measure: CallMeasure | unde
   return [
     nextLine(stats, input, lacks), RULE,
     ...lists.flat(),
+    ...[placesLine(stats, input)].filter((line) => line !== undefined),
     ...(empty.length === 0 ? [] : [labelled('empty', [quiet(empty.join(' · '))])]),
     RULE,
     ...(comes.every((c) => c === undefined) ? [] : [labelled('with', joined(comes, quiet(' · ')))]),
@@ -303,7 +313,7 @@ function statLines(stats: CallStats, input: unknown, measure: CallMeasure | unde
   ];
 }
 
-const ours = (row: CallProps): boolean => row.isExpanded !== true && !row.isErrored && row.isInterrupted !== true && (row.tool.endsWith(`__${FORWARD_TOOL}`) || row.tool.endsWith(`__${REWRITE_TOOL}`));
+const ours = (row: CallProps): boolean => row.isExpanded !== true && !row.isErrored && row.isInterrupted !== true && (row.tool.endsWith(`__${FORWARD_TOOL}`));
 
 /**
  * What a tool call's row draws in the engine's place, or undefined where the engine draws it: only a handoff_compaction
@@ -317,7 +327,7 @@ export function callRow(row: CallProps, measure?: CallMeasure, opened: ReadonlyS
   const state = stats === undefined ? [text('  writing the frontier', DIM)]
     : stats.compacts ? [text('  frontier stored', { color: 'success' }), text(` · compacts${stats.when === undefined ? '' : ` ${stats.when}`}`, DIM)]
     : [text('  frontier updated', { color: 'warning' }), text(' · nothing compacts, the context is still small', DIM)];
-  const head: RowNode = { type: 'Text', props: {}, children: [text('● ', stats === undefined ? DIM : { color: 'success' }), text(row.tool.endsWith(`__${REWRITE_TOOL}`) ? REWRITE_TOOL : FORWARD_TOOL, { bold: true }), ...state, ...(stats?.without === undefined ? [] : [text(` · without ${stats.without}`, { color: 'warning' })])] };
+  const head: RowNode = { type: 'Text', props: {}, children: [text('● ', stats === undefined ? DIM : { color: 'success' }), text(FORWARD_TOOL, { bold: true }), ...state, ...(stats?.without === undefined ? [] : [text(` · without ${stats.without}`, { color: 'warning' })])] };
   const block: RowNode[] = stats === undefined ? [] : [{ type: 'Box', props: { flexDirection: 'row' }, children: [{ type: 'Box', props: { flexShrink: 0 }, children: [text('  ⎿  ', DIM)] }, { type: 'Box', props: { flexDirection: 'column', flexGrow: 1 }, children: statLines(stats, row.input, measure, opened) }] }];
   return { type: 'Box', props: { flexDirection: 'column', marginTop: 1 }, children: [head, ...block] };
 }

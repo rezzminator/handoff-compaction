@@ -140,12 +140,18 @@ export function switchPassed(held: ModelSwitch | undefined, result: { messages?:
   return { modelSwitch: held, changed: false, rows: pending === undefined ? [] : [row('passed', { asked: pending.model, why: aborted ? 'aborted' : 'skipped' }, party)] };
 }
 
-/** A party's request (`party`: `main` or `agent:{id}`) after waiting for the restore of what main kept (`waited`, bounded by SWITCH_RESTORE_WAIT_MS): undefined once the restore settled, so the held switch applies, after a failed restore too, which still loaded main's files, so this request and every later one are given the same model; else the restore is still running and the request goes out as Claude Code named it (`given`), with one warning unless its hook was aborted. */
+/** A party's request (`party`: `main` or `agent:{id}`) after waiting for the restore of what main kept (`waited`, bounded by SWITCH_RESTORE_WAIT_MS): undefined once the restore settled, so the held switch applies, after a failed restore too, which still loaded main's files, so this request and every later one are given the same model; else the restore is still running and the request goes out as Claude Code named it (`given`), with one warning unless its hook was aborted, said once the restore lands and only when `switchAtStake`. */
 export function switchUnrestored(party: string, given: string, waited: Bounded<unknown>): { line?: { text: string; level: 'warning'; row: Row } } | undefined {
   if (!waited.timedOut) return undefined;
   if (waited.aborted) return {};
   const whose = party === 'main' ? "main's request" : `agent ${party.replace(/^agent:/, '')}'s request`;
   return { line: { text: `${whose} goes out on ${given}, unswitched: restoring what ${party === 'main' ? 'main' : `main and ${who(party)}`} kept did not finish within ${SWITCH_RESTORE_WAIT_MS / 1000} s.`, level: 'warning', row: { ...row('unrestored', { given, why: 'timed-out', waitMs: SWITCH_RESTORE_WAIT_MS }), party } } };
+}
+
+/** Whether a request gone out past the restore's bound can have missed anything, judged once the restore landed: a switch of main's, this party's follow of it, or the party's own switch (`own`). */
+export function switchAtStake(held: ModelSwitch | undefined, party: string, own?: ModelSwitch): boolean {
+  const switching = (of: ModelSwitch | undefined): boolean => of?.pending !== undefined || of?.active !== undefined;
+  return switching(held) || (party !== 'main' && (held?.forks?.[party.replace(/^agent:/, '')] !== undefined || switching(own)));
 }
 
 /** Undefined, or `pending` no longer armed. */

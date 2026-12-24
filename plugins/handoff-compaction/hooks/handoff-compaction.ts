@@ -6,28 +6,24 @@ import { applyCall, experimental, isAbsolutePath, parseCall, loadFileNote, readL
 import { descriptionOf, keepLines, keepOutcome, pinnedBy, skillSplit, skillsNamed } from '../src/carry';
 import { emptyHeld, frontierSize, missingOf, num, sizeLines, type Held } from '../src/lists';
 import { absent, loadParty, partyRoot, STATE_DIR, notSaved, NO_FOLDER, UNREAD_MEANS, type FileProblem, type Fs } from '../src/disk'; import { stateRetentionArgv, STATE_RETENTION_DAYS } from '../src/state-retention'; import { renameFolders } from '../src/rename';
-import { storageApply, storageHeld } from '../src/storage';
-import { keptOrders } from '../src/orders';
-import { answersOf, workOf, type CallAnswer } from '../src/work';
+import { storageApply, storageHeld } from '../src/storage'; import { keptOrders } from '../src/orders'; import { answersOf, workOf, type CallAnswer } from '../src/work';
 import { newLedger, markStart, addEntry, deliveryOf, enteredOf, holdSubmitted, runStartOf, dropRunStart, resolveSpawn, attributeSkill, shellsOf, factsFor, promptsAfter, isUserOrigin, keyOf, originKind, rowText, type Ledger, type PartyKey, type Submitted } from '../src/ledger'; import { restartFacts, restartKeep, restartParty, restartSession, restartShells, restartReplyOf, restartTranscript } from '../src/restart';
 import { KeptCopies, splitAtCall } from '../src/kept';
-import { PLUGIN_VERSION, buildWake, forkWake, mechanicalWake, landedLine, recentFiles, type AgentRow, type Landing } from '../src/wake';
-import { briefFiles, readBriefFiles } from '../src/brief-files';
-import { copyRow, RAISE_TEXT, rowKey, WAKE_OPENING, wakeHead, wakeRow, type WakeCard } from '../src/wake-row';
+import { PLUGIN_VERSION, buildWake, forkWake, mechanicalWake, landedLine, recentFiles, type AgentRow, type Landing } from '../src/wake'; import { briefFiles, readBriefFiles } from '../src/brief-files'; import { copyRow, RAISE_TEXT, rowKey, WAKE_OPENING, wakeHead, wakeRow, type WakeCard } from '../src/wake-row';
 import { callItems, callKey, callResultRow, callRow, callTitles, withToggles, type CallMeasure } from '../src/call-row';
 import { planFrom, planRead, PLAN_ROWS, type WakePlan } from '../src/plan';
-import { askAborted, forwardAborted, IGNORED_CALL, ignoredCall, callWaits, decide, replyStep, installWarnings, turnEndDoor, readingTokens, knownTrigger } from '../src/decide';
-import { callCompacts, DEFAULT_TOOL, k, noticeFor, nudgeLevel, nudgeStart, resultPrompts, withPrompts } from '../src/nudge'; import { frontierTokens, oversized, replacedSave, rewriteApply, rewriteReceipt, rewriteWake } from '../src/frontier-rewrite'; import { oversizedLine, replacedSavedLine, replacedUnsavedLine } from '../src/frontier-rewrite-text';
+import { askAborted, forwardAborted, IGNORED_CALL, ignoredCall, callWaits, decide, replyStep, installWarnings, turnEndDoor, passedOverLine, readingTokens, knownTrigger } from '../src/decide';
+import { callCompacts, compactsFrom, contextSizeLine, DEFAULT_TOOL, k, noticeFor, nudgeLevel, resultPrompts, withPrompts } from '../src/nudge'; import { frontierTokens, oversized, replacedSave, rewriteApply, rewriteReceipt, rewriteWake } from '../src/frontier-rewrite'; import { oversizedLine, replacedSavedLine, replacedUnsavedLine, REWRITE_IGNORED } from '../src/frontier-rewrite-text';
 import { completeRequest, forkEndLine, forkIdle, forkPrompt, forkReply, forkRow, forkStartLine, forkTrailing, type ForkFailure, type ForkRowInput } from '../src/fork';
-import { heldShown, Parties, type Judging } from '../src/parties';
+import { heldShown, Parties, type Judging } from '../src/parties'; import { SUBAGENT_SUFFIX } from '../src/base-prompt';
 import { afterEstimate, askPointOf, charsPerToken, ignoredMarks, partyMarks, startWarnings, apiChars, type AskPoint, type Marks, type UsageBreakdown } from '../src/window';
 import { unseenCompaction } from '../src/unseen';
 import { parseLookBack, boundaryArgv, boundaryLine, searchArgv, entryArgv, namesArgv, processOutput, parseEntries, toolNames, resultIds, searchResults, entryResult, manualTranscriptCall, lookBackNotice, findTranscriptArgv, firstFound, type LookBackResult } from '../src/look-back';
 import { DecisionWriteError, hookRow, sessionLogPath, runCwd, retentionArgv, DECISION_HOLD_ROWS, decisionFailure, endReport, SkipFold, sessionLogId, pluginLogEvent, decisionLine, pluginLogDiagnostic, decisionAppend, levelShown, outsideCause, type LogHost } from '../src/log';
 import { levelFlushDue, levelRow, LevelStall, onScreen, pluginLogDir, PluginLogQueue, requeueRows, type PluginLogIo, type PluginLogLevel, type PluginLogFields } from '../src/plugin-log';
-import { resolveOptions, subagentWindow, type OptionEnvironment, type ResolvedOptions, type SubagentWindow, readOptionVarInto } from '../src/options';
+import { resolveOptions, subagentWindow, type OptionEnvironment, type ResolvedOptions, type SubagentWindow, readOptionVarInto, sayRenamedOnce } from '../src/options';
 import { ModelWindows } from '../src/model-window';
-import { switchAnswered, switchAsk, switchCompacted, switchCompacts, switchFollow, switchFollowed, switchForkModel, switchMissed, switchPassed, switchPicked, switchOn, switchStep, switchUnrestored, switchIdentity, SWITCH_RESTORE_WAIT_MS, SWITCH_TRIAL, type ModelSwitch, type SwitchFollow, type SwitchOutcome, type SwitchTrial } from '../src/model-switch'; import { cacheAsk, cacheCompacts, cacheForced, cachePassed, cacheSetLine, type CacheTtl } from '../src/cache-ttl';
+import { switchAnswered, switchAsk, switchAtStake, switchCompacted, switchCompacts, switchFollow, switchFollowed, switchForkModel, switchMissed, switchPassed, switchPicked, switchOn, switchStep, switchUnrestored, switchIdentity, SWITCH_RESTORE_WAIT_MS, SWITCH_TRIAL, type ModelSwitch, type SwitchFollow, type SwitchOutcome, type SwitchTrial } from '../src/model-switch'; import { cacheAsk, cacheCompacts, cacheForced, cachePassed, cacheSetLine, type CacheTtl } from '../src/cache-ttl';
 import { TOOLS, toolsToRegister, ENSURE_TOOLS_TIMEOUT_MS, END_CORE_RESERVE_MS, PENDING_BEFORE_CONFIG, nextTry, holdPending, type ToolKind } from '../src/register';
 
 // Thin adapter: every decision lives in src/. Each hook catches its own failures, logs them with context and lets the compaction through.
@@ -49,7 +45,7 @@ type State = {
   toolNames: Partial<Record<ToolKind, string>>; // Each tool's full name once registered.
   configDir?: string; // The Claude config directory, where transcripts are found.
   sessionId?: Promise<string>; // Cached session id for the transcript lookup; no process runs.
-  restored: Map<PartyKey, Promise<void>>; // Parties whose kept prompts, skills and held frontier are put back this process, or being put back (restoreKept).
+  restored: Map<PartyKey, Promise<void>>; fresh: Set<PartyKey>; unsaid: Map<PartyKey, { text: string; row: Row }>; // `fresh`: sub-agents seen spawning, none resumed. `unsaid`: warnings held for switchUnswitched. `restored`: parties whose kept prompts, skills and held frontier are put back this process, or being put back (restoreKept).
   toolTries: Record<ToolKind, number>; toolDue: Record<ToolKind, number>; // How many times registering each tool was tried, and when ($.clock ms) each unregistered one is next tried (register.ts `nextTry`; 0 before any try).
   registering?: Promise<void>; // The registration in progress: hooks that need a tool wait on it, so none registers twice.
   toolsAbandoned?: boolean; // Registering the tools has not finished within ENSURE_TOOLS_TIMEOUT_MS: no hook waits on it until it settles, and a late finish still names the tools.
@@ -66,11 +62,11 @@ type State = {
   rowsDropped?: { rows: number; error: string }; // Rows the hold let go this session, and the failure that dropped the last of them: counted at session end.
   logPath?: Promise<string | undefined>;
   writing: Promise<void>;
-  parties: Parties; ledger: Ledger; sent: Set<number>; // sent: the ledger seqs a facts journal holds, written or read back (restart.ts)
+  mainAsks: number; parties: Parties; ledger: Ledger; sent: Set<number>; // mainAsks: how many times main's `session.compact` hook was called: unmoved by a compaction of main, Claude Code never asked this plugin; sent: the ledger seqs a facts journal holds, written or read back (restart.ts)
   inFlight: Map<string, { party: PartyKey; tool: string }>; // Skill and Agent calls running now, by tool_use_id: the party that made each, for skill attribution and a spawn's parent.
   pendingCommand?: string; submitted: Submitted[]; // The command main typed, until its first step: a skill it expands is main's; what the user submitted that has not entered main's conversation yet, oldest first (ledger.ts `enteredOf`), in memory alone.
   pendingSpawns: Set<string>; // agent.spawn calls running now: a skill loaded meanwhile is a preload of the one spawn.
-  knownAgents: Map<string, string>; unswitched: Set<PartyKey>; // Sub-agents spawned here, id to type: an ask for any other agent id is the engine's own (C6); parties whose request went out unswitched past main's restore's bound, until it lands (switchUnswitched).
+  knownAgents: Map<string, string>; untold: Set<string>; unswitched: Set<PartyKey>; // Sub-agents spawned here, id to type: an ask for any other agent id is the engine's own (C6); those not sent SUBAGENT_SUFFIX yet (tellSubagent); parties whose request went out unswitched past main's restore's bound, until it lands (switchUnswitched).
   mainModel?: string; mainWindow?: number; cachePending?: CacheTtl; cacheSet?: CacheTtl; // Main's prompt-cache length a call's cache_1h asked, set at main's next compaction (cache-ttl.ts), and the length last set so, kept in main's state.json (restart.ts `SessionKept`, the length set only while this process's variable says it); Main's model as its last step named it (a sub-agent on that model id is measured against main's window), and its window as `$.session.usage()` last reported it: main's max context unless HANDOFF_COMPACTION_MAIN_MAX_CONTEXT is set.
   windows: ModelWindows; // Every other sub-agent model's window, as the Models API stated it this session.
   apiAsk?: AskPoint; breakdown?: UsageBreakdown; // Claude Code's ask point and the breakdown it was read from, at session start and each main-window read.
@@ -315,15 +311,15 @@ function start(st: State, $: EngineInterface, signal?: AbortSignal): Promise<voi
     dbg(st, $, 'options', options);
     settleConfig(st, $);
     for (const { line, level, event } of early) say(st, $, line, level, { event, where: 'start', line });
-    for (const line of st.config.errors) say(st, $, line, 'error', { event: 'option-error', where: 'start', line }); for (const line of renamed) say(st, $, line, 'error', { event: 'option-renamed', where: 'start', line });
-    if (st.ignoredOptions.length > 0) warnOnce(st, $, 'start', 'options-ignored', `handoff-compaction: options ${st.ignoredOptions.join(', ')} are not read; set HANDOFF_COMPACTION_* environment variables instead (README, Options); their values are not applied`, 'error');
+    for (const line of st.config.errors) say(st, $, line, 'error', { event: 'option-error', where: 'start', line });
+    if (st.ignoredOptions.length > 0) warnOnce(st, $, 'start', 'options-ignored', `handoff-compaction: options ${st.ignoredOptions.join(', ')} are not read; set HANDOFF_COMPACTION_* environment variables instead (docs/reference.md, Options); their values are not applied`, 'error');
     try {
       st.configDir = (await $.env.get('CLAUDE_CONFIG_DIR')) || (home ? `${home}/.claude` : undefined);
     } catch (error) {
       say(st, $, `handoff-compaction: reading CLAUDE_CONFIG_DIR failed: ${message(error)}; look_back reads ~/.claude only`, 'warning', { event: 'config-dir-read-failed', where: 'start', error: message(error) });
       st.configDir = home ? `${home}/.claude` : undefined;
     }
-    const note = precomputeNotice(await precomputeOff(() => $.config.list(), (args) => $.config.set(args))); if (note.level === 'debug') dbg(st, $, note.key, { reason: note.line }); else if (note.level === 'info') say(st, $, note.line, 'info', { event: note.key, where: 'start' }, true); else warnOnce(st, $, 'start', note.key, note.line); record(st, $, { event: 'start', main: st.config.main, subagent: st.config.subagent, ceilingNative: st.config.ceilingNative, ignoreModels: st.config.ignoreModels, ignoreCeiling: st.config.ignoreCeiling, subagentCallCompacts: st.config.subagentCallCompacts });
+    await sayRenamed(st, $, renamed); const note = precomputeNotice(await precomputeOff(() => $.config.list(), (args) => $.config.set(args))); if (note.level === 'debug') dbg(st, $, note.key, { reason: note.line }); else if (note.level === 'info') say(st, $, note.line, 'info', { event: note.key, where: 'start' }, true); else warnOnce(st, $, 'start', note.key, note.line); record(st, $, { event: 'start', main: st.config.main, subagent: st.config.subagent, ceilingNative: st.config.ceilingNative, ignoreModels: st.config.ignoreModels, ignoreCeiling: st.config.ignoreCeiling, subagentCallCompacts: st.config.subagentCallCompacts });
   })().finally(() => settleConfig(st, $)), signal, 'starting the plugin'); // the first caller's work: a later hook's abort ends its wait
 }
 
@@ -415,8 +411,8 @@ function afterOrNever(st: State, $: EngineInterface, ms: number, fn: () => void,
 /** Registers each tool that is not registered yet and is due (register.ts `nextTry`), at `session.start` and each `turn.start`: `session.start` may not fire (a plugin loaded mid-session) or may run before the session can take a tool. Hooks that need a tool wait on it. */
 async function ensureTools(st: State, $: EngineInterface, signal?: AbortSignal): Promise<void> {
   if (st.toolsAbandoned || st.toolsSettled) return;
-  const now = Object.values(st.toolDue).some((due) => due > 0) ? await $.clock.now() : 0, have = () => ({ handoff_compaction: st.toolNames.handoff_compaction !== undefined, look_back: st.toolNames.look_back !== undefined, frontier_rewrite: st.toolNames.frontier_rewrite !== undefined || st.config.frontierMaxTokens === 0 }); // frontier_rewrite is never registered with its limit 0, the flow off
-  const left = () => toolsToRegister({ handoff_compaction: true, look_back: true, frontier_rewrite: st.config.frontierMaxTokens > 0 }, have(), st.toolDue, now); // the clock is read only once a try has failed
+  const now = Object.values(st.toolDue).some((due) => due > 0) ? await $.clock.now() : 0, have = () => ({ handoff_compaction: st.toolNames.handoff_compaction !== undefined, look_back: st.toolNames.look_back !== undefined });
+  const left = () => toolsToRegister({ handoff_compaction: true, look_back: true }, have(), st.toolDue, now); // the clock is read only once a try has failed
   if (left().length === 0 && st.registering !== undefined) return; // a try that is not due yet waits for a later hook
   const began = Date.now();
   const names = () => Object.values(st.toolNames);
@@ -481,7 +477,7 @@ function lookUpWindow(st: State, $: EngineInterface, e: TurnStepInput): void {
 async function conversationStartsOver(st: State, $: EngineInterface, reason: string): Promise<void> {
   st.parties = new Parties();
   st.ledger = markStart(newLedger(), await $.clock.now(), reason);
-  for (const held of [st.inFlight, st.pendingSpawns, st.installedSince, st.restored, st.unswitched, st.sent]) held.clear();
+  for (const held of [st.inFlight, st.pendingSpawns, st.installedSince, st.restored, st.unswitched, st.unsaid, st.sent]) held.clear();
   st.pendingCommand = undefined;
   Object.assign(st, { calls: new Map(), cards: new Map(), copies: new KeptCopies(), tablesRead: undefined }); // the new session's tables are its own
 }
@@ -502,8 +498,8 @@ async function statFile(st: State, $: EngineInterface, path: string): Promise<Fi
 }
 
 /** The handoff_compaction tool (R31), one call of a party at a time: two sent in one response would both read the held frontier before either wrote it back, the second dropping the first's changes and reusing its numbers. */
-function answerForward(st: State, $: EngineInterface, e: Record<string, unknown>, writer: 'model' | 'fork' = 'model', signal?: AbortSignal, kind: 'forward' | 'rewrite' = 'forward', from?: { since: number; at: number }): Promise<string> {
-  const key = keyOf(e.agentId), party = st.parties.get(key), what = `${key}'s handoff_compaction call`, progress = { applying: false }, answer = (party.calling ?? Promise.resolve()).then(() => applyForward(st, $, e, key, writer, signal, progress, kind, from));
+function answerForward(st: State, $: EngineInterface, e: Record<string, unknown>, writer: 'model' | 'fork' = 'model', signal?: AbortSignal, from?: { since: number; at: number }): Promise<string> {
+  const key = keyOf(e.agentId), party = st.parties.get(key), what = `${key}'s handoff_compaction call`, progress = { applying: false }, answer = (party.calling ?? Promise.resolve()).then(() => applyForward(st, $, e, key, writer, signal, progress, from));
   party.calling = answer.catch(() => undefined); return untilAborted(answer, signal, what).catch((error: unknown) => (hookAborted(error) ? (record(st, $, { event: 'hook-aborted', where: 'answerForward', applying: progress.applying, error: message(error) }), forwardAborted(what, progress.applying)) : Promise.reject(error))); // the queue holds the call itself, not its hook's abort: a call the abort caught waiting (an earlier call, the start, a restore) stops before its apply, one caught applying goes on, and its answer says which (decide.ts `forwardAborted`)
 }
 /** A party's files written with everything they still owe; each failure is said and returned, never thrown. */
@@ -535,9 +531,9 @@ async function passCompaction(st: State, $: EngineInterface, key: PartyKey, wher
 async function switchStepOf(st: State, $: EngineInterface, e: TurnStepInput, signal: AbortSignal): Promise<TurnStepInput> {
   const key = keyOf(e.agentId); if (typeof e.model !== 'string') return e;
   try { // a switch or follow kept across a restart applies from the party's first request, which waits for main's restore, bounded, until one request ran past the bound; a switch file write is never waited on
-    const kept = key === 'main' ? ['main' as const] : ['main' as const, key], settled = kept.every((k) => st.restored.get(k) === RESTORED); if (st.unswitched.size > 0 && !settled) return (switchUnswitched(st, $, key), e); // a sub-agent's own switch is restored from its own files, beside main's its follow reads; past the bound once: no later request waits, each noted, nothing said
+    const kept = key === 'main' || st.fresh.has(key) ? ['main' as const] : ['main' as const, key], settled = kept.every((k) => st.restored.get(k) === RESTORED); if (st.unswitched.size > 0 && !settled) return (switchUnswitched(st, $, key), e); // a sub-agent's own switch is restored from its own files, beside main's its follow reads, one seen spawning in this process having none; past the bound once: no later request waits, each noted, nothing said
     const unrestored = settled ? undefined : switchUnrestored(key, e.model, await bounded(Promise.all(kept.map((k) => restoreKept(st, $, k).catch((error: unknown) => say(st, $, `handoff-compaction: restoring what ${k} kept failed: ${message(error)}; its request goes on with what its files restored`, 'error', { event: 'restore-error', where: 'turn.step', party: k, error: message(error) })))), SWITCH_RESTORE_WAIT_MS, (ms, fn) => afterOrNever(st, $, ms, fn, "main's restore"), signal));
-    if (unrestored !== undefined) return (unrestored.line !== undefined && (say(st, $, `handoff-compaction: ${unrestored.line.text}`, 'warning', { ...unrestored.line.row, where: 'turn.step' }), switchUnswitched(st, $, key)), e);
+    if (unrestored !== undefined) return (unrestored.line !== undefined && (dbg(st, $, 'restore-past-bound', { party: key }), st.unsaid.set(key, unrestored.line), switchUnswitched(st, $, key)), e);
     const own = key === 'main' ? undefined : st.parties.get(key).held?.modelSwitch, out = switchStep(st.parties.get('main').held?.modelSwitch, e.model, key === 'main' ? undefined : e.agentId, own); void guard(st, $, 'model switch', () => switchApply(st, $, out, 'turn.step', key)); // a sub-agent's outcome is its own switch's: a follow alone moves nothing
     return out.model === e.model ? e : { ...e, model: out.model };
   } catch (error) {
@@ -545,16 +541,16 @@ async function switchStepOf(st: State, $: EngineInterface, e: TurnStepInput, sig
     return e;
   }
 }
-/** A party's request went out unswitched past the restore's bound: noted; the first note waits for main's restore to land (failed too, its error said by the wait's own catch), then model-switch.ts `switchMissed` keeps every noted party on the model it went out on, in main's switch and, once its own restore lands, in each sub-agent's own. A restore a new conversation cleared marks nothing: main's is not RESTORED then, or the set is empty. */
-const switchUnswitched = (st: State, $: EngineInterface, key: PartyKey): void => void (st.unswitched.size === 0 && restoreKept(st, $, 'main').catch(() => undefined).then(() => { if (st.restored.get('main') !== RESTORED || st.unswitched.size === 0) return; const parties = [...st.unswitched]; st.unswitched.clear(); for (const p of parties) if (p !== 'main') void restoreKept(st, $, p).catch(() => undefined).then(() => st.restored.get(p) === RESTORED ? switchDecide(st, $, 'turn.step', (held) => switchMissed(held, [p], p), p) : undefined); return switchDecide(st, $, 'turn.step', (held) => switchMissed(held, parties)); }), st.unswitched.add(key));
+/** A party's request went out unswitched past the restore's bound: noted; the first note waits for main's restore to land (failed too, its error said by the wait's own catch), then model-switch.ts `switchMissed` keeps every noted party on the model it went out on, in main's switch and, once its own restore lands, in each sub-agent's own. Each held warning (`st.unsaid`) is said then, ahead of that, only when a switch or follow turned out to exist (`switchAtStake`). A restore a new conversation cleared marks nothing: main's is not RESTORED then, or the set is empty. */
+const switchUnswitched = (st: State, $: EngineInterface, key: PartyKey): void => void (st.unswitched.size === 0 && restoreKept(st, $, 'main').catch(() => undefined).then(() => { if (st.restored.get('main') !== RESTORED || st.unswitched.size === 0) return; const parties = [...st.unswitched], held = st.parties.get('main').held?.modelSwitch; st.unswitched.clear(); for (const p of parties) { const line = st.unsaid.get(p); st.unsaid.delete(p); const tell = (own?: ModelSwitch): void => void (line !== undefined && switchAtStake(held, p, own) && say(st, $, `handoff-compaction: ${line.text}`, 'warning', { ...line.row, where: 'turn.step' })); if (p === 'main') tell(); else void restoreKept(st, $, p).catch(() => undefined).then(() => { tell(st.parties.get(p).held?.modelSwitch); return st.restored.get(p) === RESTORED ? switchDecide(st, $, 'turn.step', (own) => switchMissed(own, [p], p), p) : undefined; }); } return switchDecide(st, $, 'turn.step', (now) => switchMissed(now, parties)); }), st.unswitched.add(key));
 
 async function switchTry($: EngineInterface, model: string): Promise<SwitchTrial> {
   const t0 = await $.clock.now(), r = await Promise.resolve().then(() => $.model.complete({ model, ...SWITCH_TRIAL })).then((result) => ({ result }), (error: unknown) => ({ rejected: message(error) }));
   return { ...r, ms: (await $.clock.now()) - t0 };
 }
 /** One handoff_compaction call: its changes are applied to the party's held frontier and written to its files, the call is stored for the next door, and the result echoes each change. A fork's reply (`writer` `fork`) is no tool call: it compacts at the ask that awaited it, and never waits. */
-/** A frontier_rewrite's replaced frontier written whole to its own file in the party's folder (frontier-rewrite.ts `replacedSave`) before the rewrite replaces it, its path held for the next wake; the result's line, none with no folder; a failed write is said and the rewrite goes on, each replaced item being in the party's history files too. */ async function saveReplaced(st: State, $: EngineInterface, key: PartyKey, held: Held): Promise<{ line: string; path?: string } | undefined> { const party = st.parties.get(key), files = party.files; if (files === undefined) return undefined; try { const path = await replacedSave(fsOf($), files.root, held); party.replaced = path; dbg(st, $, 'frontier-replaced', { party: key, path }); return { line: replacedSavedLine(path), path }; } catch (error) { say(st, $, `handoff-compaction: saving ${key}'s replaced frontier failed: ${message(error)}; its items stay in ${files.root}/history`, 'error', { event: 'replaced-write-failed', where: 'applyForward', party: key, error: message(error) }); return { line: replacedUnsavedLine(message(error), `${files.root}/history`) }; } } function sizeCheck(st: State, $: EngineInterface, key: PartyKey, where: string): boolean { const party = st.parties.get(key), limit = st.config.frontierMaxTokens, over = oversized(party.held, limit); if (over !== (party.oversized === true)) dbg(st, $, 'frontier-size', { party: key, where, tokens: party.held === undefined ? 0 : frontierTokens(party.held), limit, oversized: over, was: party.oversized === true }); return (party.oversized = over); } // the party's over-sized state set from its stored frontier (frontier-rewrite.ts `oversized`), after each stored call and at each install; kept with what a restart keeps (`keepRestart`)
-async function applyForward(st: State, $: EngineInterface, e: Record<string, unknown>, key: PartyKey, writer: 'model' | 'fork', signal?: AbortSignal, progress = { applying: false }, kind: 'forward' | 'rewrite' = 'forward', from?: { since: number; at: number }): Promise<string> {
+/** A rewrite's replaced frontier written whole to its own file in the party's folder (frontier-rewrite.ts `replacedSave`) before the rewrite replaces it, its path held for the next wake; the result's line, none with no folder; a failed write is said and the rewrite goes on, each replaced item being in the party's history files too. */ async function saveReplaced(st: State, $: EngineInterface, key: PartyKey, held: Held): Promise<{ line: string; path?: string } | undefined> { const party = st.parties.get(key), files = party.files; if (files === undefined) return undefined; try { const path = await replacedSave(fsOf($), files.root, held); dbg(st, $, 'frontier-replaced', { party: key, path }); return { line: replacedSavedLine(path), path }; } catch (error) { say(st, $, `handoff-compaction: saving ${key}'s replaced frontier failed: ${message(error)}; its items stay in ${files.root}/history`, 'error', { event: 'replaced-write-failed', where: 'applyForward', party: key, error: message(error) }); return { line: replacedUnsavedLine(message(error), `${files.root}/history`) }; } } function sizeCheck(st: State, $: EngineInterface, key: PartyKey, where: string): boolean { const party = st.parties.get(key), limit = st.config.frontierMaxTokens, over = oversized(party.held, limit); if (over !== (party.oversized === true)) dbg(st, $, 'frontier-size', { party: key, where, tokens: party.held === undefined ? 0 : frontierTokens(party.held), limit, oversized: over, was: party.oversized === true }); return (party.oversized = over); } // the party's over-sized state set from its stored frontier (frontier-rewrite.ts `oversized`), after each stored call and at each install; kept with what a restart keeps (`keepRestart`)
+async function applyForward(st: State, $: EngineInterface, e: Record<string, unknown>, key: PartyKey, writer: 'model' | 'fork', signal?: AbortSignal, progress = { applying: false }, from?: { since: number; at: number }): Promise<string> {
   try {
     await start(st, $, signal);
     await restoreKept(st, $, key, signal).catch((error: unknown) => hookAborted(error) ? Promise.reject(error) : say(st, $, `handoff-compaction: restoring what ${key} kept failed: ${message(error)}; its call is applied without it`, 'error', { event: 'restore-error', where: 'applyForward', party: key, error: message(error) })); // the held frontier, skills and prompts kept across a restart are back before this call changes them; a failed restore never refuses the call
@@ -562,11 +558,13 @@ async function applyForward(st: State, $: EngineInterface, e: Record<string, unk
     let call = parseCall(input);
     if ((call.loadFiles ?? []).some((file) => !isAbsolutePath(file.path))) call = parseCall(input, await Promise.resolve().then(() => $.session.cwd()).catch((error: unknown) => (dbg(st, $, 'session.cwd-failed', { error: message(error) }), undefined))); // the session's directory, read only for a relative load file; unknown when the read fails
     const checked: string[] = [], carried: LoadFile[] = [];
+    const kind = writer === 'model' && call.rewrite === true && party.oversized === true ? 'rewrite' : 'forward'; // a rewrite is taken only while a notice has said the frontier is over-sized
+    if (writer === 'model' && call.rewrite === true && kind === 'forward') checked.push(REWRITE_IGNORED);
     const toolUseId = typeof e.tool_use_id === 'string' ? e.tool_use_id : ''; if (toolUseId === '' && writer === 'model') checked.push('the call has no tool_use_id, so the wake cannot place it: at the install your frontier is carried with the newest messages that fit, not every message after this call.');
     const now = await untilAborted(() => $.clock.now(), signal, `${key}'s handoff_compaction call`), before = party.held ?? emptyHeld(), applied = kind === 'rewrite' ? rewriteApply(before, call, now) : applyCall(before, call, now), files = party.files; // a rewrite replaces every list and next (frontier-rewrite.ts `rewriteApply`); the rest of its call is read as any call's // the clock awaited before the held frontier is read: a floor a reading sets meanwhile is not written over
     progress.applying = true; const saved = kind === 'rewrite' ? await saveReplaced(st, $, key, before) : undefined; // past here the call changes the party's files and frontier: an abort no longer stops it (answerForward); a rewrite saves the frontier it replaces first
     const storage = files !== undefined ? await storageApply(fs, files, applied.held.storage, applied.storage) : { entries: applied.held.storage, lines: [], notes: applied.storage === undefined ? [] : ['storage: this run has no folder for your frontier, so there is no storage folder: nothing stored.'], count: { added: 0, removed: 0 } };
-    party.held = { ...applied.held, storage: storage.entries }; for (const c of applied.changed) files?.changed(c.key, c.left);
+    party.held = { ...applied.held, storage: storage.entries }; if (saved?.path !== undefined) party.replaced = saved.path; for (const c of applied.changed) files?.changed(c.key, c.left);
     const problems = await writeDue(st, $, key, 'answerForward');
     for (const [i, file] of (call.loadFiles ?? []).entries()) { const note = loadFileNote(call.loadAt[i]!, file.path, await statFile(st, $, file.path)); if (note === undefined) carried.push(file); else checked.push(note); } // after the write, so a storage file this call adds is found
     if (files === undefined) checked.push(NO_FOLDER);
@@ -591,16 +589,16 @@ async function applyForward(st: State, $: EngineInterface, e: Record<string, unk
   }
 }
 
-/** The tool result carries what nudge.ts `noticeFor` sends the party now (R37): a nudge, main's finish notice, or nothing. */
+/** The tool result carries what nudge.ts sends the party now (R37): its context size when that reached a new whole percent (`contextSizeLine`), then a nudge (`noticeFor`), or nothing. */
 async function nudged(st: State, $: EngineInterface, key: PartyKey, result: ToolCallResult): Promise<ToolCallResult> {
   if (result.deny !== undefined) return result;
   try {
     await start(st, $);
     await judge(st, $, key);
     const tokens = st.parties.get(key).reading, m = marks(st, key); // measured only: a step late at worst, never an estimate
-    const { level, withheld, sent } = noticeFor(st.parties, key, tokens, m, st.config.ignoreModels, st.toolNames.handoff_compaction, st.toolNames.frontier_rewrite);
-    if (withheld !== undefined && !st.warned.has(`withheld:${key}:${withheld}`) && st.warned.add(`withheld:${key}:${withheld}`)) dbg(st, $, 'nudge-withheld', { party: key, why: withheld, tokens: tokens ?? null, level, start: m?.start ?? null, room: m?.room ?? null, floor: st.parties.get(key).held?.floor ?? null, every: m?.every ?? null, finish: sent !== undefined });
-    if (sent === undefined) return result;
+    const { level, withheld, sent } = noticeFor(st.parties, key, tokens, m, st.config.ignoreModels, st.toolNames.handoff_compaction);
+    if (withheld !== undefined && !st.warned.has(`withheld:${key}:${withheld}`) && st.warned.add(`withheld:${key}:${withheld}`)) dbg(st, $, 'nudge-withheld', { party: key, why: withheld, tokens: tokens ?? null, level, start: m?.start ?? null, room: m?.room ?? null, floor: st.parties.get(key).held?.floor ?? null, every: m?.every ?? null });
+    const size = contextSizeLine(st.parties, key, tokens, m, st.config.ignoreModels, st.config.subagentCallCompacts); if (size !== undefined) (result = { ...result, context: [...(result.context ?? []), size] }), dbg(st, $, 'context-size', { party: key, tokens, line: size }); if (sent === undefined) return result;
     record(st, $, sent.row);
     const shown = sent.prompts === undefined ? [] : promptsAfter(st.ledger, st.parties.get(key).frontierAt, (await replyEntries(st, $, undefined))?.withdrawn), text = withPrompts(sent.text, shown.map((p) => p.text)); if (shown.length > 0) st.parties.get(key).promptsShownAt = shown.at(-1)!.at; // the prompts a notice shows are not repeated in the call's result, the mark the newest one shown, so one the ledger takes in after this read is never lost; a held main's notice ends with the prompts since its last frontier call
     return { ...result, context: [...(result.context ?? []), text] };
@@ -634,7 +632,7 @@ async function forkFrontier(st: State, $: EngineInterface, e: SessionCompactInpu
   }
   if (!reply.isAnswered) return ended({ outcome: reply.reason, ...('usage' in reply ? { usage: reply.usage } : {}), ...('status' in reply ? { status: reply.status ?? null } : {}), ...('error' in reply && reply.error !== undefined ? { error: String(reply.error) } : {}) });
   const read = forkReply(reply.text), answer = { usage: reply.usage, replyChars: reply.text.length }; if (!read.ok) return ended({ outcome: 'no-json', ...answer, error: read.error });
-  const before = party.stored, receipt = await answerForward(st, $, { input: read.args }, 'fork', undefined, 'forward', { since, at }); if (party.stored === undefined || party.stored === before) return ended({ outcome: 'store-failed', ...answer, error: receipt.split('\n', 1)[0]! });
+  const before = party.stored, receipt = await answerForward(st, $, { input: read.args }, 'fork', undefined, { since, at }); if (party.stored === undefined || party.stored === before) return ended({ outcome: 'store-failed', ...answer, error: receipt.split('\n', 1)[0]! });
   const ms = (await $.clock.now()) - at; say(st, $, forkEndLine('applied', ms, false, own === undefined ? undefined : { refused: own, woke: false }), 'info', { ...forkRow({ ...base, ...answer, outcome: 'applied', ms, notes: read.notes }), where: 'forkFrontier' });
   return { outcome: 'applied', trailing };
 }
@@ -675,7 +673,7 @@ function installed(st: State, $: EngineInterface, key: string, landing: Landing 
   st.installedSince.add(key);
 }
 
-/** M2: an installed wake's landed line and `landed` row, at the party's first reading after it (`after`), or at its end with `after` unknown; `usage`, that first request's, puts in the row what it read from the prompt cache and what it wrote (a kept start is read, kept.ts `keptStart`). The wake's folded row draws the sizes once measured (wake-row.ts `wakeRow`). A chosen frontier's line is a routine info row in the logs; a mechanical wake lost the model's frontier, so the user sees it. */
+/** M2: an installed wake's landed line and `landed` row, at the party's first reading after it (`after`), or at its end with `after` unknown; `usage`, that first request's, puts in the row what it read from the prompt cache and what it wrote. The wake's folded row draws the sizes once measured (wake-row.ts `wakeRow`). A chosen frontier's line is a routine info row in the logs; a mechanical wake lost the model's frontier, so the user sees it. */
 function land(st: State, $: EngineInterface, key: string, landing: Landing | undefined, after?: number, usage?: { cache_read_input_tokens?: number | null; cache_creation_input_tokens?: number | null } | null): void {
   const at = landing === undefined ? [...st.cards].reverse().find(([, c]) => c.party === key)?.[0] : landing.row === undefined ? landing.key : rowKey(landing.row), card = at === undefined ? undefined : st.cards.get(at); // no landing: a reloaded plugin finds the party's unmeasured card in the session's tables
   if (at !== undefined && card !== undefined && (landing !== undefined || after !== undefined)) { const { party: _measured, ...rest } = card; st.cards.set(at, after === undefined ? rest : { ...rest, after }); $.ui.invalidate('ui.render'); void guard(st, $, 'cards', () => keepTables(st, $)); }
@@ -726,9 +724,9 @@ async function compactAsk(st: State, $: EngineInterface, e: SessionCompactInput,
     : action.action === 'install'
     ? buildWake({ ...shared, briefFiles: briefDocs, toolUseId: held!.toolUseId, frontier: shared.frontier, files: await readLoadFiles(fsOf($).read, held!.loadFiles), missing })
     : mechanicalWake({ ...shared, briefFiles: briefDocs, recent: await readLoadFiles(fsOf($).read, recentFiles(own.work.files).filter((path) => !named.includes(path)).map((path) => ({ path })), LOAD_FILE_MAX_CHARS), reason: action.why === 'ceiling' ? { kind: 'ceiling', ceiling: m!.ceiling } : action.why === 'fork-failed' ? { kind: 'fork-failed' } : { kind: 'reactive' } });
-  dbg(st, $, 'wake', { party: key, kind: forked !== undefined ? 'fork' : action.action, ratio: shared.charsPerToken ?? null, askPoint: shared.askPoint, sizes: wake.sizes, headChars: wake.headChars, briefFiles: named, carried: wake.carried, notCarried: wake.notCarried, start: wake.start, kept: wake.kept, dropped: wake.dropped, skills: wake.skills, storage: wake.storage });
+  dbg(st, $, 'wake', { party: key, kind: forked !== undefined ? 'fork' : action.action, ratio: shared.charsPerToken ?? null, askPoint: shared.askPoint, sizes: wake.sizes, headChars: wake.headChars, briefFiles: named, carried: wake.carried, notCarried: wake.notCarried, kept: wake.kept, dropped: wake.dropped, skills: wake.skills, storage: wake.storage });
   installed(st, $, key, install ? { kind: 'frontier', label, before: tokens, row: wakeHead(wake.messages), chars: shared.frontier.length, facts: wake.facts, kept: wake.kept, dropped: wake.dropped } : { kind: 'mechanical', label, before: tokens, row: wakeHead(wake.messages), tokens, ceiling: m?.ceiling ?? 0, held: shared.frontier !== '' }, shared.now, signal); await writeDue(st, $, key, 'compactAsk'); // the round count the install moved
-  { const head = wakeHead(wake.messages), estimate = afterEstimate({ party: shared.party, turnStart: trigger !== 'auto' || party.reply !== undefined, breakdown: st.breakdown, first: party.first, messages: wake.messages, ratio: party.firstRatio }); if (head !== undefined) st.cards.set(rowKey(head), { party: key, ...(tokens !== undefined ? { before: tokens } : {}), ...(estimate !== undefined ? { estimate } : {}), ...(m !== undefined ? { window: m.maxContext } : {}), ...(install || shared.frontier !== '' ? { items: size.items, goals: party.held?.lists.goals.items.length ?? 0, chars: size.chars } : {}), facts: wake.facts, storage: wake.storage, skills: wake.skillNames }); } // the install's card (wake-row.ts `WakeCard`), its after estimated now and set at the first reading after it
+  { const head = wakeHead(wake.messages), estimate = afterEstimate({ party: shared.party, turnStart: trigger !== 'auto' || party.reply !== undefined, breakdown: st.breakdown, first: party.first, brief: own.brief?.text.length, messages: wake.messages, ratio: party.firstRatio }); if (head !== undefined) st.cards.set(rowKey(head), { party: key, ...(tokens !== undefined ? { before: tokens } : {}), ...(estimate !== undefined ? { estimate } : {}), ...(m !== undefined ? { window: m.maxContext } : {}), ...(install || shared.frontier !== '' ? { items: size.items, goals: party.held?.lists.goals.items.length ?? 0, chars: size.chars } : {}), facts: wake.facts, storage: wake.storage, skills: wake.skillNames }); } // the install's card (wake-row.ts `WakeCard`), its after estimated now and set at the first reading after it
   await tablesOf(st, $); { const kept = st.copies.keep(wake.messages, { prompts: key === 'main', replies: install && trigger === 'plugin' }); dbg(st, $, 'kept-copies', { party: key, kept, prompts: key === 'main' ? st.copies.prompts.length : null }); } if (install) for (const w of installWarnings(label, stored!.toolUseId, missing, forked !== undefined || splitAtCall(e.messages, stored!.toolUseId) !== undefined)) say(st, $, w.line, w.row.event === 'install-incomplete' ? 'info' : 'warning', { ...w.row, where: 'compactAsk', party: key }); // a frontier without its goals or next: the model's, its wake asks for them (info)
   await guard(st, $, 'tables', () => keepTables(st, $), undefined, signal);
   record(st, $, { ...row, ...(forked !== undefined ? { decision: 'install', why: 'fork' } : {}), facts: wake.facts, kept: wake.kept, dropped: wake.dropped, skills: wake.skills, frontier: { chars: size.chars, items: size.items }, storage: wake.storage, ...(install && missing.length > 0 ? { incomplete: missing } : {}) });
@@ -787,7 +785,7 @@ async function readStep(st: State, $: EngineInterface, e: TurnStepInput, r: Turn
   const key = keyOf(e.agentId);
   const u = r?.usage;
   dbg(st, $, 'turn.step', { party: key, model: e.model ?? null, input_tokens: u?.input_tokens ?? null, cache_read_input_tokens: u?.cache_read_input_tokens ?? null, cache_creation_input_tokens: u?.cache_creation_input_tokens ?? null, output_tokens: u?.output_tokens ?? null, usageModel: u?.model ?? null });
-  for (const use of r?.toolUses ?? []) if (use.name === st.toolNames.handoff_compaction || use.name === st.toolNames.frontier_rewrite) (st.calls.set(callKey(use.input), { ...st.calls.get(callKey(use.input)), output: u?.output_tokens ?? undefined, context: readingTokens(u) }), record(st, $, { event: 'measured', party: key, call: callKey(use.input), argChars: JSON.stringify(use.input).length, output: u?.output_tokens ?? null, context: readingTokens(u) ?? null }), $.ui.invalidate('ui.render'), void guard(st, $, 'tables', () => keepTables(st, $))); // the row of a call this request made draws what Claude Code measured of it (call-row.ts `callRow`), and the decision log's `measured` row keeps it: the tokens the call's request wrote, under the call's key
+  for (const use of r?.toolUses ?? []) if (use.name === st.toolNames.handoff_compaction) (st.calls.set(callKey(use.input), { ...st.calls.get(callKey(use.input)), output: u?.output_tokens ?? undefined, context: readingTokens(u) }), record(st, $, { event: 'measured', party: key, call: callKey(use.input), argChars: JSON.stringify(use.input).length, output: u?.output_tokens ?? null, context: readingTokens(u) ?? null }), $.ui.invalidate('ui.render'), void guard(st, $, 'tables', () => keepTables(st, $))); // the row of a call this request made draws what Claude Code measured of it (call-row.ts `callRow`), and the decision log's `measured` row keeps it: the tokens the call's request wrote, under the call's key
   if (key === 'main' && e.model !== undefined && (st.mainWindow === undefined || (st.mainModel ?? e.model) !== e.model)) await readMainWindow(st, $, e.model); // not read yet, or after /model
   if (key === 'main') st.mainModel = e.model ?? st.mainModel; else await unlessAborted<unknown>(st.windows.settled(e.model) ?? Promise.resolve(), signal); // the lookup begun beside this step, never past the dispatch's abort
   st.parties.describe(key, { model: key === 'main' || e.model === undefined ? e.model : switchOn(st.parties.get(key).held?.modelSwitch, e.model) }); await judge(st, $, key); // a sub-agent is judged on the model its own switch sends
@@ -802,9 +800,9 @@ async function readStep(st: State, $: EngineInterface, e: TurnStepInput, r: Turn
     await switchDecide(st, $, 'readStep', (held) => switchCompacted(held, 'late', key), key); // seen one request late: a switch waiting for it starts nothing
   }
   const m = marks(st, key), from = party.reading ?? null, absorb = party.absorbNext, floorBefore = party.held?.floor, settlingBefore = party.held?.settling;
-  await tablesOf(st, $); land(st, $, key, st.parties.read(key, tokens, m?.start === undefined ? 0 : nudgeLevel(tokens, m.start, m.every)), tokens, u); // with no absolute start a wake's first reading is the new floor: it has no level to absorb
+  await tablesOf(st, $); land(st, $, key, st.parties.read(key, tokens), tokens, u);
   const floor = party.held?.floor;
-  dbg(st, $, 'reading', { party: key, tokens, level: m === undefined || floor === undefined ? 0 : nudgeLevel(tokens, nudgeStart(floor, m), m.every), from, absorb, floor: floor ?? null });
+  dbg(st, $, 'reading', { party: key, tokens, level: m === undefined || floor === undefined ? 0 : nudgeLevel(tokens, compactsFrom(party, m), m.every), from, absorb, floor: floor ?? null });
   if ((floor !== floorBefore || party.held?.settling !== settlingBefore) && party.files?.due && st.parties.judgement(key, judging(st)) === 'managed') await writeDue(st, $, key, 'readStep'); // a new or settled floor is written at once, so a restarted party still knows how far it has grown
   st.installedSince.delete(key);
   if (party.base !== undefined || party.requests < (party.baseRetryAt ?? 0)) return; // the first reading in its live window takes the ratio's base (window.ts `charsPerToken`); a failed read backs off (`baseMissed`)
@@ -818,13 +816,13 @@ async function turnEnds(st: State, $: EngineInterface, e: TurnCompleteInput): Pr
   const key = keyOf(e.agentId);
   if (st.parties.takeReply(key) !== undefined) record(st, $, { event: 'reply-dropped', party: key, reason: e.reason });
   if (key !== 'main') return land(st, $, key, st.parties.takeLanding(key));
-  const party = st.parties.get('main');
-  const door = turnEndDoor({ main: true, reason: e.reason, stored: party.stored?.compacts === true });
-  dbg(st, $, 'turn-end', { party: 'main', reason: e.reason, ...door });
+  const party = st.parties.get('main'), tried = party.stored, asks = st.mainAsks;
+  const door = turnEndDoor({ main: true, reason: e.reason, stored: tried?.compacts === true, passedOver: tried?.passedOver === true }); dbg(st, $, 'turn-end', { party: 'main', reason: e.reason, ...door });
   if (door.compact) {
     try {
       const out = await $.session.compact();
       if (out.skip !== undefined) say(st, $, `handoff-compaction: main's frontier did not install at turn end: ${out.skip}. It stays stored for the next turn end or ask.`, 'warning', { event: 'turn-end-skipped', where: 'turnEnds', party: 'main', skip: out.skip });
+      else if (st.parties.passedOver('main', tried)) say(st, $, passedOverLine(st.mainAsks !== asks), 'warning', { event: 'turn-end-passed-over', where: 'turnEnds', party: 'main', asked: st.mainAsks !== asks }); // an install takes the stored frontier: one still there means Claude Code's own summary ran
     } catch (error) {
       say(st, $, `handoff-compaction: main's frontier did not install at turn end: ${message(error)}. It stays stored for the next turn end or ask.`, outsideCause(message(error)) ? 'info' : 'error', { event: 'turn-end-rejected', where: 'turnEnds', party: 'main', error: message(error) });
     }
@@ -916,7 +914,9 @@ async function restoreHeld(st: State, $: EngineInterface, party: PartyKey, id: s
   for (const p of unsaved) say(st, $, `handoff-compaction: moving ${files.root} to the new layout could not write or remove ${p.file}: ${p.error}; the earlier files stay readable and the move is tried again`, 'error', { event: 'layout-move-failed', where: 'restoreHeld', party, file: p.file, error: p.error });
   Object.assign(state, { files, held });
 }
-
+/** A sub-agent's part of the base prompt (base-prompt.ts), waiting for its first request: a refusal is an error, said by its caller. */
+async function tellSubagent($: EngineInterface, agentId: string): Promise<void> { const r = await $.session.append({ agentId, message: { type: 'user', content: [{ type: 'text', text: SUBAGENT_SUFFIX }] } }); if (r.deny !== undefined) throw new Error(r.deny); }
+/** `sayRenamedOnce` (options.ts) on this seat: its said mark in `$.state`, a warning alone on screen. */ const sayRenamed = (st: State, $: EngineInterface, names: readonly string[]): Promise<void> => sayRenamedOnce(names, { said: async () => { const ref = { plugin: 'handoff-compaction', key: 'renamedSaid', id: await (st.sessionId ??= $.session.id()) } as const; return (await $.state.get(ref)).value === true || (await $.state.set(ref, true), false); }, settings: async () => (st.configDir === undefined ? undefined : $.fs.read(`${st.configDir}/settings.json`)), failed: (key, error) => dbg(st, $, key, { error: message(error) }), say: (line, stale) => say(st, $, line, stale ? 'info' : 'warning', { event: 'option-renamed', where: 'start' }, !stale) });
 /** The plugin's file seam (disk.ts `Fs`): the API's read, write, exists, rename, remove and stat's mtime, nothing else. */
 function fsOf($: EngineInterface): Fs { return { read: (path) => $.fs.read(path), write: (path, text) => $.fs.write(path, text), exists: (path) => $.fs.exists(path), rename: (from, to) => $.fs.rename(from, to), remove: (path) => $.fs.remove(path), mtime: async (path) => (await $.fs.stat(path)).mtimeMs }; }
 
@@ -952,10 +952,10 @@ async function noteSpawn(st: State, $: EngineInterface, e: AgentSpawnInput, r: A
   const id = r?.agentId;
   if (typeof id !== 'string' || id === '') return;
   const followed = (f: SwitchFollow | undefined): void => void (f !== undefined && switchDecide(st, $, 'agent.spawn', (held) => switchFollowed(held, id, f, e.parentAgentId))); if (follow instanceof Promise) void follow.then(followed); else followed(follow); // before its first request: the spawn resolves its model, so its loop starts after this hook; a follow taken as main's restore lands is held before a request that waited for that restore goes on
-  const key: PartyKey = `agent:${id}`;
+  const key: PartyKey = `agent:${id}`; if (e.resume === undefined) st.fresh.add(key); // a fresh one has nothing of its own on disk to wait for (switchStepOf)
   const fact = e.resume !== undefined ? (e.prompt === '' ? undefined : { kind: 'received' as const, party: key, at: await $.clock.now(), origin: 'resume', text: e.prompt }) : { kind: 'brief' as const, party: key, at: await $.clock.now(), text: e.prompt, description: e.description, subagentType: e.subagentType, spawnedBy: st.inFlight.get(e.tool_use_id)?.party ?? 'unknown' };
   st.ledger = resolveSpawn(fact === undefined ? st.ledger : addEntry(e.resume !== undefined ? dropRunStart(st.ledger, key, e.prompt) : st.ledger, fact), e.tool_use_id, id);
-  st.knownAgents.set(id, e.subagentType);
+  st.knownAgents.set(id, e.subagentType); if (e.resume === undefined) st.untold.add(id); // a resumed one was told at its first run
   st.parties.describe(key, { label: `${e.subagentType} ${id.slice(0, 6)}`, type: e.subagentType, model: r.model }); await judge(st, $, key); await restoreKept(st, $, key); // the spawn resolves its model before its loop asks for its tool list, so an ignored one is never offered handoff_compaction (the `tool.offer` hook); then its brief, and its preloaded skills filed under the spawn until now
 }
 
@@ -1006,11 +1006,11 @@ export const register: Register = (on: On, options: PluginOptions) => {
     config: resolveOptions(),
     ignoredOptions: options !== null && typeof options === 'object' ? Object.keys(options) : [],
     pluginRows: [], pluginInitialized: false, pluginWriting: Promise.resolve(), pluginFailing: false,
-    toolNames: {}, toolTries: { handoff_compaction: 0, look_back: 0, frontier_rewrite: 0 }, toolDue: { handoff_compaction: 0, look_back: 0, frontier_rewrite: 0 }, pendingLost: 0,
+    toolNames: {}, toolTries: { handoff_compaction: 0, look_back: 0 }, toolDue: { handoff_compaction: 0, look_back: 0 }, pendingLost: 0, mainAsks: 0,
     warned: new Set(), logFailures: new Set(),
     pending: [], rowsWriting: 0, levelRowsWriting: 0, levelLinks: 0, levelBatched: 0, levelStall: new LevelStall(), skips: new SkipFold(), levelSkips: new SkipFold(), writing: Promise.resolve(),
     parties: new Parties(), ledger: newLedger(), sent: new Set(), restored: new Map(),
-    inFlight: new Map(), submitted: [], pendingSpawns: new Set(), knownAgents: new Map(), unswitched: new Set(), installedSince: new Set(), opened: new Set(), calls: new Map(), cards: new Map(), copies: new KeptCopies(), windows: new ModelWindows(),
+    inFlight: new Map(), submitted: [], pendingSpawns: new Set(), knownAgents: new Map(), untold: new Set(), fresh: new Set(), unsaid: new Map(), unswitched: new Set(), installedSince: new Set(), opened: new Set(), calls: new Map(), cards: new Map(), copies: new KeptCopies(), windows: new ModelWindows(),
   };
 
   on('session.start', async ($, e, next) => {
@@ -1024,7 +1024,7 @@ export const register: Register = (on: On, options: PluginOptions) => {
   on('tool.call', async ($, e, next) => {
     dbg(st, $, 'hook', hookRow('tool.call', e));
     if (st.toolNames.look_back !== undefined && e.tool === st.toolNames.look_back) return { result: await answerLookBackTool(st, $, e as Record<string, unknown>, next.signal) };
-    if (e.tool !== undefined && (e.tool === st.toolNames.handoff_compaction || e.tool === st.toolNames.frontier_rewrite)) { const text = await answerForward(st, $, e as Record<string, unknown>, 'model', next.signal, e.tool === st.toolNames.frontier_rewrite ? 'rewrite' : 'forward'); return { result: text.startsWith(IGNORED_CALL) ? text : experimental(text, st.pluginLogDir) }; } // a declined call's text is the whole answer: no issues footer
+    if (e.tool !== undefined && e.tool === st.toolNames.handoff_compaction) { const text = await answerForward(st, $, e as Record<string, unknown>, 'model', next.signal); return { result: text.startsWith(IGNORED_CALL) ? text : experimental(text, st.pluginLogDir) }; } // a declined call's text is the whole answer: no issues footer
     await unlessAborted(observeManualLookBack(st, $, e as Record<string, unknown>), next.signal);
     const key = keyOf(e.agentId);
     const id = e.tool_use_id;
@@ -1042,7 +1042,7 @@ export const register: Register = (on: On, options: PluginOptions) => {
 
   on('session.compact', async ($, e, next) => {
     const key = keyOf(e.agentId);
-    dbg(st, $, 'hook', hookRow('session.compact', e));
+    dbg(st, $, 'hook', hookRow('session.compact', e)); if (key === 'main') st.mainAsks++;
     try {
       return await compactAsk(st, $, e, key, () => next(e), next.signal);
     } catch (error) {
@@ -1091,7 +1091,7 @@ export const register: Register = (on: On, options: PluginOptions) => {
   on('prompt.attachment', async ($, e, next) => { if (PLAN_ROWS.has(e.type)) await guard(st, $, 'prompt.attachment', () => { const p = st.parties.get(keyOf(e.agentId)); p.plan = planFrom(p.plan, e.type, 'detail' in e ? e.detail : undefined); dbg(st, $, 'plan', { party: p.key, type: e.type, mode: p.plan?.mode ?? null, path: p.plan?.path ?? null }); }, e); let text: string | undefined; if (e.type === 'model') await guard(st, $, 'prompt.attachment', () => { const key = keyOf(e.agentId); text = switchIdentity(st.parties.get('main').held?.modelSwitch, e.text, key === 'main' ? undefined : e.agentId, key === 'main' ? undefined : st.parties.get(key).held?.modelSwitch); dbg(st, $, 'model-identity', { where: 'prompt.attachment', party: key, rewritten: text !== undefined }); }, e); return next(text === undefined ? e : { ...e, text }); });
   on('prompt.section', async ($, e, next) => { const r = await next(e); let text: string | undefined; if (typeof r.text === 'string') { const was = r.text; await guard(st, $, 'prompt.section', () => { text = switchIdentity(st.parties.get('main').held?.modelSwitch, was); if (text !== undefined) dbg(st, $, 'model-identity', { where: 'prompt.section', party: 'main', section: e.name, rewritten: true }); }, e); } return text === undefined ? r : { ...r, text }; }); // Main's system-prompt section naming its model (the environment section; matched by its text, not its id) names the model main's requests go out on (model-switch.ts `switchIdentity`). Cached: asked again after switchApply's invalidate, its answer lands at main's next compaction, where the switch begins. The event carries no agentId, so it is main's alone.
 
-  on('tool.offer', async ($, e, next) => { const key = keyOf(e.agentId); let matched: string | undefined; if (e.for === 'list' && (e.tool === st.toolNames.handoff_compaction || (e.tool !== undefined && e.tool === st.toolNames.frontier_rewrite))) await guard(st, $, 'tool.offer', async () => { await judge(st, $, key, next.signal); matched = st.parties.ignored(key, st.config.ignoreModels); if (matched !== undefined) record(st, $, { event: 'withheld', party: key, tool: e.tool, model: st.parties.get(key).model ?? null, matched }); }, e, next.signal); return matched === undefined ? next(e) : { ...(await next(e)), isOffered: false }; }); // an ignored model never manages its own context, so its loop's model is never shown handoff_compaction; a party whose model is not known yet is offered it, and a call (`for: 'call'`) passes to the declined answer (applyForward)
+  on('tool.offer', async ($, e, next) => { const key = keyOf(e.agentId); let matched: string | undefined; if (e.for === 'list' && e.tool === st.toolNames.handoff_compaction) await guard(st, $, 'tool.offer', async () => { await judge(st, $, key, next.signal); matched = st.parties.ignored(key, st.config.ignoreModels); if (matched !== undefined) record(st, $, { event: 'withheld', party: key, tool: e.tool, model: st.parties.get(key).model ?? null, matched }); }, e, next.signal); const r = await next(e); if (matched !== undefined) return { ...r, isOffered: false }; if (r.isOffered && e.for === 'list' && e.tool !== undefined && e.tool === st.toolNames.handoff_compaction && e.agentId !== undefined && st.untold.has(e.agentId)) await guard(st, $, 'tool.offer', async () => { if (st.untold.delete(e.agentId!)) await tellSubagent($, e.agentId!).catch((error: unknown) => { st.untold.add(e.agentId!); throw error; }); }, e, next.signal); return r; }); // an ignored model never manages its own context, so its loop's model is never shown handoff_compaction; a party whose model is not known yet is offered it, and a call (`for: 'call'`) passes to the declined answer (applyForward)
   on('skill.prompt', async ($, e, next) => (await guard(st, $, 'skill.prompt', () => noteSkill(st, $, e), e, next.signal), next(e)));
 
   on('agent.spawn', async ($, e, next) => {
@@ -1106,10 +1106,10 @@ export const register: Register = (on: On, options: PluginOptions) => {
     return r;
   });
 
-  on('classic.Stop', async ($, e, next) => {
-    await guard(st, $, 'classic.Stop', () => noteShells(st, $, e as Record<string, unknown>), e);
-    return next(e);
-  });
+  // hooks/not-running.sh, the settings hook of a session start, says the plugin is not running unless it reads this chat's id here; it runs beneath `next`, so the mark is set first, or its failure said.
+  on('classic.SessionStart', async ($, e, next) => { const failure = await Promise.resolve().then(() => $.env.set('HANDOFF_PLUGIN_RUNNING_IN', e.session_id)).then((r) => r?.deny, (error: unknown) => message(error)); if (failure !== undefined) say(st, $, `handoff-compaction: marking this chat as running failed: ${failure}; its start may say the plugin is not running, though it is`, 'error', { event: 'hook-error', where: 'classic.SessionStart', error: failure }); return next(e); });
+
+  on('classic.Stop', async ($, e, next) => (await guard(st, $, 'classic.Stop', () => noteShells(st, $, e as Record<string, unknown>), e), next(e)));
 
   on('classic.SubagentStop', async ($, e, next) => {
     await guard(st, $, 'classic.SubagentStop', () => (land(st, $, keyOf(e.agent_id), st.parties.takeLanding(keyOf(e.agent_id))), noteShells(st, $, e as Record<string, unknown>, typeof e.agent_id === 'string' ? e.agent_id : undefined)), e);

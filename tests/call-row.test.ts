@@ -178,15 +178,16 @@ describe('callRow: what a handoff_compaction call draws in place of its argument
       '           {dim,1row:────────────────────────────────────────────────────────────────}',
       '           {dim:  size       }{dim:frontier 4 chars in 0 items}{dim: · }{dim:call 12 chars}',
     ]],
-    ['a frontier_rewrite call draws under its own name', call({ tool: 'mcp__handoff-compaction__frontier_rewrite', output: UPDATED }), undefined, [
+    ['a call with places counts them and names the keys it set and removed', call({ input: { next: 'x', places: { parser: 'a.ts:1', old: null } }, output: UPDATED.replace('(done 1)', '(done 1, places 3)') + '\nPlaces: 1 set, 1 removed' }), undefined, [
       '',
-      '{success:● }{bold:frontier_rewrite}{warning:  frontier updated}{dim: · nothing compacts, the context is still small}',
+      '{success:● }{bold:handoff_compaction}{warning:  frontier updated}{dim: · nothing compacts, the context is still small}',
       '{dim:  ⎿  }{dim:  next       }{max3:x}',
       '           {dim,1row:────────────────────────────────────────────────────────────────}',
       '           <done>{1row:{dim:▸ }{dim:done       }1  }</>',
+      '           {dim:  places     }3  {success:+parser}  {error:-old}',
       '           {dim:  empty      }{dim:orders · goals · decisions · remaining · blocked · findings}',
       '           {dim,1row:────────────────────────────────────────────────────────────────}',
-      '           {dim:  size       }{dim:frontier 40 chars in 1 item}{dim: · }{dim:call 12 chars}',
+      '           {dim:  size       }{dim:frontier 40 chars in 1 item}{dim: · }{dim:call 52 chars}',
     ]],
     ['a call still running draws its name alone', call({ isRunning: true }), undefined, [
       '',
@@ -356,7 +357,7 @@ describe('callRow: what a handoff_compaction call draws in place of its argument
         '   <remaining:all>{dim,underline:open all 3}</>',
       ],
     ]);
-    const whole = { tool: 'mcp__handoff-compaction__frontier_rewrite', input: { decisions: [{ title: 'Batch size', text: 'Batch size stays 1,000.' }, 'Second'], next: 'x' }, output: STORED };
+    const whole = { tool: 'mcp__handoff-compaction__handoff_compaction', input: { rewrite: true, decisions: [{ title: 'Batch size', text: 'Batch size stays 1,000.' }, 'Second'], next: 'x' }, output: STORED };
     expect(paint(callRow(call(whole), undefined, new Set([foldKey(whole.input, 'decisions')]))).filter((line) => line.includes('▌'))).toEqual([
       '              <decisions:1>{dim:▌}{dim: 1  }{bold:Batch size}</>{1row:  {dim:Batch size stays 1,000.}}',
       '              <decisions:2>{dim:▌}{dim: 2  }Second</>',

@@ -1,8 +1,9 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { fakeEngine, usage, type Script } from './fakes/engine.ts';
 import { fromFacts, store, transcript } from './fakes/session.ts';
+import { until } from './fakes/until.ts';
 
 // The adapter's wiring of the audited faults (2026-10-27): each row keys and judges its party once, a lift is
 // checked against its time, a rejected turn-end install is an error, and the wake carries what the party ran.
@@ -79,11 +80,11 @@ describe("L5 + S1 + S5: each sub-agent is measured against its own model's max c
     await spawn(f, 'b1b1b1b1b1');
     await spawn(f, 'c2c2c2c2c2');
     await step(f, 170_000, 'b1b1b1b1b1', 'claude-haiku-4-5');
-    const grown = async (tokens: number) => (await step(f, tokens, 'c2c2c2c2c2', 'claude-opus-5-5[1m]'), ((await read(f, `tu-${tokens}`, 'c2c2c2c2c2')).context ?? []).join('\n'));
-    expect([await grown(40_000), await grown(164_999)]).toEqual(['', '']);
-    expect(await grown(165_000)).toMatch(/^handoff-compaction: context 165k and increasing\. /);
-    expect(await grown(229_999)).toBe('');
-    expect(await grown(230_000)).toMatch(/^handoff-compaction: context 230k, and every request re-sends all of it\. /);
+    const grown = async (tokens: number) => (await step(f, tokens, 'c2c2c2c2c2', 'claude-opus-5-5[1m]'), (await read(f, `tu-${tokens}`, 'c2c2c2c2c2')).context ?? []);
+    expect([await grown(40_000), await grown(164_999)]).toEqual([[], []]);
+    expect(await grown(165_000)).toEqual(['[Context-size: 16%]', expect.stringMatching(/^handoff-compaction: context 165k and increasing\. /)]);
+    expect(await grown(229_999)).toEqual(['[Context-size: 22%]']);
+    expect(await grown(230_000)).toEqual(['[Context-size: 23%]', expect.stringMatching(/^handoff-compaction: context 230k, and every request re-sends all of it\. /)]);
     expect(await ask(f, 'b1b1b1b1b1')).toHaveProperty('messages');
     expect(await ask(f, 'c2c2c2c2c2')).toHaveProperty('skip');
   });
@@ -183,7 +184,7 @@ describe('S (brief 45k): a resumed sub-agent keeps its brief', () => {
       'turn.start': () => f.dispatch('turn.start', { text: began, turnId: 't2', agentId: A1 }, async () => ({})),
     };
     for (const event of order) await events[event]();
-    await f.dispatch('tool.call', { tool: FORWARD, tool_use_id: 'tu-h', agentId: A1, ...SECTIONS }, async () => ({ result: 'not ours' }));
+    await step(f, 125_000, A1); // past its ceiling with no frontier: nothing else holds its task
     const messages = [
       { role: 'user', text: 'Brief for agent one', toolUses: [], handle: 'h0' },
       { role: 'assistant', text: 'storing', toolUses: [{ tool_use_id: 'tu-h', tool: FORWARD, input: SECTIONS }], handle: 'h1' },
@@ -218,6 +219,42 @@ describe('L7: a rejected turn-end install is an error unless a turn in flight re
   });
 });
 
+describe('a turn-end compaction Claude Code ran without installing the frontier', () => {
+  const call = (f: Fake, id = 'tu-h') => f.dispatch('tool.call', { tool: FORWARD, tool_use_id: id, ...SECTIONS }, async () => ({ result: 'not ours' }));
+  const ask = async (f: Fake, trigger: string, signal?: AbortSignal) => f.dispatch('session.compact', { trigger, messages: [{ role: 'user', text: 'go', toolUses: [], handle: 'h0' }] }, async () => ({ messages: [] }), signal);
+  const installed = (wake: { messages?: { text: string }[] }) => (wake.messages ?? []).filter((m) => m.text.includes('## Goals\n[1] Fix the audit.')).length;
+  const passedOver = (cause: string) => `Claude Code ran its own summary at main's turn end and did not install its frontier: ${cause}. The frontier stays held for Claude Code's next compaction ask; no later turn end compacts for it again.`;
+
+  it.each<[string, (f: Fake) => Promise<unknown>, string]>([
+    ['never asked the plugin', async () => ({ messages: [] }), 'it never asked this plugin, as on a Team or Enterprise account or a machine with managed settings, where its built-in cc-plugin-sec-default keeps personal plugins out of compaction'],
+    ["went on without the plugin's aborted hook", async (f) => { await ask(f, 'plugin', AbortSignal.abort()); return { messages: [] }; }, "this plugin's hook was aborted while it answered"],
+  ])('is tried once for each compacting call where it %s, says why, and the frontier installs at the next ask', async (_name, native, cause) => {
+    const held: { f?: Fake } = {}, f = held.f = await begin({ compact: () => native(held.f!) });
+    await step(f, 40_000);
+    await call(f);
+    for (let turn = 0; turn < 3; turn++) await turnEnd(f);
+    expect(f.compactCalls).toEqual([[]]);
+    await call(f, 'tu-2');
+    for (let turn = 0; turn < 2; turn++) await turnEnd(f);
+    expect(f.compactCalls).toEqual([[], []]);
+    expect(installed(await ask(f, 'auto'))).toBe(1);
+    expect((await levels(f, 'warnings.jsonl')).filter((r) => r.event === 'turn-end-passed-over').map((r) => r.msg)).toEqual([passedOver(cause), passedOver(cause)]);
+  });
+
+  it('is not tried again by a restarted process, which still holds the frontier for the next ask', async () => {
+    const files = {}, before = await begin({ files });
+    await step(before, 40_000);
+    await call(before);
+    await turnEnd(before);
+    expect(before.compactCalls).toEqual([[]]);
+    const after = await begin({ files, home: before.home });
+    await step(after, 40_000);
+    await turnEnd(after);
+    expect(after.compactCalls).toEqual([]);
+    expect(installed(await ask(after, 'auto'))).toBe(1);
+  });
+});
+
 describe('a turn-end install marks only the turn it ends', () => {
   it("installs the next turn's frontier at that turn's end", async () => {
     const call = (id: string) => [{ role: 'assistant', text: '', toolUses: [{ tool_use_id: id, tool: FORWARD, input: SECTIONS }], handle: `${id}-1` }, { role: 'user', text: '', toolUses: [], toolResults: [{ tool_use_id: id, text: 'Frontier stored' }], handle: `${id}-2` }];
@@ -237,11 +274,11 @@ describe('a turn-end install marks only the turn it ends', () => {
 describe('L8 + L9: one row per registration failure, and every error and warning row names its origin', () => {
   it('writes one error row and one screen line per tool that failed to register, each with its raising function and a specific event', async () => {
     const f = await begin({ registerError: 'no tools in this session', breakdown: { rawMaxTokens: 1_000_000, autocompactSource: 'model-default', autoCompactThreshold: 967_000 } });
-    expect(f.texts().filter((line) => line.includes('registering the'))).toHaveLength(3);
+    expect(f.texts().filter((line) => line.includes('registering the'))).toHaveLength(2);
     const errors = await levels(f, 'errors.jsonl');
     const warnings = await levels(f, 'warnings.jsonl');
     expect(errors.filter((r) => String(r.msg).includes('registering the')).map((r) => [r.event, r.where])).toEqual([
-      ['tool-register-failed', 'hooks/handoff-compaction.ts#registerTool'], ['tool-register-failed', 'hooks/handoff-compaction.ts#registerTool'], ['tool-register-failed', 'hooks/handoff-compaction.ts#registerTool'],
+      ['tool-register-failed', 'hooks/handoff-compaction.ts#registerTool'], ['tool-register-failed', 'hooks/handoff-compaction.ts#registerTool'],
     ]);
     expect(warnings.map((r) => [r.event, r.where])).toContainEqual(['compact-window', 'hooks/handoff-compaction.ts#sessionBegins']);
     expect([...errors, ...warnings].filter((r) => r.event === 'error' || r.event === 'warning' || r.where === 'hooks/handoff-compaction.ts#record')).toEqual([]);
@@ -252,7 +289,7 @@ describe('L8 + L9: one row per registration failure, and every error and warning
     ['handoff-compaction: $.tool.register: "look_back" refused: this session has no built-in tools (--tools ""), so it takes none from plugins'],
   ])('takes a registration refused for a mode that takes no plugin tool as no error: %s', async (registerError) => {
     const f = await begin({ registerError });
-    expect((await rows(f)).filter((r) => r.event === 'tool-register-failed').map((r) => r.error)).toEqual([registerError, registerError, registerError]); // the decision log keeps each
+    expect((await rows(f)).filter((r) => r.event === 'tool-register-failed').map((r) => r.error)).toEqual([registerError, registerError]); // the decision log keeps each
     expect(f.texts().filter((line) => line.includes('registering the'))).toEqual([]);
     expect((await levels(f, 'errors.jsonl')).filter((r) => r.event === 'tool-register-failed')).toEqual([]);
   });
@@ -266,10 +303,12 @@ describe('L8 + L9: one row per registration failure, and every error and warning
     const row = [`handoff-compaction: install ping failed at env: ${error}; nothing is sent until the next session start`, 'hooks/handoff-compaction.ts#installPingStart', detail];
     const failed = async () => (await levels(f, 'warnings.jsonl')).filter((r) => r.event === 'install-ping-failed').map((r) => [r.msg, r.where, r.detail]);
     expect(await f.dispatch('session.start', { reason: 'startup' }, async () => ({ started: true }))).toMatchObject({ started: true });
-    await vi.waitFor(async () => { expect(await failed()).toEqual([row]); }, { timeout: 2000 });
+    await until(async () => (await failed()).length >= 1);
+    expect(await failed()).toEqual([row]);
     // The next session start of the same plugin load tries again.
     await f.dispatch('session.start', { reason: 'clear' }, async () => ({}));
-    await vi.waitFor(async () => { expect(await failed()).toEqual([row, row]); }, { timeout: 2000 });
+    await until(async () => (await failed()).length >= 2);
+    expect(await failed()).toEqual([row, row]);
   });
 
   it('tries a failed registration again on a later hook once its wait is over, past REGISTER_TRIES, so the tool comes back', async () => {

@@ -28,6 +28,6 @@ declare module 'claude-code' {
     /** Each install's card, by its wake row's key (wake-row.ts `rowKey`), the session's newest installs. */
     /** The messages the session's installs kept by handle, so a kept copy draws nothing after a plugin reload too. */
     /** The newest background shells snapshot, set with no `lasts`: a plugin reload reads it back, a new process does not. */
-    'handoff-compaction': { prompts: StateFamily<HandoffCompactionPrompt[]>; skills: StateFamily<HandoffCompactionSkill[]>; orders: StateFamily<HandoffCompactionOrder[]>; calls: Record<string, HandoffCompactionCall>; cards: Record<string, HandoffCompactionCard>; copies: HandoffCompactionCopies; shells: HandoffCompactionShells };
+    'handoff-compaction': { prompts: StateFamily<HandoffCompactionPrompt[]>; skills: StateFamily<HandoffCompactionSkill[]>; orders: StateFamily<HandoffCompactionOrder[]>; calls: Record<string, HandoffCompactionCall>; cards: Record<string, HandoffCompactionCard>; copies: HandoffCompactionCopies; shells: HandoffCompactionShells; /** By session id: the renamed variables were said. */ renamedSaid: StateFamily<boolean> };
   }
 }

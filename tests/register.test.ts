@@ -1,34 +1,33 @@
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from 'node:fs';
+import { until } from './fakes/until.ts';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 import { register } from '../plugins/handoff-compaction/hooks/handoff-compaction.ts';
 import { autoUpdateIdle } from '../plugins/handoff-compaction/src/auto-update.ts';
-import { FORWARD_INPUT_SCHEMA, FORWARD_TOOL_DESCRIPTION, REWRITE_INPUT_SCHEMA } from '../plugins/handoff-compaction/src/frontier-schema.ts';
-import { REWRITE_TOOL_DESCRIPTION } from '../plugins/handoff-compaction/src/frontier-rewrite-text.ts';
+import { FORWARD_INPUT_SCHEMA, FORWARD_TOOL_DESCRIPTION } from '../plugins/handoff-compaction/src/frontier-schema.ts';
 import { LOOK_BACK_DESCRIPTION, LOOK_BACK_INPUT_SCHEMA } from '../plugins/handoff-compaction/src/look-back.ts';
 import { OPTION_ENV, renamedFromVar } from '../plugins/handoff-compaction/src/options.ts';
 import { INSTALL_PING_OFFLINE } from '../plugins/handoff-compaction/src/install-ping.ts';
 import { holdPending, nextTry, PENDING_BEFORE_CONFIG, REGISTER_BACKOFF_MAX_MS, REGISTER_BACKOFF_MS, REGISTER_TRIES, toolsToRegister } from '../plugins/handoff-compaction/src/register.ts';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
-const none = { handoff_compaction: false, look_back: false, frontier_rewrite: false };
-const nothing = { handoff_compaction: 0, look_back: 0, frontier_rewrite: 0 };
+const none = { handoff_compaction: false, look_back: false };
+const nothing = { handoff_compaction: 0, look_back: 0 };
 
 describe('toolsToRegister', () => {
-  const both = { handoff_compaction: true, look_back: true, frontier_rewrite: false };
+  const both = { handoff_compaction: true, look_back: true };
   it('names each enabled tool that is not registered yet and whose next try is due, at the boundary and either side', () => {
     expect(toolsToRegister(both, none, nothing, 0)).toEqual(['handoff_compaction', 'look_back']);
     expect(toolsToRegister({ ...none, look_back: true }, none, nothing, 0)).toEqual(['look_back']);
-    const due = { handoff_compaction: 5_000, look_back: 0, frontier_rewrite: 0 };
+    const due = { handoff_compaction: 5_000, look_back: 0 };
     expect([4_999, 5_000, 5_001].map((now) => toolsToRegister(both, none, due, now))).toEqual([['look_back'], ['handoff_compaction', 'look_back'], ['handoff_compaction', 'look_back']]);
   });
 
   it('leaves out a registered tool and a disabled one', () => {
-    expect(toolsToRegister(both, { handoff_compaction: true, look_back: false, frontier_rewrite: false }, nothing, 0)).toEqual(['look_back']);
-    expect(toolsToRegister({ ...both, frontier_rewrite: true }, none, nothing, 0)).toEqual(['handoff_compaction', 'look_back', 'frontier_rewrite']);
+    expect(toolsToRegister(both, { handoff_compaction: true, look_back: false }, nothing, 0)).toEqual(['look_back']);
     expect(toolsToRegister(none, none, nothing, 0)).toEqual([]);
   });
 });
@@ -68,9 +67,11 @@ describe('the plugin as loaded', () => {
   });
 
   // A minimal `$`: tools register under the plugin's server name; processes really run, so look_back's shell protocol is exercised.
-  function load(env: Record<string, string> = {}) {
-    const home = mkdtempSync(join(tmpdir(), 'fc-register-'));
-    dirs.push(home);
+  function load(env: Record<string, string> = {}, kept: { home?: string; state?: Map<string, unknown>; read?: (path: string) => Promise<string> } = {}) {
+    const home = kept.home ?? mkdtempSync(join(tmpdir(), 'fc-register-'));
+    if (kept.home === undefined) dirs.push(home);
+    const state = kept.state ?? new Map<string, unknown>();
+    const read = kept.read ?? (async (path: string) => { try { return readFileSync(path, 'utf8'); } catch (error) { throw new Error(`$.fs.read(${path}) failed: ${(error as { code?: string }).code}`); } });
     const screen: string[] = [];
     const registered: { name: string; description: string; inputSchema: unknown; isDeferred?: boolean }[] = [];
     const hooks = new Map<string, (...args: any[]) => any>();
@@ -78,14 +79,15 @@ describe('the plugin as loaded', () => {
     const $ = {
       session: { id: async () => 'session-1', cwd: async () => home, usage: async () => ({ context: { tokens: 0, window: 200_000 } }) },
       env: { get: async (name: string) => vars[name] },
-      fs: {},
+      fs: { read },
+      state: { get: async (ref: { key: string; id?: string }) => ({ value: state.get(`${ref.key}/${ref.id}`) }), set: async (ref: { key: string; id?: string }, value: unknown) => (state.set(`${ref.key}/${ref.id}`, value), { isSet: true, version: 1 }) },
       process: {
         run: async (argv: string[], init?: { stdin?: string; cwd?: string }) => {
           const out = spawnSync(argv[0]!, argv.slice(1), { input: init?.stdin, cwd: init?.cwd, encoding: 'utf8' });
           return { exitCode: out.status ?? -1, stdout: out.stdout, stderr: out.stderr };
         },
       },
-      clock: { now: async () => Date.now(), after: (ms: number, fn: () => void) => { const t = setTimeout(fn, ms); return { cancel: () => clearTimeout(t) }; } },
+      clock: { now: async () => Date.now(), after: () => ({ cancel: () => undefined }) },
       ui: { log: (text: string) => void screen.push(text) },
       agent: { list: async () => [] },
       tool: { register: async (spec: { name: string; description: string; inputSchema: unknown; isDeferred?: boolean }) => (registered.push(spec), { tool: `mcp__handoff-compaction__${spec.name}` }) },
@@ -99,8 +101,7 @@ describe('the plugin as loaded', () => {
   it('registers look_back and handoff_compaction at session.start, the forward tool in the prompt rather than behind ToolSearch (R5)', async () => {
     const { registered, dispatch } = load();
     await dispatch('session.start', { reason: 'startup' });
-    expect(registered.map((spec) => spec.name).sort()).toEqual(['frontier_rewrite', 'handoff_compaction', 'look_back']);
-    expect(registered.find((spec) => spec.name === 'frontier_rewrite')).toMatchObject({ description: REWRITE_TOOL_DESCRIPTION, inputSchema: REWRITE_INPUT_SCHEMA, isDeferred: false });
+    expect(registered.map((spec) => spec.name).sort()).toEqual(['handoff_compaction', 'look_back']);
     expect(registered.find((spec) => spec.name === 'handoff_compaction')).toMatchObject({ description: FORWARD_TOOL_DESCRIPTION, inputSchema: FORWARD_INPUT_SCHEMA, isDeferred: false });
     expect(registered.find((spec) => spec.name === 'look_back')).toMatchObject({ isDeferred: false }); // its schema loads with the prompt, so a woken party can call it at once
     expect(registered.find((spec) => spec.name === 'look_back')).toMatchObject({ description: LOOK_BACK_DESCRIPTION, inputSchema: LOOK_BACK_INPUT_SCHEMA });
@@ -110,10 +111,10 @@ describe('the plugin as loaded', () => {
     const { registered, dispatch } = load();
     await dispatch('session.start', { reason: 'startup' });
     await dispatch('session.start', { reason: 'startup' });
-    expect(registered).toHaveLength(3);
+    expect(registered).toHaveLength(2);
     const off = load({ HANDOFF_COMPACTION_FRONTIER_MAX_TOKENS: '0' });
     await off.dispatch('session.start', { reason: 'startup' });
-    expect(off.registered.map((spec) => spec.name)).toEqual(['handoff_compaction', 'look_back']); // the over-sized flow off: frontier_rewrite never registered
+    expect(off.registered.map((spec) => spec.name)).toEqual(['handoff_compaction', 'look_back']); // the two tools, whatever the over-sized limit
   });
 
   it('answers mcp__handoff-compaction__look_back from the transcript before the latest compaction (R5)', async () => {
@@ -151,13 +152,31 @@ describe('the plugin as loaded', () => {
     expect(rows.map((row) => row.event)).toEqual(expect.arrayContaining(['start', 'tool-registered']));
   });
 
-  it('honours a variable under its forward-compaction name and tells the user on the screen to rename it', async () => {
-    const { home, screen, dispatch } = load({ FORWARD_COMPACTION_MAIN_CEILING: '50%' });
-    await dispatch('session.start', { reason: 'startup' });
-    await dispatch('session.end', { reason: 'other' });
-    const rows = readFileSync(join(home, '.local/state/handoff-compaction/logs/decisions/session-1.jsonl'), 'utf8').trim().split('\n').map((row) => JSON.parse(row));
-    expect(rows.find((row) => row.event === 'start')?.main.ceiling).toEqual({ percent: 50 });
-    expect(screen).toContain("FORWARD_COMPACTION_MAIN_CEILING is forward-compaction's name for HANDOFF_COMPACTION_MAIN_CEILING: the plugin was renamed handoff-compaction; the value is used, but rename the variable to HANDOFF_COMPACTION_MAIN_CEILING where you set it (settings.json env, or pfm.config.json claude.env, then pfm install)");
+  const OLD = 'FORWARD_COMPACTION_MAIN_CEILING', NEW = 'HANDOFF_COMPACTION_MAIN_CEILING';
+  const rename = `handoff-compaction: ${OLD} is forward-compaction's name for ${NEW}: the plugin was renamed handoff-compaction; the value is used, but rename the variable to ${NEW} where you set it (settings.json env, or pfm.config.json claude.env, then pfm install)`;
+  const reopen = `handoff-compaction: ${OLD} is forward-compaction's name for ${NEW}; the value is used. The user settings.json no longer sets it: reopening this chat clears this, unless a shell or a project or managed setting still does`;
+  it.each<[string, string | undefined, string | undefined, 'warnings' | 'info', string]>([
+    ['the settings still set the old name', JSON.stringify({ env: { [OLD]: '50%' } }), undefined, 'warnings', rename],
+    ['the settings set the new one', JSON.stringify({ env: { [NEW]: '50%' } }), undefined, 'info', reopen],
+    ['there is no settings file', undefined, undefined, 'info', reopen],
+    ['the settings file does not parse', '{broken', undefined, 'warnings', rename],
+    ['the settings file cannot be read', undefined, 'EACCES', 'warnings', rename],
+  ])('honours a variable under its forward-compaction name and says so once a session: %s', async (_name, settings, unreadable, file, line) => {
+    const state = new Map<string, unknown>(), read = unreadable === undefined ? undefined : async (path: string) => { throw new Error(`$.fs.read(${path}) failed: ${path.endsWith('/settings.json') ? unreadable : 'ENOENT'}`); };
+    const first = load({ [OLD]: '50%' }, { state, read });
+    if (settings !== undefined) (mkdirSync(join(first.home, '.claude'), { recursive: true }), writeFileSync(join(first.home, '.claude', 'settings.json'), settings));
+    await first.dispatch('session.start', { reason: 'startup' });
+    await first.dispatch('session.end', { reason: 'other' });
+    const reloaded = load({ [OLD]: '50%' }, { home: first.home, state, read });
+    await reloaded.dispatch('session.start', { reason: 'startup' });
+    await reloaded.dispatch('session.end', { reason: 'other' });
+    const logs = join(first.home, '.local/state/handoff-compaction/logs');
+    const rows = (name: string): Record<string, any>[] => (existsSync(join(logs, name)) ? readFileSync(join(logs, name), 'utf8').trim().split('\n').map((row) => JSON.parse(row)) : []);
+    const said = (): string[][] => ['errors', 'warnings', 'info'].flatMap((level) => rows(`${level}.jsonl`).filter((row) => row.event === 'option-renamed').map((row) => [level, row.msg]));
+    await until(() => said().length > 0);
+    expect(said()).toEqual([[file, line.replace('handoff-compaction: ', '')]]);
+    expect(rows('decisions/session-1.jsonl').find((row) => row.event === 'start')?.main.ceiling).toEqual({ percent: 50 });
+    expect([...first.screen, ...reloaded.screen].filter((shown) => shown.includes(OLD))).toEqual(file === 'warnings' ? [line.replace('handoff-compaction: ', '')] : []);
   });
 
   it('names an invalid option on the screen, without the plugin name Claude Code already prints', async () => {

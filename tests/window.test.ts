@@ -1,5 +1,4 @@
 import { describe, expect, it } from 'vitest';
-import { START_END } from '../plugins/handoff-compaction/src/kept.ts';
 import { afterEstimate, ESTIMATE_RATIO, askPointOf, ceilingTokens, charsPerToken, ignoredBy, ignoredMarks, partyMarks, RATIO_MIN_GROWTH, RATIO_RANGE, startWarnings, apiChars } from '../plugins/handoff-compaction/src/window.ts';
 
 describe('askPointOf: the ask point from $.session.usage', () => {
@@ -88,16 +87,17 @@ describe("afterEstimate: a wake's first reading, estimated at its install", () =
   const ROWS = [row('system_prompt', 1_000), row('system_tools', 2_000), row('mcp_tools', 3_000), row('memory_files', 4_000), row('skills', 5_000), row('custom_agents', 600), row('mcp_instructions', 700), row('messages', 9_000), row('mcp_tools_deferred', 8_000, 'deferred'), row('autocompact_buffer', 33_000, 'buffer'), row('free_space', 50_000, 'free')];
   const user = (text: string) => ({ role: 'user' as const, text, toolUses: [] });
   const WAKE = [user('f'.repeat(3_500)), { role: 'assistant' as const, text: 'a'.repeat(1_000), toolUses: [{ tool_use_id: 't1', tool: 'Read', input: { p: 'x'.repeat(1_492) } }] }, { role: 'user' as const, text: '', toolUses: [], toolResults: [{ tool_use_id: 't1', text: 'r'.repeat(1_000) }] }]; // 7,000 characters
-  const START = [user('B'.repeat(700)), { role: 'assistant' as const, text: START_END, toolUses: [] }];
   it.each<[string, Parameters<typeof afterEstimate>[0], number | undefined]>([
     ["main mid-turn: the system prompt, tools and memory files, and the wake's characters at its ratio", { party: 'main', turnStart: false, breakdown: { categories: ROWS }, messages: WAKE, ratio: 3.5 }, 12_000],
     ["main at a turn's start: every used row but its messages, all the session's first request sent being sent again, never its first reading (a resumed conversation's)", { party: 'main', turnStart: true, first: 140_000, breakdown: { categories: ROWS }, messages: WAKE, ratio: 3.5 }, 18_300],
     ["main at a turn's start with no breakdown: unknown", { party: 'main', turnStart: true, first: 40_000, messages: WAKE, ratio: 3.5 }, undefined],
+    ["main never has a brief taken off", { party: 'main', turnStart: false, breakdown: { categories: ROWS }, brief: 700, messages: WAKE, ratio: 3.5 }, 12_000],
     ['a measured ratio converts the characters', { party: 'main', turnStart: false, breakdown: { categories: ROWS }, messages: WAKE, ratio: 2 }, 13_500],
     ['an unmeasured ratio converts at ESTIMATE_RATIO', { party: 'main', turnStart: false, breakdown: { categories: ROWS }, messages: WAKE }, 10_000 + Math.ceil(7_000 / ESTIMATE_RATIO)],
     ['main with no breakdown rows: unknown', { party: 'main', turnStart: false, breakdown: { autoCompactThreshold: 63_000 }, messages: WAKE, ratio: 3.5 }, undefined],
     ['main with no breakdown: unknown', { party: 'main', turnStart: false, messages: WAKE, ratio: 3.5 }, undefined],
-    ["a sub-agent: its first reading, its kept start not counted again", { party: 'subagent', turnStart: false, first: 30_000, messages: [...START, ...WAKE], ratio: 3.5 }, 32_000],
+    ["a sub-agent: its first reading less the brief it held, and the whole wake", { party: 'subagent', turnStart: false, first: 30_000, brief: 700, messages: WAKE, ratio: 3.5 }, 31_800],
+    ["a sub-agent whose brief was never recorded: its first reading whole", { party: 'subagent', turnStart: false, first: 30_000, messages: WAKE, ratio: 3.5 }, 32_000],
     ['a sub-agent with no reading yet: unknown', { party: 'subagent', turnStart: false, messages: WAKE, ratio: 3.5 }, undefined],
   ])('%s', (_name, given, want) => {
     expect(afterEstimate(given)).toBe(want);
@@ -163,6 +163,19 @@ describe('startWarnings: what session.start names once, from the API numbers', (
       ['ceiling-below-ask', "handoff-compaction: the main ceiling 50k is below Claude Code's ask point 63k; a main with no frontier is compacted at its first ask, past its ceiling."],
       ['ceiling-below-ask:subagent', "handoff-compaction: the sub-agent ceiling 40k is below Claude Code's ask point 63k; a sub-agent with no frontier is compacted at its first ask, past its ceiling."],
     ]);
+  });
+
+  const fixedRows = (fixed: number) => [{ id: 'system_prompt', kind: 'used', tokens: 30_000 }, { id: 'system_tools', kind: 'used', tokens: fixed - 50_000 }, { id: 'skills', kind: 'used', tokens: 20_000 }, { id: 'messages', kind: 'used', tokens: 9_000 }, { id: 'autocompact_buffer', kind: 'buffer', tokens: 33_000 }, { id: 'free_space', kind: 'free', tokens: 50_000 }];
+  const floorLine = (fixed: string, point: string) => `handoff-compaction: main's fixed context is ${fixed} (its system prompt, tools, memory files and listings), at or above ${point}, where main is compacted with no frontier: no compaction goes below it, so main is compacted again and again. Load fewer tools, skills and MCP servers (a gateway without tool search is sent every tool whole), or raise main's ceiling.`;
+  it.each<[string, number, Partial<typeof main>, number, string | undefined]>([
+    ['at a 120k ceiling', 120_000, { maxContext: 200_000, ceiling: 120_000 }, 120_000, floorLine('120k', '120k')],
+    ['one token under a 120k ceiling', 119_999, { maxContext: 200_000, ceiling: 120_000 }, 120_000, undefined],
+    ['at an ask point above the ceiling', 63_000, { ceiling: 60_000 }, 63_000, floorLine('63k', '63k')],
+    ['between the ceiling and the ask point above it', 62_999, { ceiling: 60_000 }, 63_000, undefined],
+    ["past Claude Code's 100k window on a 1M model, whose ceiling holds every ask to 600k", 111_000, {}, 600_000, undefined],
+  ])("names main's fixed context where no compaction gets below the point main is compacted at: %s", (_name, fixed, marks, point, want) => {
+    const warnings = startWarnings({ rawMaxTokens: 100_000, autocompactSource: 'env', autoCompactThreshold: 63_000, categories: fixedRows(fixed) }, { tokens: 63_000, source: 'autoCompactThreshold' }, { ...main, ...marks }, sub);
+    expect(warnings.filter((w) => w.key !== 'ceiling-below-ask')).toEqual(want === undefined ? [] : [{ key: 'floor-above-compact', line: want, row: { event: 'floor-above-compact', key: 'floor-above-compact', fixed, compactPoint: point } }]);
   });
 
   it("names nothing it cannot read: no breakdown, no ask point, or main's marks not known", () => {

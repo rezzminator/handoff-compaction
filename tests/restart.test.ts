@@ -39,7 +39,7 @@ describe("the party's values written at a hook's end", () => {
     const keep = (ready: boolean) => restartKeep(fs, { ready: () => ready, parties, ledger: newLedger(), sent: new Set(), session: {}, installedSince: new Set(), rowKey: (row) => row });
     expect([await keep(false), fs.files[`${R}/${STATE_FILE}`]]).toEqual([[], before]);
     expect(await keep(true)).toEqual([]);
-    expect(JSON.parse(fs.files[`${R}/${STATE_FILE}`]!).kept).toEqual({ party: { lasting: { label: 'agent:a1', nudgeLevel: 0, nudges: 0, finishTold: false, absorbNext: false, installs: 0 }, live: { answeredSinceSkip: true, requests: 0 } } });
+    expect(JSON.parse(fs.files[`${R}/${STATE_FILE}`]!).kept).toEqual({ party: { lasting: { label: 'agent:a1', nudges: 0, absorbNext: false, installs: 0 }, live: { answeredSinceSkip: true, requests: 0 } } });
   });
 });
 

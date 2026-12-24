@@ -1,3 +1,4 @@
+import { absent } from './disk';
 import { pluginLogDir } from './plugin-log';
 
 /** A context size: a token count, or a percentage of the party's max context. */
@@ -44,11 +45,11 @@ export const DEFAULT_IGNORE_MODELS: readonly string[] = ['haiku'];
 export const DEFAULT_IGNORE_CEILING: Size = { tokens: 250_000 };
 /** Skills and commands pinned in every wake by name, as frontmatter's handoff-compaction-keep pins one by its file: none. */
 export const DEFAULT_KEEP_SKILLS: readonly string[] = [];
-/** Agent types whose `handoff_compaction` call compacts at any size: none, every sub-agent's call is judged by its notice point. */
+/** Agent types whose `handoff_compaction` call compacts at any size: none, every sub-agent's call is judged by where its nudges start. */
 export const DEFAULT_SUBAGENT_CALL_COMPACTS: readonly string[] = [];
-/** The frontier's size, in characters of every live item, the goals and next, past which the result of a call whose lists hold no item asks for a shorter goals and next (lists.ts `sizeLines`): 1.5 times the 8,000 a whole-rewrite frontier stayed near, a design budget to tune, never a measured size. */
+/** The frontier's size, in characters of every live item, place and next, past which the result of a call whose lists hold no item asks for a shorter goals and next (lists.ts `sizeLines`): 1.5 times the 8,000 a whole-rewrite frontier stayed near, a design budget to tune, never a measured size. */
 export const DEFAULT_FRONTIER_WARN_CHARS = 12_000;
-/** The frontier's size in tokens past which the wake and the notices ask for a whole rewrite through frontier_rewrite (frontier-rewrite.ts `oversized`): a design budget to tune, never a measured size; 0 turns the flow off. */
+/** The frontier's size in tokens past which the wake and the notices ask for a whole rewrite, a `rewrite: true` call (frontier-rewrite.ts `oversized`): a design budget to tune, never a measured size; 0 turns the flow off. */
 export const DEFAULT_FRONTIER_MAX_TOKENS = 25_000;
 /** The debug log (`debug.jsonl`): a row at every step. */
 export const DEFAULT_DEBUG = true;
@@ -153,7 +154,7 @@ export type ResolvedOptions = {
   subagentCallCompacts: string[];
   /** The frontier's size in characters past which a call's result warns (lists.ts `sizeLines`). */
   frontierWarnChars: number;
-  /** The frontier's size in tokens past which it is over-sized and the model is told to rewrite it whole with frontier_rewrite (frontier-rewrite.ts `oversized`); 0 turns that flow off. */
+  /** The frontier's size in tokens past which it is over-sized and the model is told to rewrite it whole with a `rewrite: true` call (frontier-rewrite.ts `oversized`); 0 turns that flow off. */
   frontierMaxTokens: number;
   debug: boolean;
   /** HANDOFF_COMPACTION_MAIN_FORK: a /compact the user types in an idle main chat gets a frontier written by a fork. */
@@ -177,9 +178,44 @@ export function renamedFromVar(name: string): string {
   return name.replace(/^HANDOFF_COMPACTION_/, 'FORWARD_COMPACTION_');
 }
 
+/** What is said of a value read under `old`, its former name: rename it, or (`stale`: the settings no longer set it) reopen the chat. */
+function renamedLine(old: string, stale: boolean): string {
+  const name = old.replace(/^FORWARD_COMPACTION_/, 'HANDOFF_COMPACTION_'), said = `handoff-compaction: ${old} is forward-compaction's name for ${name}`;
+  if (stale) return `${said}; the value is used. The user settings.json no longer sets it: reopening this chat clears this, unless a shell or a project or managed setting still does`;
+  return `${said}: the plugin was renamed handoff-compaction; the value is used, but rename the variable to ${name} where you set it (settings.json env, or pfm.config.json claude.env, then pfm install)`;
+}
+
+/** Which of `names` the `env` of this `settings.json` text still sets. Throws for a text that is no JSON. */
+function namesSet(settings: string, names: readonly string[]): string[] {
+  const env = (JSON.parse(settings) as { env?: Record<string, unknown> } | null)?.env ?? {};
+  return names.filter((name) => Object.hasOwn(env, name));
+}
+
+/** What `sayRenamedOnce` reaches: `said` marks and answers whether this session already said it; `settings` is the seat's `settings.json`, undefined with no config directory. */
+export type RenamedSeam = { said: () => Promise<boolean>; settings: () => Promise<string | undefined>; failed: (key: string, error: unknown) => void; say: (line: string, stale: boolean) => void };
+
+/** Variables read under their former names, said once a session: stale (info) only when the settings no longer set the name; settings that cannot be read warn. */
+export async function sayRenamedOnce(names: readonly string[], seam: RenamedSeam): Promise<void> {
+  if (names.length === 0) return;
+  try {
+    if (await seam.said()) return;
+  } catch (error) {
+    seam.failed('renamed-said-unkept', error); // said again after a reload: better than not at all
+  }
+  let set = names;
+  try {
+    const text = await seam.settings();
+    if (text !== undefined) set = namesSet(text, names);
+  } catch (error) {
+    if (absent(error)) set = [];
+    else seam.failed('settings-unreadable', error);
+  }
+  for (const name of names) seam.say(renamedLine(name, !set.includes(name)), !set.includes(name));
+}
+
 /**
  * One option variable, read through the adapter's own getter into `env`: its value when set, and for a read that failed the line naming it, the option then at its default.
- * Unset, the old name's getter (`getRenamedFrom`, reading `renamedFromVar(name)`) supplies it, honoured, and `env.renamed` gets the line telling the user to rename it.
+ * Unset, the old name's getter (`getRenamedFrom`, reading `renamedFromVar(name)`) supplies it, honoured, and `env.renamed` gets the old name, which `sayRenamedOnce` says.
  */
 export async function readOptionVarInto(env: { vars: Record<string, string>; readErrors: string[]; renamed?: string[] }, name: string, get: () => Promise<string | undefined>, getRenamedFrom?: () => Promise<string | undefined>): Promise<void> {
   let reading = name;
@@ -188,7 +224,7 @@ export async function readOptionVarInto(env: { vars: Record<string, string>; rea
     if (value === undefined && getRenamedFrom !== undefined) {
       reading = renamedFromVar(name);
       value = await getRenamedFrom();
-      if (value !== undefined) (env.renamed ??= []).push(`handoff-compaction: ${reading} is forward-compaction's name for ${name}: the plugin was renamed handoff-compaction; the value is used, but rename the variable to ${name} where you set it (settings.json env, or pfm.config.json claude.env, then pfm install)`);
+      if (value !== undefined) (env.renamed ??= []).push(reading);
     }
     if (value !== undefined) env.vars[name] = value;
   } catch (error) {
