@@ -38,6 +38,8 @@ export type DecideInput = {
   tokens?: number;
   /** The context at which a party with no frontier gets a mechanical wake. Left out, it is never reached. */
   ceiling?: number;
+  /** Main's compaction point (nudge.ts `compactionPoint`), its ceiling or a point past it: between the two an ask is held, as a compaction would free next to nothing. Left out, the ceiling. */
+  point?: number;
   /** `parties.reactive`: the ask follows a skip with no completed request, so Claude Code found the request too long (D8). */
   reactive?: boolean;
   /** `HANDOFF_COMPACTION_CEILING_NATIVE`: at the ceiling, Claude Code's own summary runs. */
@@ -58,7 +60,7 @@ export type DecideInput = {
 export type Action =
   | { action: 'next'; decision: 'native' | 'pass' | 'foreign'; why: 'manual' | 'plugin' | 'foreign' | 'ceiling' | 'reactive'; dropStored?: true }
   | { action: 'fork'; decision: 'fork'; why: 'manual' }
-  | { action: 'skip'; decision: 'skip'; why: 'precompute' | 'waiting' | 'no-reading' | 'ignored-model' | 'unfinished'; reason: string }
+  | { action: 'skip'; decision: 'skip'; why: 'precompute' | 'waiting' | 'floor' | 'no-reading' | 'ignored-model' | 'unfinished'; reason: string }
   | { action: 'install'; decision: 'install'; why: 'stored' }
   | { action: 'mechanical'; decision: 'mechanical'; why: 'ceiling' | 'reactive' | 'fork-failed' };
 
@@ -68,14 +70,15 @@ export type Action =
  * a fork brings the stored frontier up to date and it installs; a precompute is skipped; a frontier stored for main installs at a plugin request
  * (the turn-end door) and for any party at an automatic ask. With nothing stored an automatic ask is held until
  * the ceiling, or at once when it follows a held ask unanswered (the request was too long), and then the party
- * gets a mechanical wake, or Claude Code's own summary when the ceiling is native. A foreign party (the engine's own
+ * gets a mechanical wake, or Claude Code's own summary when the ceiling is native. Main past its ceiling but under its
+ * compaction point (`point`) is held as `floor`, an ignored model's too: for main, "the ceiling" of the wakes above is the higher of the two. A foreign party (the engine's own
  * fork) is never ours: its automatic ask passes. A party whose model is on the ignore list with nothing stored has its ask
  * held as `ignored-model` until the ceiling, where (or at a reactive ask) Claude Code's own summary runs, never the mechanical wake; a frontier stored before its model was switched onto the list still installs like any other's (its own handoff_compaction call is declined at the tool-call door, `ignoredCall`). An automatic ask from any other party with no reading and nothing stored is
  * held as `no-reading`: the next reading decides. A stored call that waits (`callWaits`) has one automatic
  * ask held as `unfinished`, so the party's next request can send the rest; an ask that reports the request too long
  * installs it at once. A call with `reply` holds nothing: it installs at the ask before the request its reply answers (`replyStep`).
  */
-export function decide({ trigger, party, stored = false, waits = false, tokens, ceiling = Number.POSITIVE_INFINITY, reactive = false, ceilingNative = false, label = 'main', ignored = false, windowUnknown = false, mainFork = false, idle = false }: DecideInput): Action {
+export function decide({ trigger, party, stored = false, waits = false, tokens, ceiling = Number.POSITIVE_INFINITY, point = ceiling, reactive = false, ceilingNative = false, label = 'main', ignored = false, windowUnknown = false, mainFork = false, idle = false }: DecideInput): Action {
   if (trigger === 'manual' && mainFork && idle && party === 'main' && !ignored) return { action: 'fork', decision: 'fork', why: 'manual' };
   if (trigger === 'manual') return { action: 'next', decision: 'native', why: 'manual', dropStored: true };
   if (trigger === 'precompute') return { action: 'skip', decision: 'skip', why: 'precompute', reason: 'handoff-compaction: precompute is never used' };
@@ -86,12 +89,13 @@ export function decide({ trigger, party, stored = false, waits = false, tokens, 
   if (party === 'foreign') return { action: 'next', decision: 'foreign', why: 'foreign' };
   if (stored && waits && !reactive) return { action: 'skip', decision: 'skip', why: 'unfinished', reason: `handoff-compaction: holding Claude Code's compaction for ${label} for one request: its handoff_compaction call arrived broken or without its goals or next, and its next request can send the rest` };
   if (stored) return { action: 'install', decision: 'install', why: 'stored' };
-  const atCeiling = !windowUnknown && tokens !== undefined && tokens >= ceiling;
+  const atCeiling = !windowUnknown && tokens !== undefined && tokens >= Math.max(ceiling, point);
   if (atCeiling || reactive) {
     const why = atCeiling ? 'ceiling' : 'reactive';
     if (ceilingNative || ignored) return { action: 'next', decision: 'native', why };
     return { action: 'mechanical', decision: 'mechanical', why };
   }
+  if (!windowUnknown && tokens !== undefined && tokens >= ceiling) return { action: 'skip', decision: 'skip', why: 'floor', reason: `handoff-compaction: holding Claude Code's compaction for ${label} past its ceiling: compacted now it would wake at about the size it has, so it is held until it has grown its nudge room past its size after its last compaction, or its request is too long` };
   if (ignored) return { action: 'skip', decision: 'skip', why: 'ignored-model', reason: `handoff-compaction: holding Claude Code's compaction for ${label}: its model is on the ignore list, so Claude Code's own summary compacts it at its ceiling` };
   if (tokens === undefined) return { action: 'skip', decision: 'skip', why: 'no-reading', reason: `handoff-compaction: holding Claude Code's compaction for ${label}: it has no reading yet, and its next reading decides` };
   return { action: 'skip', decision: 'skip', why: 'waiting', reason: `handoff-compaction: holding Claude Code's compaction for ${label} until its frontier is stored or the ceiling is reached` };

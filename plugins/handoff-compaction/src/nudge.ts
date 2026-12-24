@@ -147,6 +147,25 @@ export function compactsFrom({ held, wokeAt }: Pick<PartyState, 'held' | 'wokeAt
   return finish === undefined ? nudge : Math.min(nudge, Math.max(finish, floor === undefined ? 0 : floor + every));
 }
 
+/** The size main's last compaction left, a wake's or Claude Code's own summary's, else its floor; undefined before a reading measures it. */
+export const compactedSize = ({ held, compactedAt }: Pick<PartyState, 'held' | 'compactedAt'>): number | undefined => (compactedAt === undefined ? held?.floor : compactedAt === 'next' ? undefined : compactedAt);
+
+/** The most of its ceiling main's nudge start counts for as room past its last compaction: the default start's share of the default ceiling (15% of 60%), so a ceiling set low on a large window, under a start sized by that window, still holds. */
+const ROOM_OF_CEILING = 1 / 4;
+
+/**
+ * The context at which main with no frontier is compacted: its ceiling, or its room (a set working room, else as much as
+ * its nudge start, held to ROOM_OF_CEILING) past the size its last compaction left when that is higher, so each
+ * compaction frees at least that room and a chat whose fixed context reaches the ceiling is not compacted at every ask.
+ * Never past its `window`: a context that fills it fits no further request, so holding the ask would only fail one.
+ */
+export function compactionPoint(party: Pick<PartyState, 'held' | 'compactedAt'>, marks: NoticeMarks, window = Number.POSITIVE_INFINITY): number {
+  const size = compactedSize(party);
+  return size === undefined ? marks.ceiling : Math.max(marks.ceiling, Math.min(size + compactionRoom(marks), window));
+}
+/** The growth past its last compaction `compactionPoint` gives main. */
+export const compactionRoom = (marks: Pick<NoticeMarks, 'room' | 'start' | 'ceiling'>): number => marks.room ?? Math.min(marks.start, Math.round(marks.ceiling * ROOM_OF_CEILING));
+
 /**
  * Whether a handoff_compaction call from the party compacts at its reading (`tokens`), by the marks its notices go
  * by (`Parties.compacts`). A party with no marks is sent no notice and is not judged; an ignored model's call never gets here (`ignoredCall`). A sub-agent spawned as one of `always` (`HANDOFF_COMPACTION_SUBAGENT_CALL_COMPACTS`: agent types

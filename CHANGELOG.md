@@ -2,6 +2,18 @@
 
 Every release of handoff-compaction, named sub-agent-compact before 1.0.0. Versions follow [semantic versioning](https://semver.org); each release is the `main` commit tagged `handoff-compaction--v<version>` (`forward-compaction--v<version>` through 2.14.0, `sub-agent-compact--v<version>` before 1.0.0), with a GitHub release carrying the section below.
 
+## [Unreleased]
+
+### Changed
+
+- **A main chat held past its ceiling says why, once after each compaction.** The line names the size it woke at, until when it is held and the largest part of its fixed context (`floor-held` in `warnings.jsonl`, and on screen). A main chat's last notice before the plugin compacts, and the wake's own lines, name the point it is compacted at, which can now lie past its ceiling.
+
+### Fixed
+
+- **A main chat whose fixed context sits at or near its ceiling is no longer compacted again at every ask.** With many tools sent whole or large memory files, each compaction woke the chat at its ceiling again and the next ask compacted it once more, without end (#43). With no handoff stored it is now compacted at its ceiling or its nudge room past the size its last compaction left, whichever is higher (the room: 15% of its window, never more than a quarter of the ceiling; a `HANDOFF_COMPACTION_MAIN_NUDGE_ROOM` you set counts whole); between the two its asks are held, and a request that no longer fits is compacted at once, as before. A chat resumed large with its plugin state lost counts its first reading as that size, so its first compaction comes one room later. The same holds where Claude Code's own summary runs at the ceiling instead (under `HANDOFF_COMPACTION_CEILING_NATIVE`, or for an ignored model).
+- **On a Claude Code without `$.fs.rename` and `$.fs.remove` every handoff and state save reaches the disk.** Each save went through a temporary file renamed over the old one; with neither call there, every save failed and was held in memory only, one error row a write (#44). The files are then written in place, each JSON and JSON Lines file (recorded facts, history) with a whole copy beside it that is read back when a write was cut short (text files have none), and one warning at the start names the missing calls and asks for an update.
+- **A save cut because you pressed Escape or sent a message no longer shows an error.** The save after a hook (`writing facts/0002.jsonl failed: … aborted`) is now logged quietly as `hook-aborted`, as the frontier's own save already was, and is written again at the next hook.
+
 ## [5.0.0] — 2026-12-24
 
 ### Changed

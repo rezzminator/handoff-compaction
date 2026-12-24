@@ -166,11 +166,11 @@ describe('startWarnings: what session.start names once, from the API numbers', (
   });
 
   const fixedRows = (fixed: number) => [{ id: 'system_prompt', kind: 'used', tokens: 30_000 }, { id: 'system_tools', kind: 'used', tokens: fixed - 50_000 }, { id: 'skills', kind: 'used', tokens: 20_000 }, { id: 'messages', kind: 'used', tokens: 9_000 }, { id: 'autocompact_buffer', kind: 'buffer', tokens: 33_000 }, { id: 'free_space', kind: 'free', tokens: 50_000 }];
-  const floorLine = (fixed: string, point: string) => `handoff-compaction: main's fixed context is ${fixed} (its system prompt, tools, memory files and listings), at or above ${point}, where main is compacted with no frontier: no compaction goes below it, so main is compacted again and again. Load fewer tools, skills and MCP servers (a gateway without tool search is sent every tool whole), or raise main's ceiling.`;
+  const floorLine = (fixed: string, point: string, room: string) => `handoff-compaction: main's fixed context is ${fixed} (its system prompt, tools, memory files and listings), at or above ${point}, where main with no frontier is compacted: no compaction goes below it, so after each compaction main is held until it has grown ${room} past the size it woke at. Load fewer tools, skills and MCP servers (a gateway without tool search is sent every tool whole).`;
   it.each<[string, number, Partial<typeof main>, number, string | undefined]>([
-    ['at a 120k ceiling', 120_000, { maxContext: 200_000, ceiling: 120_000 }, 120_000, floorLine('120k', '120k')],
+    ['at a 120k ceiling', 120_000, { maxContext: 200_000, ceiling: 120_000 }, 120_000, floorLine('120k', '120k', '30k')],
     ['one token under a 120k ceiling', 119_999, { maxContext: 200_000, ceiling: 120_000 }, 120_000, undefined],
-    ['at an ask point above the ceiling', 63_000, { ceiling: 60_000 }, 63_000, floorLine('63k', '63k')],
+    ['at an ask point above the ceiling', 63_000, { ceiling: 60_000 }, 63_000, floorLine('63k', '63k', '15k')],
     ['between the ceiling and the ask point above it', 62_999, { ceiling: 60_000 }, 63_000, undefined],
     ["past Claude Code's 100k window on a 1M model, whose ceiling holds every ask to 600k", 111_000, {}, 600_000, undefined],
   ])("names main's fixed context where no compaction gets below the point main is compacted at: %s", (_name, fixed, marks, point, want) => {

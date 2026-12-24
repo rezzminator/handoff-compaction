@@ -102,6 +102,7 @@ describe('a session across a restart', () => {
     const first = await begin({ state, files });
     await first.dispatch('classic.Stop', { background_tasks: [{ id: 'b7', type: 'shell', status: 'running', description: 'Sleep', command: 'sleep 1800' }], session_crons: [] }, async () => ({}));
     const f = await begin({ state: kept(state), files, home: first.home }, reason);
+    await step(f, 40_000);
     await step(f, 125_000);
     expect((await ask(f)).messages[0].text).toContain(shells);
   });
@@ -178,6 +179,7 @@ describe('the skills across a restart', () => {
       await after.dispatch('skill.prompt', { skill: 'ponytail', text: 'NEW PONYTAIL', frontmatter: {} }, async () => ({ text: 'NEW PONYTAIL' }));
       return { result: 'loaded' };
     });
+    await step(after, 40_000);
     await step(after, 125_000);
     const facts = (await ask(after)).messages[0].text;
     expect(facts).toContain('## Skills in force, as loaded\n### ponytail (unknown source, pinned)\nNEW PONYTAIL\n### god-speed (unknown source, pinned)\nGOD SPEED BODY');
@@ -192,6 +194,7 @@ describe("the party's work, from its finished tool calls", () => {
     await f.dispatch('tool.call', { tool: 'Edit', tool_use_id: 'e1', file_path: '/w/edited.ts' }, async () => ({ result: {}, text: 'ok' }));
     await f.dispatch('tool.call', { tool: 'Write', tool_use_id: 'w1', file_path: '/w/denied.ts' }, async () => ({ deny: 'not allowed' }));
     await f.dispatch('tool.call', { tool: 'TodoWrite', tool_use_id: 't1', todos: [{ content: 'ship', status: 'in_progress' }] }, async () => ({ result: {}, text: 'ok' }));
+    await step(f, 40_000);
     await step(f, 125_000);
     const facts = (await ask(f)).messages[0].text;
     expect(facts).toContain('## Files touched, newest first (R read, E edited, W written)\nE /w/edited.ts\nR /w/read.ts');
@@ -236,6 +239,7 @@ describe("the user's answers to AskUserQuestion", () => {
     await read;
     await typePrompt(f, `typed 0. ${'w '.repeat(PROMPT_WORDS_KEPT)}`);
     await typePrompt(f, 'typed 1.');
+    await step(f, 40_000);
     await step(f, 125_000);
     const text = (await ask(f)).messages[0].text;
     expect(text).toContain("## The user's messages, oldest first (2 of 3 recorded, 1 of them answering your questions; the 1 oldest recorded are not carried: look_back finds them)");

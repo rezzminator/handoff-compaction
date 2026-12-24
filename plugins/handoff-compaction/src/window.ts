@@ -1,5 +1,5 @@
 import { tokensOf, type WakeMessage } from './kept';
-import { k } from './nudge';
+import { compactionRoom, k } from './nudge';
 import { sizeTokens, type PartySizes, type Size } from './options';
 
 /** `$.session.usage({ breakdown: 'summary' })`'s breakdown, the fields the ask point is read from. */
@@ -138,13 +138,16 @@ export function afterEstimate(given: { party: 'main' | 'subagent'; turnStart: bo
  */
 export const RECOMMENDED_COMPACT_WINDOW = 100_000;
 
+/** What a user does about a fixed context that is too large. */
+const LOAD_FEWER = 'Load fewer tools, skills and MCP servers (a gateway without tool search is sent every tool whole).';
+
 export type StartWarning = { key: string; line: string; row: Record<string, unknown> };
 
 /**
  * What session.start names once, from Claude Code's own numbers: a compaction window (`rawMaxTokens`) past
  * RECOMMENDED_COMPACT_WINDOW, which holds every frontier back to Claude Code's late ask, a party whose ceiling is below
  * its ask point, and main's fixed context at or above where main with no frontier is compacted (the higher of its ceiling
- * and its ask point), as every wake then starts past that point. Nothing it cannot read is named.
+ * and its ask point), as every wake then starts past that point and main is held from there (nudge.ts `compactionPoint`). Nothing it cannot read is named.
  */
 export function startWarnings(breakdown: UsageBreakdown | undefined, apiAsk: AskPoint | undefined, main: Marks | undefined, subagent: Marks): StartWarning[] {
   const out: StartWarning[] = [];
@@ -166,12 +169,33 @@ export function startWarnings(breakdown: UsageBreakdown | undefined, apiAsk: Ask
     });
   }
   const fixed = usedTokens(breakdown, FIXED), point = main === undefined ? undefined : Math.max(main.ceiling, main.askPoint);
-  if (fixed !== undefined && point !== undefined && fixed >= point) {
+  if (main !== undefined && fixed !== undefined && point !== undefined && fixed >= point) {
     out.push({
       key: 'floor-above-compact',
-      line: `handoff-compaction: main's fixed context is ${k(fixed)} (its system prompt, tools, memory files and listings), at or above ${k(point)}, where main is compacted with no frontier: no compaction goes below it, so main is compacted again and again. Load fewer tools, skills and MCP servers (a gateway without tool search is sent every tool whole), or raise main's ceiling.`,
+      line: `handoff-compaction: main's fixed context is ${k(fixed)} (its system prompt, tools, memory files and listings), at or above ${k(point)}, where main with no frontier is compacted: no compaction goes below it, so after each compaction main is held until it has grown ${k(compactionRoom(main))} past the size it woke at. ${LOAD_FEWER}`,
       row: { event: 'floor-above-compact', key: 'floor-above-compact', fixed, compactPoint: point },
     });
   }
   return out;
+}
+
+/** What a fixed breakdown row (`ContextCategoryId`) is to the user; an id not here is named as it is. */
+const ROW_NAMES: Readonly<Record<string, string>> = { system_prompt: 'its system prompt', system_tools: "Claude Code's own tools", mcp_tools: 'its MCP tools', mcp_instructions: "its MCP servers' instructions", custom_agents: 'its agent types', memory_files: 'its memory files', skills: 'its skill listing' };
+
+/**
+ * What the user is told when main is held past its ceiling (decide.ts `floor`), once after each compaction: until when
+ * (`point`, or its `window` when that comes first), the size its last compaction left (`woke`) or it began at, and the
+ * largest part of its fixed context, as Claude Code's breakdown measures it.
+ */
+export function floorHeld({ size, woke, ceiling, point, window, breakdown }: { size: number; woke: boolean; ceiling: number; point: number; window?: number; breakdown?: UsageBreakdown }): StartWarning {
+  const fixed = usedTokens(breakdown, FIXED), rows = (breakdown?.categories ?? []).filter((row) => row.kind === 'used' && FIXED(row.id ?? ''));
+  const largest = rows.reduce<(typeof rows)[number] | undefined>((most, row) => ((row.tokens ?? 0) > (most?.tokens ?? 0) ? row : most), undefined);
+  const until = window !== undefined && point >= window ? `a request no longer fits its ${k(window)} window` : `it reaches ${k(point)}`;
+  const cause = fixed === undefined || largest === undefined ? 'What no compaction removes (its system prompt, tools, memory files and listings), or what its wake carries, is that large.'
+    : `Its fixed context, which no compaction removes, is ${k(fixed)}, most of it ${ROW_NAMES[largest.id ?? ''] ?? largest.id} (${k(largest.tokens ?? 0)}).`;
+  return {
+    key: 'floor-held',
+    line: `handoff-compaction: main is held past its ceiling ${k(ceiling)} until ${until}: it was ${k(size)} ${woke ? 'after its last compaction' : 'at its start'}, and compacted now it would wake there again. ${cause} ${LOAD_FEWER}`,
+    row: { event: 'floor-held', party: 'main', size, ceiling, point, fixed: fixed ?? null, largest: largest?.id ?? null },
+  };
 }

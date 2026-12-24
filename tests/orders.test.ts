@@ -139,6 +139,7 @@ describe('the standing orders and the other lists, through the hooks and their f
     const f = await begin();
     await call(f, 'tu-a', { ...FIRST, orders: { add: [ORDER] } });
     expect(await ask(f, transcript('tu-a'), 'manual')).toEqual({ skip: 'native ran' });
+    await step(f, 40_000);
     await step(f, 125_000);
     const mech = await ask(f, transcript('tu-x'));
     expect(mech.messages[1].text).toMatch(/^\[handoff-compaction: no frontier written by the model\]/);
@@ -169,8 +170,9 @@ describe('the standing orders and the other lists, through the hooks and their f
 
   it('holds a change it could not write, names the frontier and the error without the folder, logs it, and writes it at the next call', async () => {
     let failing: string | undefined = 'EACCES: permission denied';
+    let keeping: string | undefined; // the save after a hook of what a restart brings back
     const files: Record<string, FileEntry> = {};
-    const f = await begin({ files, writeError: (path) => (path.includes('/frontier.json') ? failing : undefined) });
+    const f = await begin({ files, writeError: (path) => (path.includes('/frontier.json') ? failing : path.includes('/state.json') ? keeping : undefined) });
     const root = join(f.home, '.local/state/handoff-compaction', basename(f.home), 'session-1');
     expect((await call(f, 'tu-a', FIRST)).slice(4, 5)).toEqual(['Not saved to disk yet: your frontier (EACCES: permission denied); it is held and saved again at your next call.']);
     expect(Object.keys(files).filter((path) => path.includes('/frontier.json'))).toEqual([]);
@@ -183,6 +185,14 @@ describe('the standing orders and the other lists, through the hooks and their f
     expect((await call(f, 'tu-c', { next: 'merge round 3' })).slice(0, 2)).toEqual(['next replaced', 'Frontier: 43 characters in 3 items (goals 1, done 1, remaining 1)']);
     expect(JSON.parse(files[`${root}/frontier.json`]?.content ?? 'null').remaining).toEqual({ next_id: 2, items: [{ id: 1, text: 'round 2', added: ADDED }] });
     expect((await rows(f)).filter((row) => row.event === 'stored').map((row) => row.writeFailed ?? null)).toEqual([['frontier.json'], ['frontier.json'], null]);
+    const kept = () => JSON.parse(files[`${root}/state.json`]?.content ?? 'null').kept.party.lasting.stored.toolUseId, shown = f.texts();
+    keeping = '$.fs.rename: aborted';
+    await call(f, 'tu-d', { next: 'merge round 4' });
+    expect([f.texts(), kept()]).toEqual([shown, 'tu-c']);
+    expect((await rows(f)).filter((row) => row.event === 'hook-aborted' && row.where === 'keepRestart').map((row) => [row.file, row.error])).toEqual([['state.json', '$.fs.rename: aborted']]);
+    keeping = undefined;
+    await step(f, 40_000);
+    expect(kept()).toBe('tu-d');
   });
 
   it('applies two calls sent in one response one after the other, the second on the first', async () => {

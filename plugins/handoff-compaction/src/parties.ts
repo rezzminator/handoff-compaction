@@ -84,6 +84,10 @@ export type PartyState = {
   absorbNext: boolean;
   /** The party's floor after its last install (`Held.floor`): its next nudge waits until the context has grown by its room past it (nudge.ts `roomAbove`). */
   wokeAt?: number;
+  /** The party's first reading after its last compaction, a wake's or Claude Code's own summary's, `next` until that reading (nudge.ts `compactedSize`): the size the compaction left, before what the next request reads joins it, as it does in `wokeAt`. */
+  compactedAt?: number | 'next';
+  /** Since its last compaction the user was told main is held past its ceiling (window.ts `floorHeld`). */
+  floorSaid?: boolean;
   /** The reading the party's last nudge went out at, since its last install: the next one waits until the context has grown by `every` past it. */
   nudgedAt?: number;
   /** The nudges delivered since the last install: the count a nudge's wording goes by (nudge.ts `nudgeText`). */
@@ -125,13 +129,13 @@ const isObj = (v: unknown, check: (o: Record<string, unknown>) => boolean): bool
 /**
  * What a restart keeps of a party beyond its files, each field with the check a kept value passes before it is put back.
  * `lasting` is kept with the conversation (`$.state` `lasts: 'transcript'`), so a resume brings it back too: what the party
- * was told and when (its nudges, context size, wake floor), how it is described and judged, the frontier stored for the
+ * was told and when (its nudges, context size, wake floor, what it was told of being held), how it is described and judged, the frontier stored for the
  * next install, the landing still waiting for its measure, its ratio base. `live` holds for the session's processes alone:
  * the reading and its ask bookkeeping, which a resumed process measures again at its first request.
  */
 const KEPT = {
   lasting: {
-    label: isStr, type: isStr, model: isStr, judged: (v: unknown) => v === 'managed' || v === 'ignored' || v === 'unknown', first: isNum, firstRatio: isNum, nudgedAt: isNum, nudges: isNum, percentShown: isNum, absorbNext: isBool, wokeAt: isNum, frontierAt: isNum, promptsShownAt: isNum, installs: isNum, windowed: isStr, oversized: isBool, replaced: isStr,
+    label: isStr, type: isStr, model: isStr, judged: (v: unknown) => v === 'managed' || v === 'ignored' || v === 'unknown', first: isNum, firstRatio: isNum, nudgedAt: isNum, nudges: isNum, percentShown: isNum, absorbNext: isBool, wokeAt: isNum, compactedAt: (v: unknown) => isNum(v) || v === 'next', floorSaid: isBool, frontierAt: isNum, promptsShownAt: isNum, installs: isNum, windowed: isStr, oversized: isBool, replaced: isStr,
     base: (v: unknown) => isObj(v, (o) => isNum(o.chars) && isNum(o.tokens)),
     plan: (v: unknown) => isObj(v, (o) => isBool(o.mode)),
     landing: (v: unknown) => isObj(v, (o) => (o.kind === 'frontier' || o.kind === 'mechanical') && isStr(o.label)),
@@ -317,7 +321,9 @@ export class Parties {
       state.held = held;
       state.files?.changed('floor');
     }
-    if (fell) Object.assign(state, { nudges: 0, nudgedAt: undefined, percentShown: undefined, ...(state.wokeAt === undefined ? {} : { wokeAt: tokens }) });
+    // A reading under that size is a compaction nothing here saw: it left no more than this.
+    if (state.compactedAt === 'next' || (state.compactedAt !== undefined && (fell || tokens < state.compactedAt))) state.compactedAt = tokens;
+    if (fell) Object.assign(state, { floorSaid: undefined, nudges: 0, nudgedAt: undefined, percentShown: undefined, ...(state.wokeAt === undefined ? {} : { wokeAt: tokens }) });
     if (second && state.wokeAt !== undefined) state.wokeAt = state.held!.floor;
     if (first) {
       state.absorbNext = false;
@@ -341,6 +347,12 @@ export class Parties {
       const landing = this.takeLanding(key);
       return landing === undefined ? [] : [[key, landing] as [string, Landing]];
     });
+  }
+
+  /** Claude Code's own summary of the party stood: its next reading is the size it left. */
+  compacted(key: string): void {
+    const state = this.states.get(key); // a foreign party forgotten at its ask gains none
+    if (state) Object.assign(state, { compactedAt: 'next', floorSaid: undefined });
   }
 
   /** What the party's ask ended in. A skip makes the next ask reactive until a request completes; a compaction left to Claude Code (native, pass) ends the ratio base. */
@@ -425,6 +437,8 @@ export class Parties {
       percentShown: undefined,
       absorbNext: true,
       wokeAt: undefined,
+      compactedAt: 'next',
+      floorSaid: undefined,
       nudgedAt: undefined,
       reading: undefined,
       base: undefined,

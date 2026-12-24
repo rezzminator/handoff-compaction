@@ -30,6 +30,8 @@ export type Script = {
   files?: Record<string, FileEntry>;
   /** `$.fs.write` rejects with this message for a path it answers for (a full disk, a read-only folder); undefined writes. */
   writeError?: (path: string) => string | undefined;
+  /** `$` calls this Claude Code lacks, by path (`fs.remove`): each is undefined there, so calling it throws a TypeError at once. */
+  lacks?: readonly string[];
   /** The home directory; a fresh temporary one by default. */
   home?: string;
   agents?: () => unknown;
@@ -229,6 +231,7 @@ export function fakeEngine(script: Script = {}) {
       get(obj, prop) {
         if (typeof prop === 'symbol' || prop === 'then') return (obj as any)[prop];
         const at = path ? `${path}.${prop}` : prop;
+        if (script.lacks?.includes(at)) return undefined;
         const value = (obj as any)[prop];
         if (value === undefined && !(prop in obj)) return (...args: unknown[]) => { unscripted.push(at); throw new Error(`unscripted $ call ${at}`); };
         return value !== null && typeof value === 'object' ? proxy(value, at) : value;

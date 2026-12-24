@@ -391,6 +391,19 @@ describe('the ratio base (window.ts charsPerToken)', () => {
     expect(parties.get('agent:a1').base).toBeUndefined();
   });
 
+  it("takes a smaller reading as the size a compaction left, seen or not, and arms it from Claude Code's summary only once it stood", () => {
+    const parties = new Parties(), left = () => parties.get('main').compactedAt;
+    parties.read('main', 30_000);
+    parties.asked('main', 'native');
+    expect(left()).toBeUndefined();
+    parties.compacted('main');
+    expect(left()).toBe('next');
+    for (const [reading, want] of [[70_000, 70_000], [90_000, 70_000], [45_000, 45_000]] as const) expect((parties.read('main', reading), left()), `read ${reading}`).toBe(want);
+    parties.get('main').floorSaid = true;
+    parties.read('main', 20_000);
+    expect([left(), parties.get('main').floorSaid]).toEqual([20_000, undefined]);
+  });
+
   it('gives a party forgotten meanwhile no state', () => {
     const parties = new Parties();
     parties.rebase('agent:gone', { chars: 1, tokens: 1 });

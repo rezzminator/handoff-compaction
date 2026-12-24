@@ -206,6 +206,7 @@ describe('session.compact', () => {
   it.each([[false, 'had no frontier'], [true, 'had not compacted its frontier']])('installs a mechanical wake at the ceiling with no compacted frontier (C10), one held %s: main %s', async (held, says) => {
     const f = await begin();
     if (held) expect((await step(f, 5_000), await store(f)).result).not.toContain('It installs');
+    await step(f, 40_000);
     await step(f, 125_000);
     const r = await f.dispatch('session.compact', { trigger: 'auto', messages: transcript() }, async () => ({ skip: 'native ran' }));
     expect(r.messages[1].text).toMatch(/^\[handoff-compaction: no frontier written by the model\]/);
@@ -248,6 +249,7 @@ describe('session.compact', () => {
 
   it("returns next(e)'s result when the mechanical wake throws too (R35)", async () => {
     const f = await begin();
+    await step(f, 40_000);
     await step(f, 125_000); // past the ceiling: the mechanical wake reads the poisoned messages
     const poisoned = [{ role: 'user', get text(): string { throw new Error('unreadable message'); }, toolUses: [] }];
     const r = await f.dispatch('session.compact', { trigger: 'auto', messages: poisoned }, async () => ({ skip: 'native ran' }));
@@ -364,6 +366,7 @@ describe('the log rows the hook writes reach their folds and levels', () => {
     await spawn(f);
     await step(f, 120_000, A1);
     await step(f, 30_000, A1);
+    await step(f, 40_000);
     await step(f, 125_000); // past the ceiling: the mechanical wake reads the poisoned messages
     const poisoned = [{ role: 'user', get text(): string { throw new Error('unreadable message'); }, toolUses: [] }];
     await f.dispatch('session.compact', { trigger: 'auto', messages: poisoned }, async () => ({ skip: 'native ran' }));
@@ -633,6 +636,7 @@ describe('audit r4: readings only, measured landed lines, the milestone nudge, l
 
   it('M2 holds the mechanical line for the measured reading too, and says so at session end when none came', async () => {
     const f = await begin();
+    await step(f, 40_000);
     await step(f, 125_000);
     expect(await ask(f, transcript())).toHaveProperty('messages');
     await step(f, 30_000);
@@ -680,6 +684,7 @@ describe('audit r4: readings only, measured landed lines, the milestone nudge, l
     const sub = fromFacts(await installAgent(f))[0]!.text;
     expect(sub).toContain(`## Agents, listed at install\n- ${C} collector running: child`);
     expect(sub).not.toContain(B);
+    await step(f, 40_000);
     await step(f, 125_000);
     expect((await ask(f, transcript())).messages[0].text).toContain(`## Agents, listed at install\n- ${A1} general-purpose running: one\n- ${B} code-builder running: sibling\n- ${C} collector running: child`);
   });

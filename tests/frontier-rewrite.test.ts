@@ -184,6 +184,18 @@ describe('the over-sized frontier through the adapter', () => {
     expect(wake.includes('ATTENTION')).toBe(false);
   });
 
+  it('says nothing on screen when a cancelled hook cuts the save of the frontier a rewrite replaces', async () => {
+    const f = await begin('20', { writeError: (path) => (path.includes('/frontier-replaced') ? '$.fs.rename: aborted' : undefined) });
+    await step(f, 64_000);
+    await call(f, FORWARD, 'tu-h', { ...SECTIONS, keep_skills: [] });
+    await install(f, 'tu-h');
+    await step(f, 30_000);
+    const shown = f.texts();
+    await call(f, FORWARD, 'tu-r1', { rewrite: true, goals: ['Ship.'], next: 'Go.', keep_skills: [] });
+    expect(f.texts()).toEqual(shown);
+    expect((await rows(f)).filter((row) => row.event === 'hook-aborted').map((row) => [row.where, row.file])).toEqual([['applyForward', 'frontier-replaced']]);
+  });
+
   it('a limit of 0 turns the flow off: no state however large the frontier, and a rewrite no notice asked for is applied as an ordinary call that says so', async () => {
     const f = await begin('0');
     await step(f, 64_000);
