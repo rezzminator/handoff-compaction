@@ -90,6 +90,31 @@ describe('a decision log that cannot be written, through the adapter', () => {
     expect(lost(f.texts())).toEqual([]);
   });
 
+  it.each([
+    ['an aborted run is one info row each, nothing shown: a later start cleans up', '$.process.run(/bin/sh) aborted', 0, ['hook-aborted', 'hook-aborted']],
+    ['a timed-out run warns', '$.process.run(/bin/sh) aborted: still running after 15000ms', 2, ['decision-retention-failed', 'state-retention-failed']],
+    ['any other failure warns', 'spawn denied', 2, ['decision-retention-failed', 'state-retention-failed']],
+  ])('the cleanup of old logs and session folders: %s', async (_name, cause, warns, events) => {
+    const ok = { exitCode: 0, stdout: '', stderr: '' };
+    const written: string[] = [];
+    const f = fakeEngine({
+      env: { CLAUDE_CODE_AUTO_COMPACT_WINDOW: '100000', PLUGIN_LOG_DIR: '/logs', HOME: '/home/u' },
+      run: (argv, init) => {
+        if (argv[3] === 'decision-retention' || argv[3] === 'state-retention') return Promise.reject(new Error(`handoff-compaction: ${cause}`));
+        if (argv[3] === 'decision-log') written.push(...(init?.stdin ?? '').split('\n').filter(Boolean));
+        return argv[3] === 'plugin-log' || argv[3] === 'decision-log' ? ok : undefined;
+      },
+    });
+    fakes.push(f);
+    await f.dispatch('session.start', { reason: 'startup' }, async () => ({}));
+    await f.dispatch('session.compact', { trigger: 'manual', messages: [{ role: 'user', text: 'go', toolUses: [], handle: 'm0' }] }, async () => ({ messages: [] }));
+    await f.dispatch('session.end', { reason: 'other' }, async () => ({}));
+    const rows = written.map((line) => JSON.parse(line) as { event: string; where?: string }).filter((row) => row.where === 'retainLogs');
+    expect(rows.map((row) => row.event)).toEqual(events);
+    expect(written.filter((line) => line.includes('"event":"said"') && line.includes('cleaning up ')).length).toBe(warns);
+    expect(f.texts()).toEqual([]);
+  });
+
   it('tells the user once when the same failure carries a varying number', async () => {
     let size = 4_194_304;
     const cc = engine(() => `EFBIG: ${size++} bytes, over the 4 MiB limit`);

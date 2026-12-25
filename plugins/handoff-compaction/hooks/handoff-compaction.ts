@@ -20,7 +20,7 @@ import { afterEstimate, askPointOf, charsPerToken, floorHeld, ignoredMarks, part
 import { unseenCompaction } from '../src/unseen';
 import { parseLookBack, boundaryArgv, boundaryLine, searchArgv, entryArgv, namesArgv, processOutput, parseEntries, toolNames, resultIds, searchResults, entryResult, manualTranscriptCall, lookBackNotice, findTranscriptArgv, firstFound, type LookBackResult } from '../src/look-back';
 import { DecisionWriteError, hookRow, sessionLogPath, runCwd, retentionArgv, DECISION_HOLD_ROWS, decisionFailure, endReport, SkipFold, sessionLogId, pluginLogEvent, decisionLine, pluginLogDiagnostic, decisionAppend, levelShown, outsideCause, type LogHost } from '../src/log';
-import { levelFlushDue, levelRow, LevelStall, onScreen, pluginLogDir, PluginLogQueue, requeueRows, type PluginLogIo, type PluginLogLevel, type PluginLogFields } from '../src/plugin-log';
+import { runAborted, levelFlushDue, levelRow, LevelStall, onScreen, pluginLogDir, PluginLogQueue, requeueRows, type PluginLogIo, type PluginLogLevel, type PluginLogFields } from '../src/plugin-log';
 import { resolveOptions, subagentWindow, type OptionEnvironment, type ResolvedOptions, type SubagentWindow, readOptionVarInto, sayRenamedOnce } from '../src/options';
 import { ModelWindows } from '../src/model-window'; import { lackedCalls, lackedWarning, type LaterCall } from '../src/lacked-calls';
 import { compactionStood, switchAnswered, switchAsk, switchAtStake, switchCompacted, switchCompacts, switchFollow, switchFollowed, switchForkModel, switchMissed, switchPassed, switchPicked, switchOn, switchStep, switchUnrestored, switchIdentity, SWITCH_RESTORE_WAIT_MS, SWITCH_TRIAL, type ModelSwitch, type SwitchFollow, type SwitchOutcome, type SwitchTrial } from '../src/model-switch'; import { cacheAsk, cacheCompacts, cacheForced, cachePassed, cacheSetLine, type CacheTtl } from '../src/cache-ttl';
@@ -232,14 +232,14 @@ function flushDecisions(st: State, $: EngineInterface, last = false): void {
     });
 }
 
-/** Once per session, after its first append: old sessions' logs beside this one go, then old sessions' state folders; each failure is told once, in both logs, and the log goes on. */
+/** Once per session, after its first append: old sessions' logs beside this one go, then old sessions' state folders; each failure is told once, in both logs, and the log goes on. A run cut with its dispatch (the chat ends or reloads, a new message) is no fault, an info `hook-aborted` row: a later start cleans up; a run its timeout killed still warns. */
 async function retainLogs(st: State, $: EngineInterface, file: string, path: string): Promise<void> {
   const runs = [{ argv: retentionArgv(file, path), cwd: runCwd(file, path), what: `old decision logs beside ${path}`, event: 'decision-retention-failed' }, ...(st.home === undefined ? [] : [{ argv: stateRetentionArgv(st.home, sessionLogId(file, path)), cwd: { cwd: '/' }, what: `session folders unchanged for ${STATE_RETENTION_DAYS} days under ~/${STATE_DIR}`, event: 'state-retention-failed' }])];
   for (const { argv, cwd, what, event } of runs) try {
     const out = await $.process.run(argv, { ...cwd, timeoutMs: 15_000 });
     if (out.exitCode !== 0) throw new Error(out.stderr.split('\n')[0]?.trim() || `the retention script exited ${out.exitCode}`);
   } catch (error) {
-    const line = `handoff-compaction: cleaning up ${what} failed: ${message(error)}; they stay`;
+    if (runAborted(message(error)) && message(error).endsWith(' aborted')) { record(st, $, { event: 'hook-aborted', where: 'retainLogs', file, error: message(error) }); continue; } const line = `handoff-compaction: cleaning up ${what} failed: ${message(error)}; they stay`;
     say(st, $, line, 'warning', { event, where: 'retainLogs', file, error: message(error), line: screenLine(line) });
   }
 }
