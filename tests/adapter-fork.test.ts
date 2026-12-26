@@ -204,7 +204,7 @@ describe('a /compact whose fork Claude Code refuses', () => {
     expect(f.completeCalls.length).toBe(1);
     const head = out.messages.at(-1).text as string;
     expect(head).toContain('=== frontier ===\n## Goals\n[1] Ship U5.\n\n## Remaining\n[1] The adapter.\n\n## Done\n[1] The fake.\n\n## Next\nWire session.compact.\n=== end of frontier ===');
-    expect(head).toContain(', at a /compact whose fork Claude Code refused and whose own frontier request failed, before a handoff_compaction call compacted it, so the plugin compacted it mechanically');
+    expect(head).toContain('The user asked for this compaction with /compact at 51k tokens, whose fork Claude Code refused and whose own frontier request failed, before a handoff_compaction call compacted it, so the plugin compacted it mechanically');
     const all = await rows(f);
     expect(picked(all, 'compact', ['decision', 'why', 'fork', 'route'])).toEqual([{ decision: 'mechanical', why: 'fork-failed', fork: outcome, route: 'complete' }]);
     expect(picked(all, 'fork', ['route', 'refused', 'outcome'])).toEqual([{ route: 'complete', refused: 'nothing-to-fork', outcome }]);

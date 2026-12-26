@@ -313,7 +313,7 @@ async function* invokeSteps(hook: string, $: EngineInterface, e: unknown, next: 
 export const RECORDED = ['session.start', 'tool.call', 'session.compact', 'turn.step', 'turn.start', 'turn.complete', 'prompt.submit', 'prompt.attachment', 'prompt.section', 'session.append', 'skill.prompt', 'tool.offer', 'agent.spawn', 'classic.SessionStart', 'classic.Stop', 'classic.SubagentStop', 'session.end'] as const;
 let unrecorded: string[] = [];
 /** The recorded events the plugin registers under a matcher, each recorded under that same matcher: what the engine narrows to is what the recording holds. */
-export const MATCHED: Partial<Record<(typeof RECORDED)[number], Record<string, string | readonly string[]>>> = { 'session.append': { door: ['delivery', 'prompt', 'command', 'note'] } };
+export const MATCHED: Partial<Record<(typeof RECORDED)[number], Record<string, unknown>>> = { 'session.append': { door: ['delivery', 'prompt', 'command', 'note'] }, 'session.compact': { messages: { role: ['user', 'assistant'] } } };
 /** The plugin's draw hooks reach the engine as registered, with the engine's own `$`, and are never replayed: a draw decides nothing a replay holds, and tests/wake-row.test.ts and tests/call-row.test.ts hold what they draw. A `UserMessage` draw is written as a `draw` row (`userDraw`), so the recording holds the id Claude Code draws each user row under, and so is a handoff_compaction call's `ToolUse` draw (`callDraw`), so it holds what the call's row drew. */
 export const DRAWN = { event: 'ui.render', matchers: [{ component: 'UserMessage' }, { component: 'ToolUse' }, { component: 'ToolResult' }, { component: 'AssistantMessage' }] } as const;
 const draws = new Map<string, (...args: any[]) => any>();
@@ -361,7 +361,7 @@ export const register: Register = (on: On, options) => {
   unrecorded = unrecorded.concat([...hooks.keys()].filter((name) => !(RECORDED as readonly string[]).includes(name)));
   on('session.start', async ($, e, next) => invoke('session.start', $, e, next) as any);
   on('tool.call', async ($, e, next) => invoke('tool.call', $, e, next) as any);
-  on('session.compact', async ($, e, next) => invoke('session.compact', $, e, next) as any);
+  on('session.compact', MATCHED['session.compact'] as any, async ($, e, next) => invoke('session.compact', $, e, next) as any);
   on('turn.step', async function* ($, e, next) { return (yield* invokeSteps('turn.step', $, e, next) as AsyncGenerator<any, any, any>) as any; });
   on('turn.start', async ($, e, next) => invoke('turn.start', $, e, next) as any);
   on('turn.complete', async ($, e, next) => invoke('turn.complete', $, e, next) as any);

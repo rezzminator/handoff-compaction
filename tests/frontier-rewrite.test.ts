@@ -2,6 +2,7 @@ import { basename, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { fakeEngine, usage, type FileEntry, type Script } from './fakes/engine.ts';
 import { rows } from './fakes/session.ts';
+import { callRow } from '../plugins/handoff-compaction/src/call-row.ts';
 import { parseCall } from '../plugins/handoff-compaction/src/frontier.ts';
 import { oversized, replacedSave, replacedText, rewriteApply, rewriteReceipt, rewriteWake } from '../plugins/handoff-compaction/src/frontier-rewrite.ts';
 import { attentionBlock, ATTENTION_HEAD } from '../plugins/handoff-compaction/src/frontier-rewrite-text.ts';
@@ -196,15 +197,69 @@ describe('the over-sized frontier through the adapter', () => {
     expect((await rows(f)).filter((row) => row.event === 'hook-aborted').map((row) => [row.where, row.file])).toEqual([['applyForward', 'frontier-replaced']]);
   });
 
-  it('a limit of 0 turns the flow off: no state however large the frontier, and a rewrite no notice asked for is applied as an ordinary call that says so', async () => {
-    const f = await begin('0');
+  const who = (agentId?: string) => (agentId === undefined ? {} : { agentId });
+  const stepOf = (f: Fake, tokens: number, agentId?: string) =>
+    f.dispatch('turn.step', { turnId: 't1', index: 0, model: 'claude-sonnet-4-5', messageCount: 4, ...who(agentId) }, async () => ({ turnId: 't1', index: 0, answer: '', toolUses: [], stopReason: 'tool_use', ...usage(tokens) }));
+  const forward = async (f: Fake, agentId: string | undefined, id: string, input: Record<string, unknown>) =>
+    (await f.dispatch('tool.call', { tool: FORWARD, tool_use_id: id, ...who(agentId), ...input }, async () => ({ result: 'not ours' }))).result as string;
+  const ask = (f: Fake, agentId: string | undefined, id: string) => f.dispatch('session.compact', { trigger: 'auto', ...who(agentId), messages: transcript(id) }, async () => ({ skip: 'native ran' }));
+  const folder = (f: Fake, agentId?: string) => (agentId === undefined ? join(root(f), '../..') : root(f));
+  const REWRITE = { rewrite: true, goals: ['Ship.'], next: 'Go.', keep_skills: [] };
+
+  it.each<[string, string, string | undefined]>([
+    ['of a sub-agent no notice asked', '1000', A1],
+    ['of main no notice asked', '1000', undefined],
+    ['with the over-sized flow off', '0', A1],
+  ])('a rewrite %s replaces the whole frontier and compacts below the notice size', async (_name, limit, agentId) => {
+    const f = await begin(limit);
+    await stepOf(f, 10_000, agentId);
+    expect(await forward(f, agentId, 'tu-h', { ...SECTIONS, keep_skills: [] })).toContain('Nothing compacts');
+    const result = await forward(f, agentId, 'tu-r', REWRITE), lines = result.split('\n');
+    expect([lines[0], lines.includes(`The frontier you replaced is saved whole in ${folder(f, agentId)}/frontier-replaced.md.`)]).toEqual(['Frontier rewritten: 3 → 1 items, 25 → 4 tokens', true]);
+    expect([lines.some((l) => l.startsWith('Frontier stored')), result.includes('Nothing compacts'), result.includes('rewrite ignored')]).toEqual([true, false, false]);
+    const shown = JSON.stringify(callRow({ tool: FORWARD, input: REWRITE, output: result, isErrored: false }));
+    expect([shown.includes(' · compacts'), shown.includes('nothing compacts')]).toEqual([true, false]);
+    expect(disks.get(f)![join(folder(f, agentId), 'frontier-replaced.md')]?.content).toBe(`${FRONTIER}\n`);
+    expect((await ask(f, agentId, 'tu-r')).messages.map((m: { text: string }) => m.text).join('\n')).toContain('=== frontier ===\n## Goals\n[2] Ship.\n\n## Next\nGo.\n=== end of frontier ===');
+    expect((await rows(f)).filter((row) => row.event === 'stored').map((row) => [row.rewrite ?? false, row.compacts, row.forced ?? false])).toEqual([[false, false, false], [true, true, true]]);
+  });
+
+  it('a rewrite by a woken party with no reading since its wake compacts', async () => {
+    const f = await begin('1000');
     await step(f, 64_000);
-    await call(f, FORWARD, 'tu-h', { ...SECTIONS, findings: { add: ['x'.repeat(200_000)] }, keep_skills: [] });
-    const result = ((await call(f, FORWARD, 'tu-r', { rewrite: true, next: 'Go.', keep_skills: [] })).result as string).split('\n');
-    expect(result).toContain('rewrite ignored: no notice has said your frontier is over-sized, so this call was applied as an ordinary one and what it left out stays.');
-    expect(await stored(f)).toEqual([[false, false], [false, false]]);
-    expect(fileText(f, 'frontier-replaced.md')).toBeUndefined();
-    expect(JSON.parse(fileText(f, 'frontier.json')!).remaining.items.map((i: { text: string }) => i.text)).toEqual(['The adapter.']);
-    expect((await rows(f)).filter((row) => row.event === 'tool-registered').map((row) => row.tool)).toEqual([FORWARD, 'mcp__handoff-compaction__look_back']);
+    await call(f, FORWARD, 'tu-h', { ...SECTIONS, keep_skills: [] });
+    await install(f, 'tu-h');
+    expect(await forward(f, A1, 'tu-r', REWRITE)).toContain('Frontier stored');
+    expect((await ask(f, A1, 'tu-r')).messages).toBeDefined();
+  });
+
+  it('a rewrite without its next waits one request before it installs, as any call does', async () => {
+    const f = await begin('1000');
+    await step(f, 10_000);
+    expect(await forward(f, A1, 'tu-r', { rewrite: true, goals: ['Ship.'], keep_skills: [] })).toContain('without next');
+    expect((await ask(f, A1, 'tu-r')).skip).toContain('for one request');
+    expect((await ask(f, A1, 'tu-r')).messages).toBeDefined();
+  });
+
+  it("an ignored model's rewrite stores and changes nothing", async () => {
+    const f = await begin('1000');
+    await step(f, 10_000, 'claude-haiku-4-5-20251001');
+    expect(await forward(f, A1, 'tu-r', REWRITE)).toMatch(/^Nothing stored:/);
+    expect([fileText(f, 'frontier.json'), fileText(f, 'frontier-replaced.md')]).toEqual([undefined, undefined]);
+    expect((await ask(f, A1, 'tu-r')).messages).toBeUndefined();
+  });
+
+  it('a rewrite still over-sized compacts once and forces nothing further: the next notice tells the model, no ask installs', async () => {
+    const f = await begin('2');
+    await step(f, 10_000);
+    expect(await forward(f, A1, 'tu-r', REWRITE)).toContain('Still over-sized: 4 tokens, over the 2 limit.');
+    expect((await ask(f, A1, 'tu-r')).messages).toBeDefined();
+    const read = async (id: string) => ((await call(f, 'Read', id, { file_path: '/x' })).context ?? []) as string[];
+    await step(f, 10_000);
+    expect(await read('tu-1')).toEqual([]);
+    expect((await ask(f, A1, 'tu-r')).messages).toBeUndefined();
+    await step(f, 10_000); // the wake's floor settles on its first two readings
+    await step(f, 45_000);
+    expect((await read('tu-2')).at(-1)).toContain('with "rewrite": true and your whole frontier rewritten from scratch');
   });
 });

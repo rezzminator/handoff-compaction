@@ -148,7 +148,7 @@ export type BuildWakeInput<M> = Shared<M> & { toolUseId: string; frontier: strin
 /** `trailing`: main's last assistant run and every message after it (fork.ts `forkTrailing`): what a model-written frontier keeps after its call, with the fork's call placed just before that run. */
 export type ForkWakeInput<M> = Shared<M> & { frontier: string; files?: readonly WakeFile[]; missing?: readonly string[]; trailing: number };
 export type MechanicalWakeInput<M> = Shared<M> & {
-  reason: { kind: 'ceiling'; ceiling: number } | { kind: 'reactive' } | { kind: 'fork-failed' };
+  reason: { kind: 'ceiling'; ceiling: number } | { kind: 'reactive' } | { kind: 'manual' } | { kind: 'fork-failed' };
   /** The party's newest files, read at install (`recentFiles`); absent or empty, no section. */
   recent?: readonly RecentFile[];
 };
@@ -448,10 +448,17 @@ export function buildWake<M extends WakeMessage>(input: BuildWakeInput<M>): Wake
   }, split === undefined ? 'none' : 'all');
 }
 
+/** Why a mechanical wake happened, claiming only what is known: a ceiling only when the measured size passed it, a size only when measured. */
+function mechanicalWhy(reason: MechanicalWakeInput<never>['reason'], tokens: number | undefined): string {
+  const size = tokens === undefined ? undefined : `${kilo(tokens)} tokens`, at = size === undefined ? '' : ` at ${size}`;
+  if (reason.kind === 'manual' || reason.kind === 'fork-failed') return `The user asked for this compaction with /compact${at}${reason.kind === 'fork-failed' ? ', whose fork Claude Code refused and whose own frontier request failed' : ''}`;
+  if (reason.kind === 'reactive') return size === undefined ? 'Claude Code reported your request too long' : `Your context reached ${size}, and Claude Code reported your request too long`;
+  return tokens !== undefined && tokens >= reason.ceiling ? `Your context reached ${size}, past the ${kilo(reason.ceiling)} ceiling` : `Claude Code asked to compact your context${at}`;
+}
+
 /** The wake for a party with no frontier: the same facts, then the newest messages of `messages` that fit. */
 export function mechanicalWake<M extends WakeMessage>(input: MechanicalWakeInput<M>): Wake<M> {
-  const why = input.reason.kind === 'ceiling' ? `, past the ${kilo(input.reason.ceiling)} ceiling` : input.reason.kind === 'fork-failed' ? ', at a /compact whose fork Claude Code refused and whose own frontier request failed' : ', and Claude Code reported your request too long', source = sourceOf(input.party);
-  const frontier = input.frontier ?? '', reached = `${WAKE_OPENING.mechanical} Your context reached ${input.tokens === undefined ? 'a size not measured yet' : `${kilo(input.tokens)} tokens`}${why}, ${frontier === '' ? 'and you had not called handoff_compaction' : 'before a handoff_compaction call compacted it'}, so the plugin compacted it mechanically`; // a call made below its notice point changes the frontier and compacts nothing, so a held frontier does not say no call was made
+  const frontier = input.frontier ?? '', reached = `${WAKE_OPENING.mechanical} ${mechanicalWhy(input.reason, input.tokens)}, ${frontier === '' ? 'and you had not called handoff_compaction' : 'before a handoff_compaction call compacted it'}, so the plugin compacted it mechanically`, source = sourceOf(input.party); // a call made below its notice point changes the frontier and compacts nothing, so a held frontier does not say no call was made
   return assemble(input, input.messages, { siblings: [], files: [], recent: input.recent ?? [], mechanical: true }, ({ kept, dropped }) => experimental(
     frontier === ''
       ? `${reached}: the facts above and your newest ${kept} transcript entries below, kept verbatim; ${dropped} older entries are gone (look_back finds an exact detail). ${NO_FRONTIER_WRITTEN} Re-establish them from ${source} and the messages below, then continue${within(input.orders)}; call ${input.tool ?? DEFAULT_TOOL} at your next milestone.`

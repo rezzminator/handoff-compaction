@@ -72,13 +72,23 @@ export const MODELS: Record<string, number> = { 'claude-fable-5-2': 1_000_000, '
 /** The Models API's error body, as recorded: a model it does not list (404), a request with no credential (401). */
 const apiError = (type: string, message: string): string => JSON.stringify({ type: 'error', error: { type, message }, request_id: 'req_fake' });
 
-/** The `on` a fake hands `register`. With a matcher the hook runs only for an event whose fields equal the matcher's, an array any of its values, as the engine narrows; any other event passes beneath. */
+/** A matcher node against a value as the engine narrows: an array value holds when some element matches, an array of wants is a one-of, an object a partial of an object. */
+const matches = (value: unknown, want: unknown): boolean => {
+  if (Array.isArray(value)) return value.some((item) => matches(item, want));
+  if (Array.isArray(want)) return want.some((one) => matches(value, one));
+  if (typeof want === 'object' && want !== null) return typeof value === 'object' && value !== null && Object.entries(want).every(([key, w]) => matches((value as Record<string, unknown>)[key], w));
+  return value === want;
+};
+/** `next` as a `session.compact` hook gets it: Claude Code refuses an argument with no messages. */
+const checkedNext = (name: string, next: Fn): Fn => (name !== 'session.compact' ? next : Object.assign((x: any) => (x.messages?.length === 0 ? Promise.reject(new Error('next() passed an argument with an empty messages (a compaction leaves at least one)')) : next(x)), next));
+
+/** The `on` a fake hands `register`. With a matcher the hook runs only for an event the matcher selects (`matches`); any other event passes beneath. */
 export function onInto(hooks: Map<string, Fn>): any {
   return (name: string, a: Fn | Record<string, unknown>, b?: Fn): void => {
-    if (b === undefined) return void hooks.set(name, a as Fn);
-    const matcher = Object.entries(a), beneath = hooks.get(name); // a second matched hook on one event leaves the first in place beneath it
-    const hit = (value: unknown, want: unknown): boolean => (Array.isArray(want) ? want.includes(value) : value === want);
-    hooks.set(name, ($: unknown, e: unknown, next: Fn) => (matcher.every(([key, want]) => hit((e as Record<string, unknown>)[key], want)) ? b($, e, next) : beneath !== undefined ? beneath($, e, next) : next(e)));
+    const hook = (typeof a === 'function' ? a : b) as Fn, beneath = hooks.get(name); // a second matched hook on one event leaves the first in place beneath it
+    const run = ($: unknown, e: unknown, next: Fn) => hook($, e, checkedNext(name, next));
+    if (typeof a === 'function') return void hooks.set(name, name === 'session.compact' ? run : a);
+    hooks.set(name, ($: unknown, e: unknown, next: Fn) => (matches(e, a) ? run($, e, next) : beneath !== undefined ? beneath($, e, next) : next(e)));
   };
 }
 

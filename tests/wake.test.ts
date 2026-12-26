@@ -559,7 +559,21 @@ describe('mechanicalWake (R23)', () => {
     const wake = mechanicalWake({ ...mainInput(msgs), charsPerToken: undefined, tokens: undefined, askPoint: 3000, reason: { kind: 'reactive' } });
     expect(wake).toMatchObject({ kept: 0, dropped: 6 });
     expect(wake.messages).toHaveLength(2);
-    expect((wake.messages[1] as BuiltMessage).text).toContain('Your context reached a size not measured yet, and Claude Code reported your request too long');
+    expect((wake.messages[1] as BuiltMessage).text).toContain('[handoff-compaction: no frontier written by the model] Claude Code reported your request too long, and you had not called');
+  });
+
+  it.each<[string, number | undefined, Parameters<typeof mechanicalWake>[0]['reason'], string]>([
+    ['past the ceiling', 120_000, { kind: 'ceiling', ceiling: 100_000 }, 'Your context reached 120k tokens, past the 100k ceiling'],
+    ['at the ceiling', 100_000, { kind: 'ceiling', ceiling: 100_000 }, 'Your context reached 100k tokens, past the 100k ceiling'],
+    ['under the ceiling', 99_000, { kind: 'ceiling', ceiling: 100_000 }, 'Claude Code asked to compact your context at 99k tokens'],
+    ['of no measured size', undefined, { kind: 'ceiling', ceiling: 100_000 }, 'Claude Code asked to compact your context'],
+    ['reported too long, of no measured size', undefined, { kind: 'reactive' }, 'Claude Code reported your request too long'],
+    ['typed', 120_000, { kind: 'manual' }, 'The user asked for this compaction with /compact at 120k tokens'],
+    ['typed, of no measured size', undefined, { kind: 'manual' }, 'The user asked for this compaction with /compact'],
+    ['typed, its fork failed', undefined, { kind: 'fork-failed' }, 'The user asked for this compaction with /compact, whose fork Claude Code refused and whose own frontier request failed'],
+  ])('says why it compacted: %s', (_name, tokens, reason, want) => {
+    const h = mechanicalWake({ ...mainInput(msgs), tokens, reason }).messages[1] as BuiltMessage;
+    expect(h.text.split(', and you had not called')[0]).toBe(`[handoff-compaction: no frontier written by the model] ${want}`);
   });
 
   it('opens H with the no-frontier line, states the ceiling and how many older entries are gone', () => {

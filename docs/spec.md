@@ -186,7 +186,8 @@ and no ceiling, and an automatic ask from it with nothing stored is held as
    its room above the floor the wake left; for main its finish start and one
    `NUDGE_EVERY` above its floor when that is sooner). Below that point
    the call only changes the held frontier: its lists, texts, storage and
-   load_files are applied and written to disk, and nothing compacts: Claude
+   load_files are applied and written to disk, and nothing compacts (but for a
+   `rewrite: true` call, which compacts at any size): Claude
    Code's asks stay skipped (`compact` row, decision `skip`, why `waiting`),
    main's turn end does not compact, and nudges still go
    out when due. A party with no marks (window unknown), a party on the ignore
@@ -410,9 +411,9 @@ stays.
   the size line counts them as one list more, keys and places. The wake and the
   fork prompt show them as `## Places`, `- {key}: {place}`, omitted while
   empty; a frontier stored before places were kept reads as holding none.
-- `rewrite` (optional, boolean): taken only while the party is over-sized
-  (`HANDOFF_COMPACTION_FRONTIER_MAX_TOKENS`); otherwise the call is applied as
-  an ordinary one and its result says so. A rewrite replaces the whole frontier:
+- `rewrite` (optional, boolean): taken at any frontier size, when a notice says
+  it is over-sized (`HANDOFF_COMPACTION_FRONTIER_MAX_TOKENS`) or the user asks
+  for it, and the call compacts at any context size. A rewrite replaces the whole frontier:
   each list by its `add` items (or an array sent straight to it), a list left
   out emptied, `next` as sent, `places` replaced when sent with a place in it or
   empty and kept when not; a map of `null`s alone removes those keys, and a
@@ -985,6 +986,8 @@ end, with after said as unknown, never guessed.
 - An engine loop that is not one of the session's sub-agents (a fork Claude
   Code runs itself) is left to Claude Code.
 - A `precompute` ask is skipped: it is never used.
+- A conversation with no messages has nothing to compact: the hook is matched
+  out, and Claude Code answers as it does without the plugin.
 - An error inside the compaction hook never reaches Claude Code: the plugin
   installs a mechanical wake instead, built without any read, and if that
   fails too, Claude Code's own summary runs. Either way the error is on the

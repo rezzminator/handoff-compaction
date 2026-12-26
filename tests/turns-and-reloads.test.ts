@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { fakeEngine, typePrompt, usage, type Script } from './fakes/engine.ts';
 import { PROMPT_WORDS_KEPT } from '../plugins/handoff-compaction/src/ledger.ts';
-import { fromFacts, store, transcript } from './fakes/session.ts';
+import { fromFacts, rows, spawn, store, transcript } from './fakes/session.ts';
 import { until } from './fakes/until.ts';
 
 // The adapter's wiring of session-lifetime facts: a new turn ends the request-too-long inference (D8), the user's
@@ -36,6 +36,31 @@ const messages = [
 ];
 const ask = (f: Fake) => f.dispatch('session.compact', { trigger: 'auto', messages }, async () => ({ skip: 'native ran' }));
 const WAITING = { skip: "handoff-compaction: holding Claude Code's compaction for main until its frontier is stored or the ceiling is reached" };
+
+describe('a compaction ask with nothing to compact, and one the user typed', () => {
+  const A = 'a1b2c3d4e5';
+  it.each([['manual', undefined], ['auto', undefined], ['auto', A]])('leaves a %s ask over no messages to Claude Code untouched: no wake, no line, no row (agent %s)', async (trigger, agentId) => {
+    const f = await begin();
+    if (agentId !== undefined) await spawn(f);
+    const before = f.texts(), passed: unknown[] = [], e = { trigger, ...(agentId ? { agentId } : {}), messages: [] };
+    const out = await f.dispatch('session.compact', e, async (x: unknown) => (passed.push(x), { skip: 'native ran' }));
+    expect([out, passed.length, passed[0] === e, f.texts()]).toEqual([{ skip: 'native ran' }, 1, true, before]);
+    expect((await rows(f)).filter((row) => row.event === 'compact')).toEqual([]);
+  });
+
+  it('still decides an ask over a single message', async () => {
+    const f = await begin();
+    await step(f, 64_000);
+    expect(await f.dispatch('session.compact', { trigger: 'auto', messages: messages.slice(0, 1) }, async () => ({ skip: 'native ran' }))).toEqual(WAITING);
+  });
+
+  it('a mechanical wake after a failed typed /compact says the user asked for it and names no ceiling', async () => {
+    const f = await begin();
+    await step(f, 64_000);
+    const r = await f.dispatch('session.compact', { trigger: 'manual', messages: transcript() }, async () => { throw new Error('the summarizer failed'); });
+    expect(fromFacts(r)[1]!.text.split(', and you had not called')[0]).toBe('[handoff-compaction: no frontier written by the model] The user asked for this compaction with /compact at 64k tokens');
+  });
+});
 
 describe('a request too long (D8)', () => {
   it('reads a second held ask with no step between as too long inside a turn, but not across a new turn', async () => {

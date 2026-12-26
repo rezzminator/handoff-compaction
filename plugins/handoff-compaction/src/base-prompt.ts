@@ -9,7 +9,7 @@
  */
 export const BASE_PROMPT = [
   "handoff-compaction replaces Claude Code's own compaction here. Your frontier, the numbered lists you write with this tool, is all you keep once a compaction drops what you have read: you wake to it and the recorded facts, and go on from its `next`, within its `orders`. look_back finds an exact old detail; which agents still run stands in the wake alone.",
-  'Call between two steps: the last result saved, nothing read yet for the next, an unfinished step left in `remaining`. `[Context-size: N%]` after a tool result means a call now compacts; before that it only updates the frontier. With `model`, when the user asks for another one, it always compacts.',
+  'Call between two steps: the last result saved, nothing read yet for the next, an unfinished step left in `remaining`. `[Context-size: N%]` after a tool result means a call now compacts; before that it only updates the frontier. With `model`, when the user asks for another one, or with `rewrite`, it always compacts.',
   'Send only changes. Every call also removes what is finished, lifted, wrong or of no more use, edits what changed, and records the outcome of every message of the user or your parent. One fact or step an item.',
   'Example: {"next": "Run the gate", "done": {"add": [{"title": "Parser merge", "text": "Parser merged, 41 tests pass"}]}, "findings": {"edit": [{"id": 4, "text": "..."}]}, "remaining": {"remove": [3]}, "places": {"parser entry": "src/parse/index.ts:40 parseAll"}, "keep_skills": []}',
 ].join('\n\n');

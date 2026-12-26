@@ -17,11 +17,13 @@ const FORWARD = 'mcp__handoff-compaction__handoff_compaction';
 const answered = { turnId: 't1', index: 0, answer: '', toolUses: [], stopReason: 'tool_use', ...usage(60_000) };
 const delivered = { door: 'delivery', origin: { kind: 'task-notification' }, uuid: 'u-1', message: { type: 'attachment', name: 'queued_command', role: 'user', content: [{ type: 'text', text: 'child done' }] } };
 
+const COMPACT = 'session.compact {"messages":{"role":["user","assistant"]}}';
+
 /** Every registration by its event and matcher: an event it runs its own work on, and what `next` answers. */
 const EVENTS: Record<string, { e: unknown; below: unknown }> = {
   'session.start': { e: { reason: 'startup' }, below: {} },
   'tool.call': { e: { tool: 'Write', tool_use_id: 'tu-w', file_path: '/x', content: 'x' }, below: { result: 'written' } },
-  'session.compact': { e: { trigger: 'manual', messages: [{ role: 'user', text: 'go', toolUses: [], handle: 'h0' }] }, below: { skip: 'native ran' } },
+  [COMPACT]: { e: { trigger: 'manual', messages: [{ role: 'user', text: 'go', toolUses: [], handle: 'h0' }] }, below: { skip: 'native ran' } },
   'turn.step': { e: { turnId: 't1', index: 0, model: 'claude-sonnet-4-5', messageCount: 4 }, below: answered },
   'ui.render {"component":"UserMessage"}': { e: { component: 'UserMessage', requestId: 'r1', props: { text: 'hi', origin: { kind: 'composer' } } }, below: { type: 'Text', props: {} } },
   'ui.render {"component":"ToolUse"}': { e: { component: 'ToolUse', requestId: 'r1', props: { tool: 'Read', input: {} } }, below: { type: 'Text', props: {} } },
@@ -133,7 +135,7 @@ describe('every hook the plugin registers', () => {
     expect(await settles(run)).toBe(true);
     p.refuse();
     await p.dispatch('turn.complete', EVENTS['turn.complete']!.e, async () => ({ text: 'done' }));
-    await p.dispatch('session.compact', { trigger: 'manual', messages: [] }, async () => ({ skip: 'native ran' })); // a live hook's row carries the held ones to the file
+    await p.dispatch(COMPACT, EVENTS[COMPACT]!.e, async () => ({ skip: 'native ran' })); // a live hook's row carries the held ones to the file
     await turns();
     expect(abortRows(p.f).map((r) => r.hook), JSON.stringify(rows(p.f).map((r) => [r.event, r.hook, r.where]))).toEqual([key.split(' ')[0]]);
   });
