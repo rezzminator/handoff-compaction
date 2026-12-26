@@ -24,7 +24,7 @@ compact-error|WARN|read the named cause; a mechanical wake was installed in plac
 compact-window|WARN|
 config-dir-read-failed|WARN|check CLAUDE_CONFIG_DIR
 decision-log-rows-lost|FAIL|make the plugin log folder writable and clear a stale lock
-decision-log-session-error|FAIL|read the named cause; the decision log is off for that session
+decision-log-session-error|FAIL|read the named cause; the decision log waits until the session id is read
 decision-log-write-error|FAIL|make the plugin log folder writable and clear a stale lock
 decision-retention-failed|WARN|make the decisions folder writable
 dropped|WARN|

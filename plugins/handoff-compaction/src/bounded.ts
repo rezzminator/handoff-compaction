@@ -61,6 +61,9 @@ export class HookAborted extends Error {
 
 export const hookAborted = (error: unknown): error is HookAborted => error instanceof HookAborted;
 
+/** Any `$` call its hook's dispatch aborted, "$.session.id: aborted" or "$.process.run(/bin/sh) aborted" (a run its timeout killed says more): nothing failed. shortcut: as `fsAborted`'s. */
+export const callAborted = (cause: string): boolean => /\$\.(?:[\w.]+:|process\.run\(.*\)) aborted$/.test(cause);
+
 /** A `$.fs` call its hook's dispatch aborted: Claude Code went on without the hook, so the write is held and retried like any failed one, but nothing failed.
  * shortcut: Claude Code says so only in the message, "$.fs.rename: aborted"; match a typed abort once it has one. */
 export const fsAborted = (cause: string): boolean => /\$\.fs\.\w+: aborted$/.test(cause);
@@ -74,12 +77,51 @@ export const fsAborted = (cause: string): boolean => /\$\.fs\.\w+: aborted$/.tes
  */
 export async function untilAborted<T>(work: Promise<T> | (() => T | PromiseLike<T>), signal: AbortSignal | undefined, what: string, late?: (error: unknown) => void): Promise<T> {
   if (typeof work === 'function' && signal?.aborted === true) throw new HookAborted(what);
-  const promise = typeof work === 'function' ? Promise.resolve().then(work) : work;
+  const promise = typeof work === 'function' ? Promise.resolve().then(() => { if (signal?.aborted === true) throw new HookAborted(what); return work(); }) : work;
   if (signal === undefined) return promise;
   const out = await unlessAborted(promise, signal);
   if (out !== undefined) return out.value;
   if (late !== undefined) promise.catch((error: unknown) => void (hookAborted(error) || late(error)));
   throw new HookAborted(what);
+}
+
+/** A value read once a process and kept. A read that rejects, as an aborted dispatch's `$` call does, is not kept: the next caller reads again. */
+export class Once<T> {
+  private held: Promise<T> | undefined;
+  get(read: () => Promise<T>): Promise<T> {
+    if (this.held !== undefined) return this.held;
+    const held = (this.held = Promise.resolve(read())); // a `$` call's own promise: no tick is added to it
+    held.catch(() => void (this.held === held && (this.held = undefined))); // each caller meets the rejection itself
+    return held;
+  }
+}
+
+/** A file a restore could not read because an abort ended the call is no problem of the file's: the restore is cut. */
+export function throwIfAborted(problems: readonly { error: string }[]): void {
+  const cut = problems.find((p) => callAborted(p.error));
+  if (cut !== undefined) throw new Error(cut.error);
+}
+
+/** One run at a time over a queue the caller owns: work asked for while a run is out waits as the one run after it, the
+ * newest asked taking the place of an older one, so callers faster than the runs never add up. A run settles its own failures. */
+export class OneRun {
+  private next: (() => Promise<void>) | undefined;
+  private running = false;
+  /** Settles once no run is out and none waits. */
+  done: Promise<void> = Promise.resolve();
+  run(work: () => Promise<void>): void {
+    this.next = work;
+    if (!this.running) (this.running = true), (this.done = this.drain());
+  }
+  /** Runs `work` next unless a run asked for since already waits. */
+  again(work: () => Promise<void>): void {
+    if (this.next === undefined) this.run(work);
+  }
+  private async drain(): Promise<void> {
+    try {
+      for (let work = this.next; work !== undefined; work = this.next) (this.next = undefined), await work();
+    } finally { this.running = false; }
+  }
 }
 
 /** Settles once every chain `chains` names has settled with none replaced meanwhile: a write queued while it waits is waited for too. */

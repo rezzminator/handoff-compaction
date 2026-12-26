@@ -192,6 +192,22 @@ describe("a call with reply ends the turn: the plugin answers the party's next r
     expect(await replyRows(f)).toEqual([{ event: 'reply-delivered', party: 'main', chars: FINAL.length, joined: 1, raise: true }, { event: 'raised', party: 'main' }]);
   });
 
+  it('submits the raise again at the next turn end when its first submit failed', async () => {
+    const f = await begin();
+    await step(f, 64_000);
+    await replying(f);
+    await notify(f);
+    await ask(f);
+    await request(f);
+    const submit = f.$.prompt.submit;
+    let failed = false;
+    f.$.prompt.submit = (asked: { text: string }) => (failed ? submit(asked) : ((failed = true), Promise.reject(new Error('$.prompt.submit: aborted'))));
+    await ended(f).catch(() => {});
+    expect([failed, f.submitCalls]).toEqual([true, []]);
+    await ended(f);
+    expect(f.submitCalls).toEqual([{ text: RAISE }]);
+  });
+
   it("answers a sub-agent's next request with its message, which ends its run", async () => {
     const f = await begin();
     await spawn(f);

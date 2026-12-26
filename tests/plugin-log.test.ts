@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { afterEach, describe, expect, it } from 'vitest';
-import { APPEND_BATCH_ROWS, appendArgv, LEVEL_STALL_MS, levelFlushDue, levelRow, LevelStall, levelStalled, PLUGIN_LOG_CAP_BYTES, PLUGIN_LOG_HOLD_ROWS, PluginLogQueue, runAborted, type PluginLogIo } from '../plugins/handoff-compaction/src/plugin-log';
+import { appendArgv, LEVEL_STALL_MS, levelRow, LevelStall, levelStalled, PLUGIN_LOG_CAP_BYTES, PLUGIN_LOG_HOLD_ROWS, PluginLogQueue, runAborted, type PluginLogIo } from '../plugins/handoff-compaction/src/plugin-log';
 
 const exec = promisify(execFile);
 const TIMEOUT = '$.process.run failed: $.process.run(/bin/sh) aborted: still running after 15000ms';
@@ -385,18 +385,6 @@ describe('plugin log writer', () => {
       expect(names).toEqual(['info.jsonl', 'info.jsonl.1']);
       expect((await stat(join(dir, 'info.jsonl'))).size).toBe(size + row('one').length);
     }
-  });
-});
-
-describe('a burst of level rows', () => {
-  // A link alone in the chain writes; a burst writes once it holds a batch's worth, so rows arriving faster than the chain drains never wait forever.
-  it.each([
-    ['the only link, one row', 1, 1, true],
-    ['a link with more behind it, one row short of a batch', 5, APPEND_BATCH_ROWS - 1, false],
-    ['a link with more behind it, a batch held', 5, APPEND_BATCH_ROWS, true],
-    ['a link with more behind it, past a batch', 5, APPEND_BATCH_ROWS + 1, true],
-  ])('%s', (_name, links, batched, due) => {
-    expect(levelFlushDue(links, batched)).toBe(due);
   });
 });
 

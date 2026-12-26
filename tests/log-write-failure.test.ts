@@ -234,6 +234,41 @@ describe('a plugin log whose write never returns, through the adapter', () => {
   });
 });
 
+describe('a log writer that never returns holds rows, never work', () => {
+  it.each(['plugin-log', 'decision-log'])('%s: one write is out however many hooks run, no hook waits on it, and the rows wait under the 2,000-row hold', async (log) => {
+    const stuck: { release?: () => void } = {}, written: string[] = [], ok = { exitCode: 0, stdout: '', stderr: '' };
+    let hung = false, out = 0;
+    const f = fakeEngine({
+      env: { CLAUDE_CODE_AUTO_COMPACT_WINDOW: '100000' },
+      run: (argv, init) => {
+        if (argv[3] !== 'plugin-log' && argv[3] !== 'decision-log') return undefined;
+        const rows = argv[3] === 'plugin-log' ? argv.slice(10).filter((_, i) => i % 2 === 1) : (init?.stdin ?? '').split('\n').filter(Boolean);
+        if (argv[3] !== log) return ok;
+        out++;
+        const done = () => (out--, written.push(...rows), ok);
+        return hung ? (new Promise((resolve) => { stuck.release = () => resolve(done()); }) as unknown as Promise<never>) : done();
+      },
+    });
+    fakes.push(f);
+    const ask = () => f.dispatch('session.compact', { trigger: 'manual', messages: [{ role: 'user', text: 'go', toolUses: [], handle: 'm0' }] }, async () => ({ messages: [] }));
+    await f.dispatch('session.start', { reason: 'startup' }, async () => ({}));
+    await until(() => out === 0);
+    hung = true;
+    const most: number[] = [];
+    for (let i = 0; i < 2_100; i++) { await ask(); most.push(out); } // each returns though the write never does
+    expect(Math.max(...most)).toBe(1);
+    hung = false;
+    written.length = 0;
+    stuck.release!();
+    await f.dispatch('session.end', { reason: 'other' }, async () => ({}));
+    const events = written.map((line) => JSON.parse(line));
+    if (log === 'plugin-log') expect(events.filter((r) => r.event === 'plugin-log-rows-dropped').length).toBe(1);
+    else expect(lost(f.texts())).toHaveLength(1);
+    expect(events.length).toBeLessThanOrEqual(2_000 + 2 * 64);
+    expect(events.length).toBeGreaterThanOrEqual(2_000);
+  });
+});
+
 describe('only errors reach the screen', () => {
   const A1 = 'a1b2c3d4e5';
   const ok = { exitCode: 0, stdout: '', stderr: '' };

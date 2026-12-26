@@ -319,9 +319,9 @@ export const DRAWN = { event: 'ui.render', matchers: [{ component: 'UserMessage'
 const draws = new Map<string, (...args: any[]) => any>();
 const drawn = new Set<string>();
 /** A `UserMessage` draw: the plugin's answer, written once per id, text and answer (`engine` when it passed the row on), with the head of the text. */
-function userDraw($: EngineInterface, e: any, next: (e: any) => unknown): unknown {
+function userDraw($: EngineInterface, e: any, next: ((e: any) => unknown) & { signal: AbortSignal }): unknown {
   let passed: unknown, called = false;
-  const answer = (draws.get('UserMessage') ?? passOn)($, e, (x: unknown) => ((called = true), (passed = next(x))));
+  const answer = (draws.get('UserMessage') ?? passOn)($, e, Object.assign((x: unknown) => ((called = true), (passed = next(x))), { signal: next.signal }));
   const write = (result: unknown): unknown => {
     const text = String(e?.props?.text ?? ''), drew = called && result === passed ? 'engine' : result, key = json([e?.requestId, text, e?.props?.isExpanded, drew]);
     if (!drawn.has(key)) (drawn.add(key), writeRow($, { id: 0, phase: 'draw', hook: 'ui.render', input: { component: 'UserMessage', requestId: e?.requestId, text: text.slice(0, 200), chars: text.length, origin: e?.props?.origin, isExpanded: e?.props?.isExpanded }, result: drew }));
@@ -332,9 +332,9 @@ function userDraw($: EngineInterface, e: any, next: (e: any) => unknown): unknow
 /** A drawn tree's text: a column's children one line each, a row's run together. */
 const flat = (node: unknown): string => (typeof node === 'string' ? node : typeof node === 'object' && node !== null ? ((node as any).children ?? []).map(flat).join((node as any).props?.flexDirection === 'column' ? '\n' : '') : '');
 /** A handoff_compaction call's `ToolUse` draw: the plugin's answer as its text (`engine` when it passed the row on), written once per id, expansion and text; every other tool's row passes unrecorded. */
-function callDraw($: EngineInterface, e: any, next: (e: any) => unknown): unknown {
+function callDraw($: EngineInterface, e: any, next: ((e: any) => unknown) & { signal: AbortSignal }): unknown {
   let passed: unknown, called = false;
-  const answer = (draws.get('ToolUse') ?? passOn)($, e, (x: unknown) => ((called = true), (passed = next(x))));
+  const answer = (draws.get('ToolUse') ?? passOn)($, e, Object.assign((x: unknown) => ((called = true), (passed = next(x))), { signal: next.signal }));
   if (typeof e?.props?.tool !== 'string' || !e.props.tool.endsWith('__handoff_compaction')) return answer;
   const write = (result: unknown): unknown => {
     const drew = called && result === passed ? 'engine' : flat(result), key = json(['ToolUse', e?.requestId, e?.props?.isExpanded, drew]);

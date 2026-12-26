@@ -1,3 +1,4 @@
+import { callAborted } from './bounded';
 import { absent } from './disk';
 import { pluginLogDir } from './plugin-log';
 
@@ -217,7 +218,7 @@ export async function sayRenamedOnce(names: readonly string[], seam: RenamedSeam
  * One option variable, read through the adapter's own getter into `env`: its value when set, and for a read that failed the line naming it, the option then at its default.
  * Unset, the old name's getter (`getRenamedFrom`, reading `renamedFromVar(name)`) supplies it, honoured, and `env.renamed` gets the old name, which `sayRenamedOnce` says.
  */
-export async function readOptionVarInto(env: { vars: Record<string, string>; readErrors: string[]; renamed?: string[] }, name: string, get: () => Promise<string | undefined>, getRenamedFrom?: () => Promise<string | undefined>): Promise<void> {
+export async function readOptionVarInto(env: { vars: Record<string, string>; readErrors: string[]; renamed?: string[]; aborted?: unknown }, name: string, get: () => Promise<string | undefined>, getRenamedFrom?: () => Promise<string | undefined>): Promise<void> {
   let reading = name;
   try {
     let value = await get();
@@ -228,6 +229,7 @@ export async function readOptionVarInto(env: { vars: Record<string, string>; rea
     }
     if (value !== undefined) env.vars[name] = value;
   } catch (error) {
+    if (callAborted(error instanceof Error ? error.message : String(error))) env.aborted = error;
     env.readErrors.push(`handoff-compaction: reading ${reading} failed: ${error instanceof Error ? error.message : String(error)}; using the default`);
   }
 }
