@@ -127,7 +127,7 @@ function envSet($: EngineInterface, name: string, value: string | undefined): un
 }
 
 /** The plugin's state keys: Claude Code requires each ref's plugin and key as string literals, so each is spelled out; `tests/replay.test.ts` holds this list to the adapter's. */
-export const STATE_KEYS = ['calls', 'cards', 'copies', 'orders', 'prompts', 'shells', 'skills'] as const;
+export const STATE_KEYS = ['calls', 'cards', 'copies', 'orders', 'prompts', 'shells', 'skills', 'tasks'] as const;
 
 function stateGet($: EngineInterface, ref: { key: string; id?: string }): unknown {
   switch (ref.key) {
@@ -138,6 +138,7 @@ function stateGet($: EngineInterface, ref: { key: string; id?: string }): unknow
     case 'prompts': return $.state.get({ plugin: 'handoff-compaction', key: 'prompts', id: ref.id } as never);
     case 'shells': return $.state.get({ plugin: 'handoff-compaction', key: 'shells' } as never);
     case 'skills': return $.state.get({ plugin: 'handoff-compaction', key: 'skills', id: ref.id } as never);
+    case 'tasks': return $.state.get({ plugin: 'handoff-compaction', key: 'tasks' } as never);
     default: throw new Error(`recorder: state key ${ref.key} is not in STATE_KEYS (scripts/replay/recorder.ts)`);
   }
 }
@@ -151,6 +152,7 @@ function stateSet($: EngineInterface, ref: { key: string; id?: string }, value: 
     case 'prompts': return $.state.set({ plugin: 'handoff-compaction', key: 'prompts', id: ref.id } as never, value as never);
     case 'shells': return $.state.set({ plugin: 'handoff-compaction', key: 'shells' } as never, value as never);
     case 'skills': return $.state.set({ plugin: 'handoff-compaction', key: 'skills', id: ref.id } as never, value as never);
+    case 'tasks': return $.state.set({ plugin: 'handoff-compaction', key: 'tasks' } as never, value as never);
     default: throw new Error(`recorder: state key ${ref.key} is not in STATE_KEYS (scripts/replay/recorder.ts)`);
   }
 }

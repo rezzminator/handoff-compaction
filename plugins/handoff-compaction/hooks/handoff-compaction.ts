@@ -7,7 +7,7 @@ import { descriptionOf, keepLines, keepOutcome, pinnedBy, skillSplit, skillsName
 import { emptyHeld, frontierSize, missingOf, num, sizeLines, type Held } from '../src/lists';
 import { absent, loadParty, partyRoot, STATE_DIR, notSaved, NO_FOLDER, COPY_MEANS, UNREAD_MEANS, type FileProblem, type Fs } from '../src/disk'; import { stateRetentionArgv, STATE_RETENTION_DAYS } from '../src/state-retention'; import { renameFolders } from '../src/rename';
 import { storageApply, storageHeld } from '../src/storage'; import { keptOrders } from '../src/orders'; import { answersOf, workOf, type CallAnswer } from '../src/work';
-import { newLedger, markStart, addEntry, deliveryOf, enteredOf, holdSubmitted, runStartOf, dropRunStart, resolveSpawn, attributeSkill, shellsOf, factsFor, promptsAfter, isUserOrigin, keyOf, originKind, rowText, type PartyKey } from '../src/ledger'; import { restartFacts, restartKeep, restartParty, restartSession, restartShells, restartReplyOf, restartTranscript } from '../src/restart';
+import { newLedger, markStart, addEntry, deliveryOf, enteredOf, holdSubmitted, runStartOf, dropRunStart, resolveSpawn, attributeSkill, shellsOf, factsFor, promptsAfter, isUserOrigin, keyOf, originKind, rowText, type PartyKey } from '../src/ledger'; import { changeTasks, noteEnds, noteOwnerEnd, noteTasks, restoreTasks, snapshotTaken, wakingText, type TaskStore } from '../src/tasks'; import { restartFacts, restartKeep, restartParty, restartSession, restartShells, restartReplyOf, restartTranscript } from '../src/restart';
 import { KeptCopies, splitAtCall } from '../src/kept';
 import { PLUGIN_VERSION, buildWake, forkWake, mechanicalWake, landedLine, recentFiles, type AgentRow, type Landing } from '../src/wake'; import { briefFiles, readBriefFiles } from '../src/brief-files'; import { copyRow, RAISE_TEXT, rowKey, WAKE_OPENING, wakeHead, wakeRow } from '../src/wake-row';
 import { callItems, callKey, callResultRow, callRow, callTitles, withToggles } from '../src/call-row';
@@ -812,7 +812,7 @@ async function readStep(st: State, $: EngineInterface, e: TurnStepInput, r: Turn
 async function turnEnds(st: State, $: EngineInterface, e: TurnCompleteInput, signal: AbortSignal): Promise<void> {
   const key = keyOf(e.agentId);
   if (st.parties.takeReply(key) !== undefined) record(st, $, { event: 'reply-dropped', party: key, reason: e.reason });
-  if (key !== 'main') return land(st, $, key, st.parties.takeLanding(key));
+  if (key !== 'main') return (await noteOwnerEnd(taskStore(st, $), key), land(st, $, key, st.parties.takeLanding(key)));
   const party = st.parties.get('main'), tried = party.stored, asks = st.mainAsks;
   const door = turnEndDoor({ main: true, reason: e.reason, stored: tried?.compacts === true, passedOver: tried?.passedOver === true }); dbg(st, $, 'turn-end', { party: 'main', reason: e.reason, ...door });
   if (door.compact && !signal.aborted) { // an aborted hook begins no compaction: the frontier stays stored for the next turn end or ask
@@ -843,9 +843,9 @@ function replyFor(st: State, $: EngineInterface, e: TurnStepInput): string | und
 
 /** What the user submits is held until it enters main's conversation (noteAppend), as Enter only queues a prompt typed over a running turn; anyone else's is a notice; the command typed is named at Enter. */
 async function noteSubmit(st: State, $: EngineInterface, e: PromptSubmitInput): Promise<void> {
+  const origin = originKind(e.origin); if (origin === 'task-notification') await noteEnds(taskStore(st, $), e.text);
   if (e.isMeta) return;
   const at = await factTime($);
-  const origin = originKind(e.origin);
   st.pendingCommand = e.command?.name;
   if (isUserOrigin(origin)) st.submitted = holdSubmitted(st.submitted, { text: e.text, ...(e.command ? { command: e.command.name } : {}) });
   else st.ledger = addEntry(st.ledger, { kind: 'notice', party: 'main', at, origin, text: e.text });
@@ -854,7 +854,7 @@ async function noteSubmit(st: State, $: EngineInterface, e: PromptSubmitInput): 
 /** The files a finished call touched and the task list it set, as the party's work (src/work.ts); main's answered AskUserQuestion, as the user's words. */
 async function noteWork(st: State, $: EngineInterface, party: PartyKey, e: Record<string, unknown>, answer: ToolCallResult): Promise<void> {
   for (const fact of workOf(String(e.tool), toolInput(e), answer as CallAnswer)) { const at = await factTime($); st.ledger = addEntry(st.ledger, { kind: 'work', party, at, fact }); }
-  const answered = party === 'main' ? answersOf(String(e.tool), toolInput(e), answer as CallAnswer) : undefined;
+  await noteTasks(taskStore(st, $), String(e.tool), toolInput(e), answer as CallAnswer, party, () => factTime($)); const answered = party === 'main' ? answersOf(String(e.tool), toolInput(e), answer as CallAnswer) : undefined;
   if (answered === undefined) return;
   const at = await factTime($); st.ledger = addEntry(st.ledger, { kind: 'user', party: 'main', at, text: answered.text, answer: answered.said });
   await restoreKept(st, $, 'main');
@@ -901,13 +901,14 @@ function restoreKept(st: State, $: EngineInterface, party: PartyKey, signal?: Ab
   // The first caller's work: a waiting hook's abort ends its wait (bounded.ts `untilAborted`).
   return untilAborted(restoring, signal, `restoring what ${party} kept`).then((done) => (done || signal?.aborted === true || (own && !again) ? undefined : restoreKept(st, $, party, signal, own ? false : again)));
 }
+const taskStore = (st: State, $: EngineInterface): TaskStore => ({ log: () => st.ledger.tasks, hold: (tasks) => void (st.ledger = { ...st.ledger, tasks }), kept: async () => (await $.state.get({ plugin: 'handoff-compaction', key: 'tasks' })).value, save: (log) => $.state.set({ plugin: 'handoff-compaction', key: 'tasks' }, log as import('../contract').HandoffCompactionTasks), failed: (error) => void (callAborted(message(error)) || say(st, $, `handoff-compaction: keeping the background commands failed: ${message(error)}; a wake says they are unknown`, 'warning', { event: 'facts-read-failed', where: 'taskStore', error: message(error) })) }); // the background commands' record (tasks.ts), saved with no `lasts`, as the shells are
 async function restoreParty(st: State, $: EngineInterface, party: PartyKey, signal?: AbortSignal): Promise<void> {
   const session = await sessionIdOf(st, $), id = `${session}/${party}`; await restoreHeld(st, $, party, id, signal); const parties = st.parties, files = parties.get(party).files; if (files === undefined) return; // no folder: nothing kept; `parties` tells a conversation started over meanwhile
   const out = await restartFacts(fsOf(st, $), files, party, { ledger: { get: () => st.ledger, set: (ledger) => st.parties === parties && ((st.ledger = ledger), true) }, sent: st.sent, now: await $.clock.now(), earlier: async () => ({ prompts: (await $.state.get({ plugin: 'handoff-compaction', key: 'prompts', id })).value as import('../contract').HandoffCompactionPrompt[] | undefined, skills: (await $.state.get({ plugin: 'handoff-compaction', key: 'skills', id })).value }), transcript: (before) => restartTranscript((argv, cwd) => $.process.run(argv, { cwd, timeoutMs: 30_000 }), st.configDir, session, party, before) }).catch((error: unknown) => signal?.aborted === true || callAborted(message(error)) ? Promise.reject(error) : (say(st, $, `handoff-compaction: reading the facts recorded for ${party} failed: ${message(error)}; its wake carries what this process records`, 'error', { event: 'facts-read-failed', where: 'restoreParty', party, error: message(error) }), st.parties === parties && (st.ledger = { ...st.ledger, unread: [...(st.ledger.unread ?? []), party] }), { problems: [], backfilled: 0, healed: [] }));
   throwIfAborted(out.problems);
   for (const p of out.problems) say(st, $, `handoff-compaction: ${files.root}/${p.file} could not be read: ${p.error}; ${p.copy === true ? COPY_MEANS : 'the facts it holds are left out'}`, 'warning', { event: 'facts-read-failed', where: 'restoreParty', party, file: p.file, error: p.error }); if (out.backfilled > 0) record(st, $, { event: 'facts-backfilled', party, facts: out.backfilled });
   for (const h of out.healed) record(st, $, { event: 'facts-healed', where: 'restoreParty', party, files: h.file, count: h.dropped, ...(h.error !== undefined ? { error: h.error } : {}) }); // a doubled chunk (a merged state folder) read once per line, its write-back's failure named
-  restartParty(st.parties, party, files, st.ledger); if (party === 'main') { const kept = await restartSession(files, st, () => $.env.get('CLAUDE_CODE_PROMPT_CACHE_TTL')); Object.assign(st, kept.values); for (const k of kept.installedSince) st.installedSince.add(k); if (st.parties === parties) st.ledger = restartShells(st.ledger, (await $.state.get({ plugin: 'handoff-compaction', key: 'shells' })).value); }
+  await restoreTasks({ ...taskStore(st, $), hold: (tasks) => void (st.parties === parties && (st.ledger = { ...st.ledger, tasks })) }, async () => (await $.state.get({ plugin: 'handoff-compaction', key: 'shells' })).value, () => st.ledger.entries.some((e) => e.kind === 'shells')); restartParty(st.parties, party, files, st.ledger); if (party === 'main') { const kept = await restartSession(files, st, () => $.env.get('CLAUDE_CODE_PROMPT_CACHE_TTL')); Object.assign(st, kept.values); for (const k of kept.installedSince) st.installedSince.add(k); if (st.parties === parties) st.ledger = restartShells(st.ledger, (await $.state.get({ plugin: 'handoff-compaction', key: 'shells' })).value); }
 }
 /** A party's held frontier, loaded from its files (disk.ts `loadParty`). */
 async function restoreHeld(st: State, $: EngineInterface, party: PartyKey, id: string, signal?: AbortSignal): Promise<void> {
@@ -932,7 +933,7 @@ function fsOf(st: State, $: EngineInterface): Fs { const { stat, rename, remove,
 async function noteRun(st: State, $: EngineInterface, e: TurnStartInput): Promise<void> {
   const key = keyOf(e.agentId);
   const first = key !== 'main' && st.parties.get(key).requests === 0; // the first run begins with the brief, recorded at agent.spawn
-  st.parties.newTurn(key);
+  st.parties.newTurn(key); if (key !== 'main') await noteEnds(taskStore(st, $), wakingText(e.text)); // a parked sub-agent woken by its own command
   const at = key === 'main' || first ? undefined : await factTime($), fact = at === undefined ? undefined : runStartOf(st.ledger, key, e.text, at); // the ledger is read after the wait: the resume's agent.spawn can land during it
   if (fact !== undefined) (st.ledger = addEntry(st.ledger, fact), await restoreKept(st, $, key));
 }
@@ -940,7 +941,7 @@ async function noteRun(st: State, $: EngineInterface, e: TurnStartInput): Promis
 /** A row entering a conversation: a wake's facts in main's, hidden where drawn as something else (kept.ts `built`); main's, the user's prompt it is (ledger.ts `enteredOf`), unless it is the copy of one an install kept; one delivered into a running sub-agent mid-turn (a child's return, a coordinator's note), what it received; each recorded once, as it entered. */
 async function noteAppend(st: State, $: EngineInterface, e: SessionAppendInput): Promise<void> {
   const now = await factTime($), main = keyOf(e.agentId) === 'main'; await tablesOf(st, $); if (e.door === 'note') return void (main && rowText(e.message).startsWith(WAKE_OPENING.facts) && (st.copies.built(e.uuid), $.ui.invalidate('ui.render'), void guard(st, $, 'tables', () => keepTables(st, $)))); // a wake's facts, drawn as nothing even when Claude Code draws them as a notification they quote (kept.ts `built`)
-  const { entry, held, copy } = main ? enteredOf(st.submitted, e, now, st.copies.prompts) : { entry: e.door === 'delivery' ? deliveryOf(e, now) : undefined, held: st.submitted, copy: undefined };
+  if (originKind(e.origin) === 'task-notification') await noteEnds(taskStore(st, $), rowText(e.message)); const { entry, held, copy } = main ? enteredOf(st.submitted, e, now, st.copies.prompts) : { entry: e.door === 'delivery' ? deliveryOf(e, now) : undefined, held: st.submitted, copy: undefined };
   st.submitted = held; if (copy !== undefined) (st.copies.entered(copy, e.uuid), $.ui.invalidate('ui.render'), void guard(st, $, 'tables', () => keepTables(st, $))); else st.parties.joined(keyOf(e.agentId)); // the row an install kept, appended again, drawn as nothing (kept.ts `KeptCopies`); any other joined the conversation
   dbg(st, $, main ? 'entry' : 'delivery', { door: e.door, agentId: e.agentId ?? null, origin: originKind(e.origin), uuid: e.uuid, recorded: entry !== undefined, ...(copy !== undefined ? { copy: true } : {}) }); if (main && e.door === 'command' && rowText(e.message).includes('<local-command-stdout>Set model to')) void switchDecide(st, $, 'session.append', (held) => switchPicked(held)); // the user's own /model pick wins; a cancelled one prints "Kept model as" and changes nothing
   if (entry !== undefined) (st.ledger = addEntry(st.ledger, entry), await restoreKept(st, $, keyOf(e.agentId)));
@@ -969,7 +970,7 @@ async function noteSpawn(st: State, $: EngineInterface, e: AgentSpawnInput, r: A
 
 /** The shells and crons running at a stop, the stopping sub-agent left out: the latest snapshot is a fact of every wake. */
 async function noteShells(st: State, $: EngineInterface, e: Record<string, unknown>, stopping?: string): Promise<void> {
-  const at = await factTime($), shells = { at, ...shellsOf(e, stopping) }; st.ledger = addEntry(st.ledger, { kind: 'shells', ...shells });
+  const at = await factTime($), shells = { at, ...shellsOf(e, stopping) }; st.ledger = addEntry(st.ledger, { kind: 'shells', ...shells }); await changeTasks(taskStore(st, $), (log) => snapshotTaken(log, at, shells.tasks.map((t) => t.id))); // the record before the shells: a kept snapshot with no record is an earlier build's (tasks.ts `restoreTasks`)
   await $.state.set({ plugin: 'handoff-compaction', key: 'shells' }, shells); // no `lasts`: a plugin reload reads it back (restart.ts `restartShells`), a new process, whose shells are gone, does not
 }
 

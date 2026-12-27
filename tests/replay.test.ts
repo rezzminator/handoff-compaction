@@ -181,7 +181,7 @@ export const INVARIANTS: Record<Name, (view: View, recorded: boolean) => Verdict
     }
     return { subjects, failures };
   },
-  I8(view) {
+  I8(view, recorded) {
     const failures: string[] = [];
     let subjects = 0;
     for (const c of view.filter((i) => wakeOf(i) !== undefined)) {
@@ -198,8 +198,12 @@ export const INVARIANTS: Record<Name, (view: View, recorded: boolean) => Verdict
         if (tied(t) && (!wake.includes(String(t.id)) || (typeof t.command === 'string' && !wake.includes(t.command)))) failures.push(`I8 ${at(c)}: shell ${t.id} of ${stop.hook} #${stop.id} is not in the wake`);
         if (!tied(t) && wake.includes(`- ${t.type} ${t.id} `)) failures.push(`I8 ${at(c)}: shell ${t.id} of ${stop.hook} #${stop.id}, another party's, is listed in the wake`);
       }
+      // another party's command started since the snapshot is counted too; a wake the live build recorded predates that
+      const since = view.filter((i) => i.seq > stop.seq && i.seq < c.seq && i.hook === 'tool.call' && i.input?.agentId !== agent && typeof i.end?.result?.result?.backgroundTaskId === 'string' && !tasks.some((t: any) => t.id === i.end!.result.result.backgroundTaskId)).length;
       const others = agent === undefined ? 0 : tasks.filter((t: any) => !tied(t)).length + (stop.input?.session_crons ?? []).length;
-      if (others > 0 && !wake.includes(`(not listed: ${others} other background task${others === 1 ? '' : 's'} or cron${others === 1 ? '' : 's'} of this session, not recorded as yours)`)) failures.push(`I8 ${at(c)}: the ${others} other tasks and crons of ${stop.hook} #${stop.id} are not counted in the wake`);
+      const counted = (n: number): boolean => wake.includes(`(not listed: ${n} other background task${n === 1 ? '' : 's'} or cron${n === 1 ? '' : 's'} of this session, not recorded as yours)`);
+      const expected = agent === undefined ? 0 : others + since;
+      if (expected > 0 && !counted(expected) && !(recorded && counted(others))) failures.push(`I8 ${at(c)}: the ${others} other tasks and crons of ${stop.hook} #${stop.id} are not counted in the wake`);
     }
     return { subjects, failures };
   },

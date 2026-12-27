@@ -1,6 +1,7 @@
 // The wake: what a compaction installs. [start…] [facts] [frontier] [tail…] — the facts and the frontier are built here from
 // typed values; a sub-agent's start and the tail are the engine's own messages, chosen in kept.ts and returned untouched.
 // Pure: files, agents and the clock arrive as inputs.
+import { backgroundSection } from './tasks';
 import { NO_FRONTIER_WRITTEN } from './goals-text';
 import { SUBAGENT_SUFFIX } from './base-prompt';
 import { andList, DEFAULT_TOOL, k as kilo } from './nudge';
@@ -73,8 +74,10 @@ export type WakeFacts = {
   };
   /** A sub-agent's only (ledger.ts `Facts`): `shells` then holds the tasks tied to it, and this many other tasks and crons of the session are counted, never listed. */
   otherTasks?: number;
-  /** Background commands started after `shells` was taken, which it cannot list. */
-  backgroundSince?: number;
+  /** Background commands started after `shells` was taken and not known to have ended (ledger.ts `Facts`). */
+  started?: readonly { id?: string; type: string; command: string }[];
+  /** Commands started before this plugin loaded may be missing. */
+  tasksUnread?: true;
   /** The files the party's finished calls touched, newest first, and its task list as last set. */
   work?: { files: readonly { path: string; tag: 'R' | 'E' | 'W' }[]; commands?: readonly { command: string; description?: string }[]; tasks: readonly string[] };
   startedAt?: number;
@@ -320,18 +323,7 @@ function renderFacts<M extends WakeMessage>(input: Shared<M>, facts: WakeFacts, 
     }
   }
 
-  if (facts.shells === undefined) sections.push({ text: '## Background shells and crons\n(unknown: no Stop event yet in this process)', content: false });
-  else {
-    const rows = [
-      ...facts.shells.tasks.filter((t) => t.id !== input.self).map((t) => `- ${t.type} ${t.id} ${t.status}: ${t.command ?? t.description}`),
-      ...facts.shells.crons.map((c) => `- cron ${c.id} ${c.schedule}${c.recurring ? ' recurring' : ''}: ${c.prompt}`),
-    ];
-    const since = facts.backgroundSince ?? 0, others = facts.otherTasks;
-    const header = `## Background shells and ${others === undefined ? 'crons (session-wide, ' : 'agents you started ('}from the Stop event ${age(input.now - facts.shells.at)} before install${since === 0 ? '' : `; ${since} background command${since === 1 ? '' : 's'} started since ${since === 1 ? 'is' : 'are'} not in this list`})`;
-    // What another party started is counted with no id or command: nothing there for the woken sub-agent to wait on, stop or look up.
-    const rest = others === undefined || others === 0 ? [] : [`(not listed: ${others} other background task${others === 1 ? '' : 's'} or cron${others === 1 ? '' : 's'} of this session, not recorded as yours)`];
-    sections.push({ text: [header, ...(rows.length > 0 ? rows : ['(none running)']), ...rest].join('\n'), content: rows.length > 0 });
-  }
+  sections.push(backgroundSection(facts, input.self, (at) => age(input.now - at)));
 
   if (files.length > 0) {
     // each already cut to LOAD_FILE_MAX_LINES (frontier.ts `sliceFile`); no room and no count cap

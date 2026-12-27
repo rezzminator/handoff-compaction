@@ -1,5 +1,6 @@
 // The ledger: typed facts recorded as events happen, reduced by pure functions. Nothing is read from rendered text.
 
+import { NO_TASKS, type BackgroundCommand, type TaskLog } from './tasks';
 import { workSummary, type WorkFact, type WorkSummary } from './work';
 
 export type PartyKey = 'main' | 'unknown' | `agent:${string}` | `spawn:${string}`;
@@ -34,7 +35,7 @@ export type EntryInput = Without<LedgerEntry, 'seq'>;
 
 /** `restored`: the facts put back from before this process (`putBack`): kept prompts and skills, and the transcript's (ledger-rebuild.ts). */
 /** `dropped`: facts taken back out of `entries` (`dropRunStart`), which a journal that already holds one retracts (ledger-journal.ts `journalPending`); `unread`: the parties whose earlier facts could not be read back. */
-export type Ledger = { startedAt?: number; startReason?: string; nextSeq: number; entries: readonly LedgerEntry[]; restored?: number; dropped?: readonly LedgerEntry[]; unread?: readonly PartyKey[] };
+export type Ledger = { startedAt?: number; startReason?: string; nextSeq: number; entries: readonly LedgerEntry[]; restored?: number; dropped?: readonly LedgerEntry[]; unread?: readonly PartyKey[]; /** Never journaled (tasks.ts). */ tasks?: TaskLog };
 
 /**
  * The ledger with older facts put back, numbered below every seq it holds, so none reads as arriving after a call stored
@@ -271,8 +272,10 @@ export type Facts = {
   shells?: ShellsEntry;
   /** A sub-agent's only: the session's other tasks and crons, itself left out, which nothing ties to it. */
   otherTasks?: number;
-  /** Background commands started after `shells` was taken, a running shell the snapshot cannot list: any party's for main, its own for a sub-agent. */
-  backgroundSince: number;
+  /** Commands started after `shells` was taken (or with no snapshot, at all) and not known to have ended: any party's for main, its own for a sub-agent. */
+  started: readonly BackgroundCommand[];
+  /** Commands started before this plugin loaded may be missing. */
+  tasksUnread?: true;
   /** The files the party's calls touched and its task list, from its finished tool calls. */
   work: WorkSummary;
   startedAt?: number;
@@ -310,14 +313,23 @@ export function factsFor(ledger: Ledger, party: PartyKey, opts: { keptTexts: rea
     const id = e.party.slice('agent:'.length);
     children.set(id, { id, ...(e.subagentType !== undefined ? { subagentType: e.subagentType } : {}), ...(e.description !== undefined ? { description: e.description } : {}) });
   }
-  // The snapshot is session-wide. A sub-agent is given the tasks tied to it (a Stop event names a shell by the command its call sent) and a count of the rest.
+  // What ended since the snapshot is not running; an agent is left to it, as a resumed one keeps its id.
+  const log = ledger.tasks ?? NO_TASKS, ended = new Set(log.ended), listed = new Set(snapshot?.tasks.map((t) => t.id));
+  const running = snapshot?.tasks.filter((t) => !ended.has(t.id) || /agent|workflow|teammate/.test(t.type));
+  const since = log.open.filter((c) => (c.id === undefined || (!ended.has(c.id) && !listed.has(c.id))) && (snapshot === undefined || c.at >= snapshot.at));
+  // The snapshot is session-wide. A sub-agent is given the tasks tied to it (by the id its call was answered with, or the command its call sent, which a Stop event may cut short) and a count of the rest.
   const self = party.startsWith('agent:') ? party.slice('agent:'.length) : undefined;
-  let shells = snapshot, otherTasks: number | undefined;
-  if (self !== undefined && snapshot !== undefined) {
-    const ran = new Set(mine('work', party).flatMap((e) => (e.fact.kind === 'command' ? [e.fact.command] : [])));
-    const tasks = snapshot.tasks.filter((t) => (t.command !== undefined && ran.has(t.command)) || children.has(t.id));
-    shells = { ...snapshot, tasks, crons: [] };
-    otherTasks = snapshot.tasks.filter((t) => t.id !== self).length - tasks.length + snapshot.crons.length;
+  let shells = snapshot === undefined ? undefined : { ...snapshot, tasks: running! }, otherTasks: number | undefined;
+  const started = self === undefined ? since : since.filter((c) => c.party === party);
+  if (self !== undefined) {
+    const ran = mine('work', party).flatMap((e) => (e.fact.kind === 'command' ? [e.fact.command] : []));
+    const ids = new Set(log.open.flatMap((c) => (c.party === party && c.id !== undefined ? [c.id] : [])));
+    // A task another party is recorded to have started is its own, whatever command this one also sent.
+    const theirs = new Set(log.open.flatMap((c) => (c.party !== party && c.id !== undefined ? [c.id] : [])));
+    const sent = (command: string): boolean => { const head = command.replace(/(\.\.\.|\u2026) ?\[\+\d+ chars\]$/, ''); return head === command ? ran.includes(command) : ran.some((r) => r.startsWith(head)); };
+    const tasks = running?.filter((t) => ids.has(t.id) || (!theirs.has(t.id) && t.command !== undefined && sent(t.command)) || children.has(t.id)) ?? [];
+    if (shells !== undefined) shells = { ...shells, tasks, crons: [] };
+    otherTasks = (running?.filter((t) => t.id !== self).length ?? 0) - tasks.length + (snapshot?.crons.length ?? 0) + since.length - started.length;
   }
   return {
     user: kept,
@@ -331,7 +343,8 @@ export function factsFor(ledger: Ledger, party: PartyKey, opts: { keptTexts: rea
     unattributedSkills: newestFirst('unknown').filter((s) => !carried.has(s.skill)).filter(fresh),
     shells,
     ...(otherTasks !== undefined ? { otherTasks } : {}),
-    backgroundSince: snapshot === undefined ? 0 : entries.filter((e) => e.kind === 'work' && (self === undefined || e.party === party) && e.fact.kind === 'command' && e.fact.background === true && e.at > snapshot.at).length,
+    started,
+    ...(log.unread === true ? { tasksUnread: true as const } : {}),
     work: workSummary(mine('work', party).map((e) => e.fact)),
     startedAt: ledger.startedAt,
     startReason: ledger.startReason,

@@ -873,7 +873,16 @@ compaction dropped. It holds, each section only when it has content:
 - the background shells and crons, from the newest Stop event, with its age;
   before any Stop event it says the running shells are unknown. A plugin
   reload keeps the newest snapshot (Claude Code's session state, no `lasts`);
-  a new process does not, as its shells are gone. Main's wake
+  a new process does not, as its shells are gone. A Bash call answered with
+  a background task id (asked for, or moved there by its timeout, the user or a
+  plugin) and a Monitor are recorded the same way (`tasks` in session state),
+  with what ended them: a completion notification, a TaskStop, a later snapshot
+  that lacks them, or, for one Claude Code says dies with it, its sub-agent's
+  final response. One started after the snapshot and not known to have ended is
+  listed as `{type} {task id} started since the snapshot: {command}`;
+  `(none running)` stands only when no row is left. A reload that finds a
+  snapshot with no such record (an earlier build's) says those commands are
+  unknown. Main's wake
   (`## Background shells and crons (session-wide, from the Stop event {age}
   before install…)`) lists every task and cron of that snapshot. A
   sub-agent's (`## Background shells and agents you started (from the Stop
@@ -884,8 +893,9 @@ compaction dropped. It holds, each section only when it has content:
   itself left out, is counted in one line with no id and no command, `(not
   listed: N other background task(s) or cron(s) of this session, not recorded
   as yours)`, absent when N is 0 (`Facts.otherTasks`; the filtered
-  `Facts.shells`). The heading's "started since" count counts only the
-  sub-agent's own background commands; main's counts every party's. The
+  `Facts.shells`). A command
+  started since the snapshot is listed to the sub-agent only when it started it,
+  else counted in that line; main lists every party's. The
   commands a party ran are kept with its facts on disk, so after a plugin
   reload a shell the sub-agent started before the reload is still listed;
 - the files the frontier asked to carry, each at most 250 lines;
