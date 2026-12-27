@@ -2,7 +2,7 @@
 // happen: one started after a plugin reload, a resume or a restart. The transcript is read through look_back's own doors
 // (look-back.ts `findTranscriptArgv`, `pageArgv`, `parseEntries`); facts the ledger already holds win.
 
-import { findTranscriptArgv, firstFound, pageArgv, parseEntries, processOutput, type LookBackEntry } from './look-back';
+import { findTranscriptArgv, firstFound, pageArgv, parseEntries, processOutput, type LookBackEntry, type PageStart } from './look-back';
 import { isUserOrigin, originKind, putBack, type EntryInput, type Ledger, type PartyKey } from './ledger';
 import { answersOf, workOf, type CallAnswer } from './work';
 
@@ -27,14 +27,25 @@ export async function transcriptOf(run: TranscriptRun, configDir: string, sessio
   return firstFound(processOutput(out, 'transcript lookup'));
 }
 
-/** Every conversation row of the transcript, page by page (look-back.ts `pageArgv`), parsed by look_back's parser. */
-export async function transcriptEntries(run: TranscriptRun, file: string): Promise<LookBackEntry[]> {
+/** What a read took from the transcript: the bytes of the file read and the rows it returned. */
+export type ReadStats = { bytes: number; rows: number };
+
+/**
+ * The transcript's conversation rows (with `replies`, only those the reply lookup can use), page by page, each page starting
+ * at the byte the last one ended (look-back.ts `pageArgv`), parsed by look_back's parser. `read` takes what was read.
+ */
+export async function transcriptEntries(run: TranscriptRun, file: string, replies = false, read?: ReadStats): Promise<LookBackEntry[]> {
   const entries: LookBackEntry[] = [];
-  for (let from = 1; ;) {
-    const page = processOutput(await run(pageArgv(file, from), file.replace(/\/[^/]*$/, '') || '/'), 'transcript read', true), more = /(?:^|\n)@next:(\d+)\n?$/.exec(page);
-    entries.push(...parseEntries(more === null ? page : page.slice(0, more.index)));
-    if (more === null) return entries;
-    from = Number(more[1]);
+  for (let at: PageStart = { line: 1, offset: 0, asked: '' }; ;) {
+    const page = processOutput(await run(pageArgv(file, at, replies), file.replace(/\/[^/]*$/, '') || '/'), 'transcript read', true);
+    const mark = /(?:^|\n)@(?:next:(\d+) (\d+)((?: [^ \n]+)*)|end:(\d+))\n?$/.exec(page);
+    if (mark === null) throw new Error('transcript read: the page does not say where it ended');
+    for (const entry of parseEntries(page.slice(0, mark.index))) entries.push(entry);
+    if (mark[4] !== undefined) {
+      if (read !== undefined) Object.assign(read, { bytes: Number(mark[4]), rows: entries.length });
+      return entries;
+    }
+    at = { line: Number(mark[1]), offset: Number(mark[2]), asked: mark[3]!.trim() };
   }
 }
 
