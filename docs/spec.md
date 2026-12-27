@@ -1267,10 +1267,10 @@ breakdown's `autoCompactThreshold` (about 63k with
 `CLAUDE_CODE_AUTO_COMPACT_WINDOW=100000`), against its compaction window
 `rawMaxTokens`. When auto-compaction is off, or no breakdown is reported, a
 warning row says which, and the ask point is taken as `rawMaxTokens`, else the
-window. A sub-agent's frontier installs only at such an ask, so **set
-`CLAUDE_CODE_AUTO_COMPACT_WINDOW=100000`**: when the compaction window Claude
-Code reports is above 100000 the plugin says so once at start, with that
-window, its source and the ask point. It also says once at start when main's
+window. A sub-agent's frontier installs only at such an ask, so
+`CLAUDE_CODE_AUTO_COMPACT_WINDOW=100000`, an option, makes it install sooner:
+when the compaction window Claude Code reports is above 100000 a warning row
+says so once at start, with that window, its source and the ask point. It also says once at start when main's
 fixed context (its system prompt, tools, memory files and listings, everything
 but its messages) is at or above where main with no frontier is compacted, the
 higher of its ceiling and its ask point: no compaction goes below that
@@ -1292,8 +1292,7 @@ this rule. It is requested upstream in
 Claude Code can install the plugin and still not load its hooks module: a
 build that does not know an event the module hooks refuses the whole module,
 and its own rollout switch for function hooks, saved off on the machine by an
-earlier session, keeps every installed plugin's module out, whatever
-`CLAUDE_CODE_ENABLE_FUNCTION_HOOKS` says. Nothing is then nudged or held. Or
+earlier session, keeps every installed plugin's module out. Nothing is then nudged or held. Or
 it loads the module, and its built-in `cc-plugin-sec-default` (a Team or
 Enterprise account, managed settings) keeps it out of compaction: the model is
 nudged and its handoff stored, but no ask reaches the plugin. Either way,
@@ -1302,9 +1301,10 @@ compacts main at that window, over and over when its fixed context fills most
 of it.
 
 A settings hook, which Claude Code runs even then, says so on screen at a
-chat's start or resume: that the plugin is not running or is kept out of compaction, that a set
-`CLAUDE_CODE_AUTO_COMPACT_WINDOW` only compacts the chat early until it does,
-and where to read why. It never blocks the start and changes nothing. A chat
+chat's start or resume. On a Claude Code older than the plugin needs the line
+names both versions and the fix, `claude update`. Otherwise it says that the
+plugin is not running or is kept out of compaction, and that a set
+`CLAUDE_CODE_AUTO_COMPACT_WINDOW` compacts the chat early. It never blocks the start and changes nothing. A chat
 the module runs in is told apart by a mark, `HANDOFF_PLUGIN_RUNNING_IN`
 set to the session's id around that hook; the id keeps a chat started from
 inside another from reading its parent's mark as its own. The variable is

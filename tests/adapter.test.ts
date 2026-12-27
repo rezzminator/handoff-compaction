@@ -140,7 +140,7 @@ describe('the compaction window warning (R33)', () => {
     fakes.push(f);
     await f.dispatch('session.start', { reason: 'startup' }, async () => ({}));
     expect(f.texts().filter((t) => t.includes('CLAUDE_CODE_AUTO_COMPACT_WINDOW'))).toEqual([]);
-    expect(await logged(f, 'warnings', 'compact-window')).toEqual(['Claude Code compacts against a 1M window (model-default) and asks to compact from about 967k, so a frontier installs no earlier. Set CLAUDE_CODE_AUTO_COMPACT_WINDOW to 100000 in your settings env.']);
+    expect(await logged(f, 'warnings', 'compact-window')).toEqual(['Claude Code compacts against a 1M window (model-default) and asks to compact from about 967k, so a sub-agent\'s frontier installs no earlier. To have sub-agents compact sooner, set CLAUDE_CODE_AUTO_COMPACT_WINDOW to 100000 in your settings env.']);
   });
 
   it("names a breakdown or threshold Claude Code did not report, and the ask point taken instead", async () => {

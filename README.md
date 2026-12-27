@@ -7,7 +7,7 @@
 [![Claude Code plugin](https://img.shields.io/badge/Claude%20Code-plugin-D97757)](https://docs.claude.com/en/docs/claude-code/plugins)
 [![Version](https://img.shields.io/badge/version-5.0.0-blue)](./CHANGELOG.md)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](./LICENSE)
-[![Tests](https://img.shields.io/badge/tests-1938%20passing-brightgreen)](#more)
+[![Tests](https://img.shields.io/badge/tests-1948%20passing-brightgreen)](#more)
 [![Built with Professor](https://img.shields.io/badge/built%20with-Professor-8A2BE2)](https://github.com/rezzminator/professor)
 
 </div>
@@ -28,27 +28,15 @@
 
 ## Install
 
-You need Claude Code with function hooks, an early-access feature. Where Claude Code leaves them off, the plugin [says so at the chat's start](docs/reference.md#limits).
-
-**1.** Add this to `~/.claude/settings.json`:
-
-```json
-{
-  "env": {
-    "CLAUDE_CODE_ENABLE_FUNCTION_HOOKS": "1",
-    "CLAUDE_CODE_AUTO_COMPACT_WINDOW": "100000"
-  }
-}
-```
-
-**2.** Install the plugin:
-
 ```sh
-claude plugin marketplace add rezzminator/professor
-claude plugin install handoff-compaction@professor
+claude plugin install handoff-compaction --marketplace rezzminator/professor
 ```
 
-**3.** Start a new session. There is nothing else to set. The plugin sends one anonymous install ping a day, no prompts or paths; `DO_NOT_TRACK=1` turns it off ([what it sends](docs/reference.md#install-count)).
+Or inside Claude Code: `/plugin install handoff-compaction --marketplace rezzminator/professor`. Then start a new chat, or type `/reload-plugins`. It keeps itself up to date.
+
+- Needs Claude Code 2.1.333 or later.
+- Update by hand: `claude plugin update handoff-compaction@professor`. Remove: `claude plugin uninstall handoff-compaction@professor`.
+- Sends one anonymous install count a day, no prompts or paths; `DO_NOT_TRACK=1` in the environment turns it off ([what it sends](docs/reference.md#install-count)).
 
 Coming from forward-compaction? It [moves over by itself](docs/reference.md#renamed-from-forward-compaction).
 
@@ -77,6 +65,17 @@ The same ten-turn chat on Sonnet 5.5, five times on each side, three compactions
 | Wait at each compaction | 17.4 s | **5.6 s** |
 
 One scenario and one model. The [full table and longer chats](docs/benchmark.md) also show where Claude Code's own compaction wins.
+
+## For agents
+
+- Install: `claude plugin install handoff-compaction --marketplace rezzminator/professor`. It ends with `✔ Successfully installed plugin: handoff-compaction@professor (scope: user)`. Every option is optional.
+- Version: `claude --version` must print 2.1.333 or later; `claude update` fixes an older one.
+- Runs: a module inside Claude Code, with short `/bin/sh` commands for its files. Nothing of it keeps running once the chat ends.
+- Writes: `~/.local/state/handoff-compaction/` (each chat's handoffs, logs, the install id). Once, in `~/.claude/settings.json`, it turns on Claude Code's auto-update for the marketplace it came from (with `FORCE_AUTOUPDATE_PLUGINS=1` when Claude Code's own updater is off; switch it off in `/plugin` → Marketplaces).
+- Sends: one anonymous install count a day at most to `install-ping.rezzminator.workers.dev`: a random id, the version, the OS and architecture ([Install count](docs/reference.md#install-count)). `DO_NOT_TRACK=1` in the environment turns it off. For a sub-agent on another model than the main chat it also asks Anthropic's Models API for that model's context window, with the session's own login.
+- Check: `claude plugin list` shows `handoff-compaction@professor` with `Status: ✔ enabled`; the line `hooks module handoff-compaction@professor loaded` in the file `claude --debug-file {path}` writes.
+- Remove: `claude plugin uninstall handoff-compaction@professor`. `~/.local/state/handoff-compaction/` stays until you delete it.
+- `Cannot add marketplace "professor"` or `Marketplace "professor" is already added from a different source`: another repository was added under that name. `claude plugin marketplace remove professor` removes it, its plugins and their saved options; then run the install command again for each plugin.
 
 ## More
 

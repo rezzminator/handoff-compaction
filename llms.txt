@@ -2,7 +2,7 @@
 
 > A Claude Code plugin that replaces the built-in compaction. The working model writes its own handoff (orders, goals, decisions, done, remaining, next) through one tool, `handoff_compaction`, and the plugin installs it in place of the old conversation, with the user's messages word for word. It covers the main chat and every sub-agent.
 
-Install: set `CLAUDE_CODE_ENABLE_FUNCTION_HOOKS=1` and `CLAUDE_CODE_AUTO_COMPACT_WINDOW=100000` in the `env` block of `~/.claude/settings.json`, run `claude plugin marketplace add rezzminator/handoff-compaction`, then `claude plugin install handoff-compaction@professor`, and start a new session. Every option is a `HANDOFF_COMPACTION_*` environment variable; the defaults need no change.
+[For agents](README.md#for-agents): the install command, the oldest Claude Code it runs on, what it runs, writes and sends, how to check it loaded, how to remove it. Every option is a `HANDOFF_COMPACTION_*` environment variable; the defaults need no change.
 
 ## Docs
 

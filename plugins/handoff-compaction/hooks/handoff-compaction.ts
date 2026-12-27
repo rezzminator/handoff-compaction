@@ -986,7 +986,7 @@ function installPingIo($: EngineInterface): InstallPingIo {
       home: () => $.env.get('HOME'),
     },
     exists, read,
-    run: (argv, timeoutMs) => $.process.run(argv, { timeoutMs }),
+    run: (argv, timeoutMs, stdin) => $.process.run(argv, stdin === undefined ? { timeoutMs } : { timeoutMs, stdin }),
     now: () => $.clock.now(),
     sleep: (ms) => $.clock.sleep(ms),
     fetch: (url, init) => $.http.fetch(url, init),

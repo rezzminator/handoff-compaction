@@ -4,8 +4,15 @@ Every release of handoff-compaction, named sub-agent-compact before 1.0.0. Versi
 
 ## [Unreleased]
 
+### Added
+
+- On a Claude Code older than 2.1.333 the chat's start says so in one line and names the fix, `claude update`.
+- The README has a section for agents, and `llms.txt` points at it: the command, the minimum version, what the plugin runs, writes and sends, how to check it and how to remove it.
+
 ### Changed
 
+- One command installs the plugin: `claude plugin install handoff-compaction --marketplace rezzminator/professor`. This repository's own marketplace is now named `handoff-compaction` (was `professor`), so it no longer blocks the `professor` one, or the other way round. An install made from this repository's address keeps updating. A machine that added this repository as `professor` earlier is still refused when it adds the family: `claude plugin marketplace remove professor` clears it, removing those plugins and their saved options, then install again.
+- `CLAUDE_CODE_AUTO_COMPACT_WINDOW` is described as what it is: optional, it only lets sub-agents compact sooner.
 - **A main chat held past its ceiling says why, once after each compaction.** The line names the size it woke at, until when it is held and the largest part of its fixed context (`floor-held` in `warnings.jsonl`, and on screen). A main chat's last notice before the plugin compacts, and the wake's own lines, name the point it is compacted at, which can now lie past its ceiling.
 
 ### Fixed

@@ -151,7 +151,7 @@ describe('startWarnings: what session.start names once, from the API numbers', (
     const warnings = startWarnings({ rawMaxTokens: 1_000_000, autocompactSource: 'model-default', autoCompactThreshold: 967_000 }, { tokens: 967_000, source: 'autoCompactThreshold' }, main, { ...sub, askPoint: 200_000 });
     expect(warnings[0]).toEqual({
       key: 'compact-window',
-      line: 'handoff-compaction: Claude Code compacts against a 1M window (model-default) and asks to compact from about 967k, so a frontier installs no earlier. Set CLAUDE_CODE_AUTO_COMPACT_WINDOW to 100000 in your settings env.',
+      line: 'handoff-compaction: Claude Code compacts against a 1M window (model-default) and asks to compact from about 967k, so a sub-agent\'s frontier installs no earlier. To have sub-agents compact sooner, set CLAUDE_CODE_AUTO_COMPACT_WINDOW to 100000 in your settings env.',
       row: { event: 'compact-window', key: 'compact-window', rawMaxTokens: 1_000_000, autocompactSource: 'model-default', askPoint: 967_000 },
     });
   });

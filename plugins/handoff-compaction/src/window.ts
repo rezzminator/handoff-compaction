@@ -133,7 +133,7 @@ export function afterEstimate(given: { party: 'main' | 'subagent'; turnStart: bo
 }
 
 /**
- * The `CLAUDE_CODE_AUTO_COMPACT_WINDOW` the README asks for: Claude Code then asks about every request from about 63k, early
+ * The `CLAUDE_CODE_AUTO_COMPACT_WINDOW` the reference offers as an option: Claude Code then asks about every request from about 63k, early
  * enough for a stored frontier to install (CLAUDE.md, Spine). A recommendation named to the owner, never a measured size.
  */
 export const RECOMMENDED_COMPACT_WINDOW = 100_000;
@@ -156,7 +156,7 @@ export function startWarnings(breakdown: UsageBreakdown | undefined, apiAsk: Ask
     const source = breakdown?.autocompactSource ?? 'unknown';
     out.push({
       key: 'compact-window',
-      line: `handoff-compaction: Claude Code compacts against a ${k(raw)} window (${source}) and asks to compact from about ${k(apiAsk.tokens)}, so a frontier installs no earlier. Set CLAUDE_CODE_AUTO_COMPACT_WINDOW to ${RECOMMENDED_COMPACT_WINDOW} in your settings env.`,
+      line: `handoff-compaction: Claude Code compacts against a ${k(raw)} window (${source}) and asks to compact from about ${k(apiAsk.tokens)}, so a sub-agent's frontier installs no earlier. To have sub-agents compact sooner, set CLAUDE_CODE_AUTO_COMPACT_WINDOW to ${RECOMMENDED_COMPACT_WINDOW} in your settings env.`,
       row: { event: 'compact-window', key: 'compact-window', rawMaxTokens: raw, autocompactSource: source, askPoint: apiAsk.tokens },
     });
   }
