@@ -49,6 +49,8 @@ export type Script = {
   registerError?: string | (() => string | undefined);
   /** The host's session state (`$.state`); pass one map to two fakes to model a plugin reload in one session. */
   state?: Map<string, { value: unknown; version: number; lasts?: string }>;
+  /** `$.state.set` rejects with this message for a key it answers for; undefined writes. */
+  stateSetError?: (key: string) => string | undefined;
   /** Answers a `$.state.get` in place of the host's map (one that never settles, or rejects); undefined reads the map. */
   stateGet?: (ref: { key: string; id?: string }) => Promise<unknown> | undefined;
   /** Answers `$.session.cwd()` in place of the home folder: a test holds the read while it aborts the hook. */
@@ -215,6 +217,8 @@ export function fakeEngine(script: Script = {}) {
     state: {
       get: async (ref: { key: string; id?: string }) => (await script.stateGet?.(ref)) ?? state.get(JSON.stringify(ref)) ?? { value: undefined, version: 0 },
       set: async (ref: unknown, value: unknown, options?: { lasts?: string }) => { // `lasts` as written: a test resumes with only the values kept with the conversation
+        const refused = script.stateSetError?.((ref as { key: string }).key);
+        if (refused !== undefined) throw new Error(refused);
         const version = (state.get(JSON.stringify(ref))?.version ?? 0) + 1;
         state.set(JSON.stringify(ref), { value: JSON.parse(JSON.stringify(value)), version, ...(options?.lasts !== undefined ? { lasts: options.lasts } : {}) });
         return { isSet: true, version };

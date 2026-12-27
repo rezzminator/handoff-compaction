@@ -19,7 +19,7 @@ export type HandoffCompactionCopies = { kept: [string, string[]][]; waiting: str
 /** The newest Stop event's background shells and crons (ledger.ts `ShellsEntry`), kept for a plugin reload alone (restart.ts `restartShells`). */
 export type HandoffCompactionShells = { at: number; tasks: { id: string; type: string; status: string; description: string; command?: string }[]; crons: { id: string; schedule: string; recurring: boolean; prompt: string }[] };
 
-/** The background commands of this process (tasks.ts `TaskLog`), kept for a plugin reload alone. */
+/** The background commands of this process (tasks.ts `TaskLog`, less `unsaved`), kept for a plugin reload alone: each open one with its id when its call was answered with one, its party (`unknown`: the caller could not be named) and whether it dies with its caller; the ids known ended; `unread` when earlier ones may be missing. */
 export type HandoffCompactionTasks = { open: { id?: string; type: 'shell' | 'monitor'; at: number; party: 'main' | 'unknown' | `agent:${string}` | `spawn:${string}`; command: string; endsWithOwner?: true }[]; ended: string[]; unread?: true };
 
 declare module 'claude-code' {
@@ -31,6 +31,7 @@ declare module 'claude-code' {
     /** Each install's card, by its wake row's key (wake-row.ts `rowKey`), the session's newest installs. */
     /** The messages the session's installs kept by handle, so a kept copy draws nothing after a plugin reload too. */
     /** The newest background shells snapshot, set with no `lasts`: a plugin reload reads it back, a new process does not. */
+    /** The background commands' record, set as the snapshot is. */
     'handoff-compaction': { prompts: StateFamily<HandoffCompactionPrompt[]>; skills: StateFamily<HandoffCompactionSkill[]>; orders: StateFamily<HandoffCompactionOrder[]>; calls: Record<string, HandoffCompactionCall>; cards: Record<string, HandoffCompactionCard>; copies: HandoffCompactionCopies; shells: HandoffCompactionShells; tasks: HandoffCompactionTasks; /** By session id: the renamed variables were said. */ renamedSaid: StateFamily<boolean> };
   }
 }

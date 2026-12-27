@@ -18,7 +18,7 @@ import { type ToolKind } from './register';
 type Row = Record<string, unknown>;
 
 export type State = {
-  pinging: boolean; lacking: ReadonlySet<LaterCall>; // pinging: a session start's install ping is in flight, a start meanwhile begins none; lacking: the `$.fs` calls this Claude Code lacks (lacked-calls.ts)
+  pinging: boolean; lacking: ReadonlySet<LaterCall>; marked: Set<string>; // marked: the mark files standing, by path (tasks.ts `TaskStore.mark`). pinging: a session start's install ping is in flight, a start meanwhile begins none; lacking: the `$.fs` calls this Claude Code lacks (lacked-calls.ts)
   config: ResolvedOptions;
   ignoredOptions: string[]; // The names of the options handed to `register`: none is read, the environment is the only home of an option.
   pluginLog?: PluginLogQueue; pluginLogDir?: string; pluginInitialized: boolean;
@@ -61,7 +61,7 @@ export type State = {
 /** A process's state as `register` begins it. */
 export function newState(options: unknown): State {
   return {
-    pinging: false, lacking: new Set(),
+    pinging: false, lacking: new Set(), marked: new Set(),
     config: resolveOptions(),
     ignoredOptions: options !== null && typeof options === 'object' ? Object.keys(options) : [],
     pluginRows: [], pluginRowsLost: 0, pluginInitialized: false, pluginFailing: false, runs: new HookRuns(),

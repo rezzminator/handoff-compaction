@@ -1,17 +1,21 @@
 // The background commands of this process: what each call started, what is known to have ended, so a wake can name those
 // its Stop snapshot (ledger.ts `ShellsEntry`) is too old to hold. Kept in `$.state` with no `lasts`, never in a party's
 // journal: a new process's commands are gone, as its snapshot is.
+// A save `$.state` refuses is marked in a file, so a plugin reload never reads the older record as current.
 
+import type { Fs } from './disk';
 import type { PartyKey } from './ledger';
 
 /** A command a call left running in the background; `id` absent when the answer named no task. */
 export type BackgroundCommand = { id?: string; type: 'shell' | 'monitor'; at: number; party: PartyKey; command: string; /** It dies with its caller's final response, so no notification follows. */ endsWithOwner?: true };
-/** `unread`: commands started before this plugin loaded may be missing from `open`. */
-export type TaskLog = { open: readonly BackgroundCommand[]; ended: readonly string[]; unread?: true };
+/** `unread`: commands started before this plugin loaded may be missing from `open`. `unsaved`: the last save failed, so `$.state` holds an older record; never saved itself. */
+export type TaskLog = { open: readonly BackgroundCommand[]; ended: readonly string[]; unread?: true; unsaved?: true };
 
 export const NO_TASKS: TaskLog = { open: [], ended: [] };
 /** The most ended ids held, a design budget: each only has to outlive the snapshot that still lists its task. */
 const ENDED_KEPT = 500;
+/** What stands for a kept record older than the process that kept it: nothing of it is current. */
+const LOST_LOG: TaskLog = { open: [], ended: [], unread: true };
 
 type Answer = { deny?: string; isError?: boolean; result?: unknown };
 
@@ -31,12 +35,12 @@ export function startedCommand(tool: string, input: Record<string, unknown>, ans
   return { ...(id !== undefined ? { id } : {}), type: monitor ? 'monitor' : 'shell', party, at, command: str(input.command) ?? str(input.description) ?? '(no command recorded)', ...(result.backgroundEndsWithFinalResponse === true ? { endsWithOwner: true as const } : {}) };
 }
 
-/** The task a finished TaskStop stopped. */
+/** The task a finished TaskStop or KillShell stopped. */
 export function stoppedTask(tool: string, answer: Answer): string | undefined {
   return (tool === 'TaskStop' || tool === 'KillShell') && answered(answer) ? str(record(answer.result).task_id) : undefined;
 }
 
-/** The tasks the task notifications in a delivered text report ended: those with a status that is not a running one; a monitor's event carries none. */
+/** The tasks the task notifications in a delivered text report ended: those with a status other than `running` or `pending`; a monitor's event carries none. */
 export function notifiedEnds(text: string): string[] {
   return [...text.matchAll(/<task-notification>([\s\S]*?)<\/task-notification>/g)].flatMap((block) => {
     const head = block[1]!.replace(/<result>[\s\S]*<\/result>/, '');
@@ -85,24 +89,86 @@ export type TaskStore = {
   save: (log: TaskLog) => Promise<unknown>;
   /** Says why the record could not be read or written. */
   failed: (error: unknown) => void;
+  /** Notes outside `$.state`, which may be what fails, that the kept record is older than the held one (`true`), or current again. */
+  mark: (unsaved: boolean) => Promise<void>;
 };
 
-/** A change to the log, held and saved. The kept record is read only by a process that holds no log yet: the one held is newer, and what it dropped must not come back. A failed read or save marks the log unread, which a wake says. */
+const saveable = ({ unsaved: _, ...log }: TaskLog): TaskLog => log;
+
+/** A change to the log, held and saved. The kept record is read only by a process that holds no log yet: the one held is newer, and what it dropped must not come back. A failed read marks the log unread; a failed save marks it unsaved until a later one succeeds; a wake says either. */
 export async function changeTasks(store: TaskStore, change: (log: TaskLog) => TaskLog): Promise<void> {
-  const unread = (error: unknown, log: TaskLog): void => { store.hold({ ...log, unread: true }); store.failed(error); };
   let kept: unknown;
   try {
     if (store.log() === undefined) kept = await store.kept();
   } catch (error) {
-    unread(error, store.log() ?? NO_TASKS);
+    store.hold({ ...(store.log() ?? NO_TASKS), unread: true });
+    store.failed(error);
   }
-  const log = change(store.log() ?? keptLog(kept));
-  store.hold(log);
+  const next = change(store.log() ?? keptLog(kept));
+  store.hold(next);
   try {
-    await store.save(log);
+    await store.save(saveable(next));
   } catch (error) {
-    unread(error, store.log() ?? log);
+    store.hold({ ...(store.log() ?? next), unsaved: true });
+    store.failed(error);
+    return store.mark(true);
   }
+  const held = store.log();
+  if (held?.open !== next.open) return; // a later change is held: its own save says what `$.state` holds
+  if (held.unsaved) store.hold(saveable(held)); // also this change held as unsaved, an earlier save having failed while this one was out
+  await store.mark(false);
+}
+
+/** The Stop snapshot's save, marked as the log's is: a failed one leaves `$.state` an older snapshot, which no reload may bring back. */
+export async function saveSnapshot(save: () => Promise<unknown>, mark: TaskStore['mark'], failed: TaskStore['failed']): Promise<void> {
+  try {
+    await save();
+  } catch (error) {
+    failed(error);
+    return mark(true);
+  }
+  await mark(false);
+}
+
+/** Which `$.state` record of the background work a mark speaks for. */
+export type Marked = 'tasks' | 'shells';
+/** Where the marks stand: a file each in main's folder, as `$.state` may be what fails; `marked` holds the paths of those standing. */
+export type MarkSeam = { root: () => Promise<string | undefined>; fs: () => Pick<Fs, 'read' | 'write' | 'exists'>; marked: Set<string>; failed: (name: Marked, error: unknown) => void };
+
+const markPath = async (seam: MarkSeam, name: Marked): Promise<string | undefined> => {
+  const root = await seam.root();
+  return root === undefined ? undefined : `${root}/unsaved-${name}`;
+};
+
+/** Writes or lifts the mark that `$.state` holds an older record than this process. */
+export async function markKept(seam: MarkSeam, name: Marked, unsaved: boolean): Promise<void> {
+  try {
+    const path = await markPath(seam, name);
+    if (path === undefined || (!unsaved && !seam.marked.has(path))) return;
+    await seam.fs().write(path, unsaved ? '1' : '');
+    if (unsaved) seam.marked.add(path);
+    else seam.marked.delete(path);
+  } catch (error) {
+    seam.failed(name, error);
+  }
+}
+
+async function isMarked(seam: MarkSeam, name: Marked): Promise<boolean> {
+  const path = await markPath(seam, name), fs = seam.fs();
+  if (path === undefined || !(await fs.exists(path)) || (await fs.read(path)) === '') return false;
+  seam.marked.add(path);
+  return true;
+}
+
+/** Whether a reload may not bring back the kept snapshot; a mark that cannot be read counts. */
+export const anyMarked = (seam: MarkSeam): Promise<boolean> => Promise.all([isMarked(seam, 'tasks'), isMarked(seam, 'shells')]).then((marks) => marks.includes(true), () => true);
+
+/** The record a plugin reload reads back, nothing of one marked older. Both marks are read, so that a later save lifts either. A record marked older leaves the snapshot marked too: its ended ids are lost, and the next save lifts the record's own mark. */
+export async function keptRecord(seam: MarkSeam, kept: () => Promise<unknown>): Promise<unknown> {
+  const older = await isMarked(seam, 'tasks');
+  const snapshotMarked = await isMarked(seam, 'shells');
+  if (older && !snapshotMarked) await markKept(seam, 'shells', true);
+  return older ? LOST_LOG : kept();
 }
 
 /** The log a plugin reload kept, put back unless one is held. A kept snapshot with no log is an earlier build's: the commands it saw start are unknown. */

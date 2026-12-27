@@ -203,6 +203,7 @@ export const INVARIANTS: Record<Name, (view: View, recorded: boolean) => Verdict
       const others = agent === undefined ? 0 : tasks.filter((t: any) => !tied(t)).length + (stop.input?.session_crons ?? []).length;
       const counted = (n: number): boolean => wake.includes(`(not listed: ${n} other background task${n === 1 ? '' : 's'} or cron${n === 1 ? '' : 's'} of this session, not recorded as yours)`);
       const expected = agent === undefined ? 0 : others + since;
+      if (expected === 0 && wake.includes('(not listed: ')) failures.push(`I8 ${at(c)}: a count of other tasks with none to count`);
       if (expected > 0 && !counted(expected) && !(recorded && counted(others))) failures.push(`I8 ${at(c)}: the ${others} other tasks and crons of ${stop.hook} #${stop.id} are not counted in the wake`);
     }
     return { subjects, failures };

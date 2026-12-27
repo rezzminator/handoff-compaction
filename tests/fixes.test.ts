@@ -198,6 +198,8 @@ describe('a background command started after the last Stop snapshot', () => {
     f.advance(19 * 60_000);
     for (const id of ['b1', 'b2', 'b3', 'b4', 'b5']) await bash(f, `run ${id}`, { backgroundTaskId: id }, undefined, { run_in_background: true });
     await moved(f, 'bs1', 'x'.repeat(1_005), A1);
+    await moved(f, 'bs2', 'z'.repeat(1_000), A1);
+    await f.dispatch('tool.call', { tool: 'Bash', tool_use_id: 'tu-idless', command: 'run idless', run_in_background: true }, async () => ({ result: 'ran' }));
     await f.dispatch('tool.call', { tool: 'Monitor', tool_use_id: 'tu-mon', command: 'tail -f log', description: 'errors' }, async () => ({ result: { taskId: 'm1', timeoutMs: 0, persistent: true } }));
     await submitted(f, notice('b1'));
     await delivered(f, notice('b2', 'failed'));
@@ -205,7 +207,7 @@ describe('a background command started after the last Stop snapshot', () => {
     await stop(f, 'b4', { isError: true, text: 'no such task' });
     await delivered(f, notice('m1', ''));
     await f.dispatch('prompt.submit', { text: notice('b5'), origin: { kind: 'human' } }, async () => ({ text: notice('b5'), origin: { kind: 'human' } }));
-    expect(await section(f)).toBe(`${MAIN}\n- shell b4 started since the snapshot: run b4\n- shell b5 started since the snapshot: run b5\n- shell bs1 started since the snapshot: ${'x'.repeat(1_000)}... [+5 chars]\n- monitor m1 started since the snapshot: tail -f log`);
+    expect(await section(f)).toBe(`${MAIN}\n- shell b4 started since the snapshot: run b4\n- shell b5 started since the snapshot: run b5\n- shell bs1 started since the snapshot: ${'x'.repeat(1_000)}... [+5 chars]\n- shell bs2 started since the snapshot: ${'z'.repeat(1_000)}\n- shell (task id not reported) started since the snapshot: run idless\n- monitor m1 started since the snapshot: tail -f log`);
   });
 
   it.each([
@@ -278,6 +280,86 @@ describe('a background command started after the last Stop snapshot', () => {
     after.advance(19 * 60_000);
     await step(after, 95_000);
     expect(await section(after)).toContain('- shell bz1 started since the snapshot: sleep 900');
+  });
+
+  const UNREAD = '(unknown: the record of background commands started before this plugin loaded could not be read back, so some may be running)';
+  const NO_SNAPSHOT = '## Background shells and crons\n(unknown: no Stop event yet in this process)';
+  /** A chat whose `$.state` refuses `broken.key`, and the plugin reload that follows. */
+  async function failing(broken: { key?: string }) {
+    const state = new Map<string, { value: unknown; version: number }>(), files = {};
+    const stateSetError = (key: string) => (key === broken.key ? 'state refused' : undefined);
+    const before = await party({ state, files, stateSetError });
+    const reload = async () => { const after = await begin({ state, files, home: before.home, stateSetError }); await step(after, 95_000); return after; };
+    return { before, reload };
+  }
+
+  const ROWS = '- shell bz1 started since the snapshot: sleep 900\n- shell bz2 started since the snapshot: sleep 901';
+  const KNOWN_NONE = '## Background shells and crons (session-wide, from the Stop event 0s before install)\n(none running)';
+
+  it.each([
+    ['says unknown, never the older record or none', false, `${NO_SNAPSHOT}\n${UNREAD}`],
+    ['says none running once a fresh snapshot is saved', true, KNOWN_NONE],
+  ])('after a failed save and a plugin reload %s', async (_name, fresh, expected) => {
+    const broken: { key?: string } = {}, { before, reload } = await failing(broken);
+    await moved(before, 'bz1', 'sleep 900');
+    before.advance(1_000);
+    await snapshot(before, [{ id: 'bz1', type: 'shell', status: 'running', command: 'sleep 900' }]);
+    broken.key = 'tasks';
+    await stop(before, 'bz1');
+    await moved(before, 'bz2', 'sleep 901');
+    broken.key = undefined;
+    let after = await reload();
+    if (fresh) {
+      await snapshot(after);
+      after = await reload();
+    }
+    expect(await section(after)).toBe(expected);
+  });
+
+  it.each([
+    ['says it unknown while the last save failed', false, `${MAIN}\n- shell bz1 started since the snapshot: sleep 900\n${UNREAD}`],
+    ['trusts it again once a later save succeeds', true, `${MAIN}\n${ROWS}`],
+  ])('in the process that holds the record %s', async (_name, recovers, expected) => {
+    const broken: { key?: string } = {}, { before } = await failing(broken);
+    await snapshot(before);
+    before.advance(19 * 60_000);
+    broken.key = 'tasks';
+    await moved(before, 'bz1', 'sleep 900');
+    broken.key = undefined;
+    if (recovers) await moved(before, 'bz2', 'sleep 901');
+    expect(await section(before)).toBe(expected);
+  });
+
+  it('reads the record a later save repaired as current after a plugin reload', async () => {
+    const broken: { key?: string } = {}, { before, reload } = await failing(broken);
+    await snapshot(before);
+    before.advance(19 * 60_000);
+    broken.key = 'tasks';
+    await moved(before, 'bz1', 'sleep 900');
+    broken.key = undefined;
+    await moved(before, 'bz2', 'sleep 901');
+    const after = await reload();
+    after.advance(19 * 60_000);
+    expect(await section(after)).toBe(`${MAIN}\n${ROWS}`); // the new process's own clock starts over
+  });
+
+  it('keeps the older snapshot away through a second reload too, until a new one is saved', async () => {
+    const broken: { key?: string } = {}, { before, reload } = await failing(broken);
+    await snapshot(before, [{ id: 'bz1', type: 'shell', status: 'running', command: 'sleep 900' }]);
+    broken.key = 'tasks';
+    await stop(before, 'bz1');
+    broken.key = undefined;
+    await moved(await reload(), 'bz2', 'sleep 901');
+    expect(await section(await reload())).toBe(`${NO_SNAPSHOT}\n- shell bz2 started, not seen to end: sleep 901\n${UNREAD}`);
+  });
+
+  it('brings back no older snapshot when the save of a newer one failed', async () => {
+    const broken: { key?: string } = {}, { before, reload } = await failing(broken);
+    await snapshot(before, [{ id: 'bz1', type: 'shell', status: 'running', command: 'sleep 900' }]);
+    broken.key = 'shells';
+    await snapshot(before);
+    broken.key = undefined;
+    expect(await section(await reload())).toBe(NO_SNAPSHOT);
   });
 
   it('says unknown, never none, when the reload finds a snapshot with no record of the commands', async () => {

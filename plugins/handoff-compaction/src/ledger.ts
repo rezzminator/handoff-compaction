@@ -268,9 +268,9 @@ export type Facts = {
   received: ReceivedEntry[];
   skills: SkillEntry[];
   unattributedSkills: SkillEntry[];
-  /** The newest Stop event's tasks and crons; a sub-agent's holds only the tasks tied to it: a shell whose command it ran, an agent it spawned. */
+  /** The newest Stop event's tasks and crons, less the tasks known to have ended since (agents stay); a sub-agent's holds only the tasks tied to it: one its call was answered with, a shell whose command it ran, an agent it spawned. */
   shells?: ShellsEntry;
-  /** A sub-agent's only: the session's other tasks and crons, itself left out, which nothing ties to it. */
+  /** A sub-agent's only: how many of the session's other tasks and crons, itself left out, and of other parties' commands started since the snapshot nothing ties to it. */
   otherTasks?: number;
   /** Commands started after `shells` was taken (or with no snapshot, at all) and not known to have ended: any party's for main, its own for a sub-agent. */
   started: readonly BackgroundCommand[];
@@ -313,7 +313,7 @@ export function factsFor(ledger: Ledger, party: PartyKey, opts: { keptTexts: rea
     const id = e.party.slice('agent:'.length);
     children.set(id, { id, ...(e.subagentType !== undefined ? { subagentType: e.subagentType } : {}), ...(e.description !== undefined ? { description: e.description } : {}) });
   }
-  // What ended since the snapshot is not running; an agent is left to it, as a resumed one keeps its id.
+  // What ended since the snapshot is not running, save an agent, workflow or teammate task, left to the snapshot as a resumed one keeps its id.
   const log = ledger.tasks ?? NO_TASKS, ended = new Set(log.ended), listed = new Set(snapshot?.tasks.map((t) => t.id));
   const running = snapshot?.tasks.filter((t) => !ended.has(t.id) || /agent|workflow|teammate/.test(t.type));
   const since = log.open.filter((c) => (c.id === undefined || (!ended.has(c.id) && !listed.has(c.id))) && (snapshot === undefined || c.at >= snapshot.at));
@@ -344,7 +344,7 @@ export function factsFor(ledger: Ledger, party: PartyKey, opts: { keptTexts: rea
     shells,
     ...(otherTasks !== undefined ? { otherTasks } : {}),
     started,
-    ...(log.unread === true ? { tasksUnread: true as const } : {}),
+    ...(log.unread === true || log.unsaved === true ? { tasksUnread: true as const } : {}),
     work: workSummary(mine('work', party).map((e) => e.fact)),
     startedAt: ledger.startedAt,
     startReason: ledger.startReason,
