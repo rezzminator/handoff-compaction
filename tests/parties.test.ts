@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { compactsFrom } from '../plugins/handoff-compaction/src/nudge.ts';
 import { heldShown, Parties, type StoredFrontier } from '../plugins/handoff-compaction/src/parties.ts';
 import { PartyFiles } from '../plugins/handoff-compaction/src/disk.ts';
 import { emptyHeld } from '../plugins/handoff-compaction/src/lists.ts';
@@ -450,5 +451,29 @@ describe('heldShown: a step that waits on an agent or the user', () => {
       '[3] step 3 (waits on a9: state unknown, the agent list could not be read)', '[4] step 4 (waiting on the user)', '[5] step 5',
     ].join('\n'));
     expect(steps(heldShown({ held }).frontier)).toBe('[1] step 1 (waits on a1)\n[2] step 2 (waits on builder)\n[3] step 3 (waits on a9)\n[4] step 4 (waiting on the user)\n[5] step 5');
+  });
+});
+
+describe('the floor a mechanical wake measured stands in for an inflated one', () => {
+  const marks = { start: 30_000, every: 10_000, ceiling: 120_000 };
+  const woken = (parties: Parties, before: number, after: number) => {
+    parties.installed('main', { kind: 'mechanical', label: 'main', ceiling: 120_000, before }, 1);
+    parties.read('main', after), parties.read('main', after);
+  };
+  it.each<[string, (p: Parties) => void, number]>([
+    ['the lean floor, and its room', () => {}, 70_000],
+    ['no lean floor after a model change: the plain nudge start', (p) => p.describe('main', { model: 'claude-opus-5-5' }), 30_000],
+    ['no lean floor after the fixed context changed: the plain nudge start', (p) => p.fixedNow('main', 25_000), 30_000],
+    ['the floor itself once Claude Code compacted it', (p) => (p.asked('main', 'native'), p.read('main', 90_000)), 100_000],
+    ['the floor itself once a reading fell below it', (p) => p.read('main', 80_000), 100_000],
+  ])('%s', (_name, after, want) => {
+    const parties = new Parties();
+    parties.describe('main', { model: 'claude-sonnet-5-5' });
+    parties.fixedNow('main', 20_000);
+    parties.read('main', 100_000);
+    woken(parties, 100_000, 40_000); // below what it replaced: lean
+    woken(parties, 40_000, 90_000); // above it: inflated
+    after(parties);
+    expect(compactsFrom(parties.get('main'), marks, 90_000)).toBe(want);
   });
 });

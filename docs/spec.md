@@ -71,7 +71,10 @@ flowchart LR
 A party's context is its last measured reading: the input, cache-read,
 cache-write and output tokens of its last completed request, as `turn.step`
 reports them. The nudge, the ceiling and the mechanical decision use it, so a
-nudge may come one step late. No number is estimated from characters but the held frontier's size, which the
+nudge may come one step late. Three numbers are estimated from characters: the size of what a wake carries
+(`renderFacts`, `trimmedBelow`), which decides only what the wake leaves out;
+whether the plugin's own request fits once Claude Code refused the fork
+(`completeFits`); and the held frontier's size, which the
 over-sized-frontier check reads at a measured characters-per-token ratio, no
 native count existing for text held outside a request: a
 party with no reading at all, none yet or none since an install, gets no nudge
@@ -102,8 +105,17 @@ and no ceiling, and an automatic ask from it with nothing stored is held as
    and `65k`). After an install the next nudge waits until the context has
    grown as much as the nudge start past the party's floor (held to
    two `NUDGE_EVERY` below the ceiling, never under one `NUDGE_EVERY`), main's
-   until its finish start and one `NUDGE_EVERY` above its floor when that is
+      until its finish start and one `NUDGE_EVERY` above its floor when that is
    sooner.
+   A wake's size says nothing of what a compaction frees when the wake was
+   mechanical, or landed above the context it replaced: after one, the floor
+   these points count from is the smallest size a lean wake of the party (any
+   wake, a mechanical one too, that did not land above what it replaced)
+   settled at since its model or fixed context last changed, and with none
+   measured the point is the plain nudge start, nothing added. A compaction
+   left to Claude Code, or a reading below the floor, ends that. A state saved
+   by an earlier version is read the same way when the party's last card shows
+   a wake that grew its context.
    `HANDOFF_COMPACTION_MAIN_NUDGE_ROOM` and
    `HANDOFF_COMPACTION_SUBAGENT_NUDGE_ROOM` have no default: set, the party's
    first nudge goes out once its context has grown that room above its floor
@@ -183,11 +195,12 @@ and no ceiling, and an automatic ask from it with nothing stored is held as
    request's reading), and the marks its nudges go by: it compacts once the party's context has reached
    the point its nudges start at since its last install (`compactsFrom`: the
    nudge start, with a nudge room set that room above the floor, after a wake
-   its room above the floor the wake left; for main its finish start and one
+   its room above the floor the wake left, or after a mechanical wake or one that
+   grew the context, above the smallest lean one (Nudges); for main its finish start and one
    `NUDGE_EVERY` above its floor when that is sooner). Below that point
    the call only changes the held frontier: its lists, texts, storage and
    load_files are applied and written to disk, and nothing compacts (but for a
-   `rewrite: true` call, which compacts at any size): Claude
+   `rewrite: true` or `now: true` call, which compacts at any size): Claude
    Code's asks stay skipped (`compact` row, decision `skip`, why `waiting`),
    main's turn end does not compact, and nudges still go
    out when due. A party with no marks (window unknown), a party on the ignore
@@ -264,6 +277,9 @@ and no ceiling, and an automatic ask from it with nothing stored is held as
    party reaches its ceiling with still
    nothing stored, or Claude Code asks again with no response in between
    (its "prompt is too long" recovery), the plugin installs a mechanical wake.
+   A held ask ends with its turn, completed, aborted or errored: the next ask is
+   fresh, whatever order it and the next turn's start arrive in, and a plugin
+   reload forgets the held ask.
    Main's compaction point (`compactionPoint`) is its ceiling, or its nudge
    room (a set `HANDOFF_COMPACTION_MAIN_NUDGE_ROOM`, else its nudge start, held
    to a quarter of its ceiling so a ceiling set low on a large window still
@@ -285,7 +301,7 @@ and no ceiling, and an automatic ask from it with nothing stored is held as
 
 ### The tool
 
-`handoff_compaction({reply, next, orders, goals, decisions, done, remaining, blocked, findings, places, storage, load_files, keep_skills, model, cache_1h, rewrite})`,
+`handoff_compaction({reply, next, orders, goals, decisions, done, remaining, blocked, findings, places, storage, load_files, keep_skills, model, cache_1h, now, rewrite})`,
 with its schema in the prompt's tool list (not deferred), its description
 the base prompt (`BASE_PROMPT`: what handoff-compaction is, when to call, that
 a call sends only changes and holds every message's outcome, one example;
@@ -411,6 +427,8 @@ stays.
   the size line counts them as one list more, keys and places. The wake and the
   fork prompt show them as `## Places`, `- {key}: {place}`, omitted while
   empty; a frontier stored before places were kept reads as holding none.
+- `now` (optional, boolean): `true` only when the user asks to compact now; the
+  call compacts at any context size.
 - `rewrite` (optional, boolean): taken at any frontier size, when a notice says
   it is over-sized (`HANDOFF_COMPACTION_FRONTIER_MAX_TOKENS`) or the user asks
   for it, and the call compacts at any context size. A rewrite replaces the whole frontier:
@@ -541,9 +559,9 @@ installs:
 - `Storage: none`, `Storage: 1 file (notes.md)` or `Storage: 2 files (survey.md,
   gate-recipe.md)`, on every call after the size line(s) and before the receipt
   sentence: the listed storage files by name, in listed order;
-- a call that does not compact: `Frontier updated{…}. Nothing compacts: your
-  context is still too small for a compaction to pay, and stays as it is. Carry
-  on; a handoff-compaction notice asks for the call once it has grown enough.`
+- a call that does not compact: `Frontier updated{…}. Nothing compacts: a call
+  compacts from {N}k and your context is at {M}k. Carry on; a handoff-compaction notice asks for the call once it has grown enough.`
+  Where both round to the same size it reads `your context is just under that`;
 - `Frontier stored`, with `with {n} files to load` when it carries any, and
   `, without {goals|next}: send it before it installs, or the wake names
   it missing` when the frontier holds no open goal or no next; `A broken field can
@@ -657,7 +675,7 @@ measured of the call's request is kept per call in the session's `$.state`
 (`calls`), so a plugin reload draws the row the same.
 
 ```text
-● handoff_compaction  frontier updated · nothing compacts, the context is still small
+● handoff_compaction  frontier updated · compacts from 100k, the context is at 41k
   ⎿    next       ~ Start step 1: batch the inserts in `importer/loader.py`, then run `pytest tests/test_loader.py -q`.
      ────────────────────────────────────────────────────────────────
      ▸ orders     1    Push and tests
@@ -686,7 +704,8 @@ measured of the call's request is kept per call in the session's `$.state`
 A call that compacts has the same block under the head `frontier stored ·
 compacts {when}`. The head line reads `writing the frontier` while the call
 runs; `frontier stored · compacts {when}` with the receipt's own words for
-when; `frontier updated · nothing compacts, the context is still small`; and
+when; `frontier updated · compacts from {N}k, the context is at {M}k` (`is just
+under that` where both round alike); and
 `· without {goals|next}` when the receipt names one missing.
 
 The block has three parts with a dim line between them (64 characters, cut at
@@ -929,15 +948,24 @@ characters (from `$.session.messages({ as: 'api' })`, the messages its next
 request is built from) and reading at its first reading since it started or
 was last compacted, so the system prompt, tools and skills every reading
 counts cancel. It is unmeasured until the reading has grown 5,000
-tokens past the base, or outside 1 to 8 characters a token, and unmeasured
-nothing is fitted: a frontier's wake carries the facts, the files and every
-message after the call, and a mechanical wake keeps no earlier message. The standing orders, the brief or the user's newest typed messages that fit the word budget and every answer, a sub-agent's delivered messages that fit the same budget,
+tokens past the base, or outside 1 to 8 characters a token. Unmeasured, the
+sections with a share are capped at 2.5 characters a token and no message is
+fitted: a frontier's wake carries every message after the call, and a
+mechanical wake keeps no earlier message. The standing orders, the brief or the user's newest typed messages that fit the word budget and every answer, a sub-agent's delivered messages that fit the same budget,
 the brief's documents (within their own 40,000 characters) and the task list are carried whole, outside the budget; the skills and
 commands within their own limits above, the plan file whole, and the files
 each within 250 lines, are outside it too. Every other section has a share — what arrived after the frontier 25%,
 main's notifications 5%, sibling results 10%, the shell
 commands 5% — and is carried whole or named as
-not carried, never cut. The room left goes to the messages after the call: the
+not carried, never cut. A mechanical wake estimated above 90% of the context it
+replaces, what stays beside it counted, and adding more than a tenth of it or
+taking the context past its old size, leaves parts out until it is below, counted at
+the ratio the card's estimate uses, else the measured one (2.5 unmeasured),
+each named: main's notifications, the
+re-read files, the shell commands, then the kept messages; standing orders,
+the user's messages and the frontier stay. A
+wake under a tenth of that context that no leaving out fits under it stays
+whole. The room left goes to the messages after the call: the
 oldest are dropped whole until the rest fits, and the frontier message says
 how many were dropped.
 

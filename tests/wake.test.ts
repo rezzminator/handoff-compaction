@@ -765,3 +765,34 @@ describe("a wake names the model its party's requests go out on while its own sw
     expect(f.split('\n\n').filter((s) => s.startsWith('## Your model'))).toEqual(section === undefined ? [] : [section]);
   });
 });
+
+describe('a mechanical wake that would not land clearly below the context it replaces', () => {
+  const big = (mark: string) => mark.repeat(20_000);
+  const input = (room: number) => ({
+    ...mainInput([user('go'), assistant(big('t'))], {
+      user: [{ at: T0, text: 'the user words' }],
+      notices: [{ at: T0, origin: 'peer', text: big('n') }],
+      work: { files: [], tasks: [], commands: [{ command: big('c') }] },
+    }),
+    askPoint: 1_000_000, fixed: 10_000, tokens: 10_000 + room, orders: [{ id: 1, text: 'never push' }],
+    recent: [{ path: '/w/a.ts', content: big('f') }],
+    reason: { kind: 'reactive' } as const,
+  });
+  it.each<[number, string, { charsPerToken?: number | undefined; estimateRatio?: number }?]>([
+    [40_000, 'nfct'], // fits: everything carried
+    [26_000, 'fct'],
+    [19_000, 'ct'],
+    [11_000, 't'],
+    [3_000, ''],
+    [26_000, 'nfc', { charsPerToken: undefined, estimateRatio: 3.5 }], // unmeasured, no tail: the card's ratio
+    [26_000, 'fc', { charsPerToken: undefined }], // no ratio at all: counted densely
+    [26_000, 'ct', { charsPerToken: 2 }], // no card ratio: the measured one
+  ])('with %i tokens above the fixed context carries only %j of notices, files, commands and tail (%o)', (room, carried, ratios) => {
+    const wake = mechanicalWake({ ...input(room), ...ratios });
+    const text = wake.messages.map((m) => m.text).join('\n');
+    const has = [...'nfct'].filter((mark) => text.includes(mark.repeat(20_000))).join('');
+    expect([has, text.includes('never push'), text.includes('the user words')]).toEqual([carried, true, true]);
+    expect([text.includes('\n(1 not carried'), wake.notCarried, text.includes('(1 older not carried; look_back finds them)'), wake.dropped])
+      .toEqual([!carried.includes('n'), carried.includes('f') ? [] : ['/w/a.ts'], !carried.includes('c'), carried.includes('t') ? 0 : 2]);
+  });
+});

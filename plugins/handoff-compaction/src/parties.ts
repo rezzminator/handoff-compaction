@@ -9,6 +9,7 @@ import type { AgentRow } from './wake';
 import type { PartyFiles } from './disk';
 import type { ModelSwitch } from './model-switch';
 import { storageDir } from './storage';
+import { settleWake } from './nudge';
 import type { SubagentWindow } from './options';
 
 /** A `handoff_compaction` call since the party's last wake, held until a door installs the frontier: the frontier itself is the party's held lists (`PartyState.held`), rendered at the wake. */
@@ -86,6 +87,11 @@ export type PartyState = {
   wokeAt?: number;
   /** The party's first reading after its last compaction, a wake's or Claude Code's own summary's, `next` until that reading (nudge.ts `compactedSize`): the size the compaction left, before what the next request reads joins it, as it does in `wokeAt`. */
   compactedAt?: number | 'next';
+  /** The last install's wake until its size settles (nudge.ts `settleWake`): `before` the context it replaced, `above` once a reading passed that. */
+  woke?: { mechanical: boolean; before?: number; above?: boolean };
+  inflated?: boolean; // the last wake's size says nothing of what a compaction frees (nudge.ts `compactsFrom`)
+  /** The smallest size a lean wake settled at since the model or fixed context (`leanFixed`) last changed. */
+  leanFloor?: number; leanFixed?: number;
   /** Since its last compaction the user was told main is held past its ceiling (window.ts `floorHeld`). */
   floorSaid?: boolean;
   /** The reading the party's last nudge went out at, since its last install: the next one waits until the context has grown by `every` past it. */
@@ -135,13 +141,13 @@ const isObj = (v: unknown, check: (o: Record<string, unknown>) => boolean): bool
  */
 const KEPT = {
   lasting: {
-    label: isStr, type: isStr, model: isStr, judged: (v: unknown) => v === 'managed' || v === 'ignored' || v === 'unknown', first: isNum, firstRatio: isNum, nudgedAt: isNum, nudges: isNum, percentShown: isNum, absorbNext: isBool, wokeAt: isNum, compactedAt: (v: unknown) => isNum(v) || v === 'next', floorSaid: isBool, frontierAt: isNum, promptsShownAt: isNum, installs: isNum, windowed: isStr, oversized: isBool, replaced: isStr,
+    label: isStr, type: isStr, model: isStr, judged: (v: unknown) => v === 'managed' || v === 'ignored' || v === 'unknown', first: isNum, firstRatio: isNum, nudgedAt: isNum, nudges: isNum, percentShown: isNum, absorbNext: isBool, wokeAt: isNum, compactedAt: (v: unknown) => isNum(v) || v === 'next', woke: (v: unknown) => isObj(v, (o) => isBool(o.mechanical)), inflated: isBool, leanFloor: isNum, leanFixed: isNum, floorSaid: isBool, frontierAt: isNum, promptsShownAt: isNum, installs: isNum, windowed: isStr, oversized: isBool, replaced: isStr,
     base: (v: unknown) => isObj(v, (o) => isNum(o.chars) && isNum(o.tokens)),
     plan: (v: unknown) => isObj(v, (o) => isBool(o.mode)),
     landing: (v: unknown) => isObj(v, (o) => (o.kind === 'frontier' || o.kind === 'mechanical') && isStr(o.label)),
     stored: (v: unknown) => isObj(v, (o) => isStr(o.toolUseId) && Array.isArray(o.loadFiles) && isNum(o.seq) && isBool(o.compacts) && isNum(o.at)),
   },
-  live: { reading: isNum, baseMisses: isNum, baseRetryAt: isNum, lastDecision: isStr, answeredSinceSkip: isBool, requests: isNum },
+  live: { reading: isNum, baseMisses: isNum, baseRetryAt: isNum, lastDecision: isStr, requests: isNum },
 } as const;
 export type PartyKept = { lasting: Record<string, unknown>; live: Record<string, unknown> };
 
@@ -199,7 +205,16 @@ export class Parties {
 
   /** Sets what is named; a step that names no model keeps the one known, so its judgement never falls back to unknown. */
   describe(key: string, patch: { label?: string; model?: string; type?: string }): void {
-    Object.assign(this.get(key), Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined)));
+    const state = this.get(key);
+    if (state.model !== undefined && patch.model !== undefined && patch.model !== state.model) state.leanFloor = undefined;
+    Object.assign(state, Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined)));
+  }
+
+  /** The party's fixed context as last read: a lean floor measured over another says nothing now. */
+  fixedNow(key: string, tokens: number): void {
+    const state = this.get(key);
+    if (state.leanFixed !== undefined && state.leanFixed !== tokens) state.leanFloor = undefined;
+    state.leanFixed = tokens;
   }
 
   /** Whether the party is a sub-agent spawned as one of `types`. */
@@ -323,7 +338,8 @@ export class Parties {
     }
     // A reading under that size is a compaction nothing here saw: it left no more than this.
     if (state.compactedAt === 'next' || (state.compactedAt !== undefined && (fell || tokens < state.compactedAt))) state.compactedAt = tokens;
-    if (fell) Object.assign(state, { floorSaid: undefined, nudges: 0, nudgedAt: undefined, percentShown: undefined, ...(state.wokeAt === undefined ? {} : { wokeAt: tokens }) });
+    if (first || second) settleWake(state, second ? state.held!.floor! : tokens, second);
+    if (fell) Object.assign(state, { inflated: false, woke: undefined, floorSaid: undefined, nudges: 0, nudgedAt: undefined, percentShown: undefined, ...(state.wokeAt === undefined ? {} : { wokeAt: tokens }) });
     if (second && state.wokeAt !== undefined) state.wokeAt = state.held!.floor;
     if (first) {
       state.absorbNext = false;
@@ -359,6 +375,7 @@ export class Parties {
   asked(key: string, decision: AskDecision): void {
     const state = this.get(key);
     state.lastDecision = decision;
+    if (decision === 'native' || decision === 'pass') Object.assign(state, { inflated: false, woke: undefined }); // Claude Code's own summary: its size is a lean one
     if (decision === 'skip') state.answeredSinceSkip = false;
     if (decision === 'native' || decision === 'pass') state.base = undefined;
   }
@@ -427,7 +444,7 @@ export class Parties {
    * stands until the next request measures one, whose landing line then goes out. A party holding any item has passed one more round: its count
    * moves, due in its file. Returns a landing still waiting from an earlier install.
    */
-  installed(key: string, landing?: Landing, at?: number): Landing | undefined {
+  installed(key: string, landing?: Landing, at?: number, woke: PartyState['woke'] = landing && { mechanical: landing.kind === 'mechanical', ...(landing.before === undefined ? {} : { before: landing.before }) }): Landing | undefined {
     const earlier = this.get(key).landing;
     Object.assign(this.get(key), {
       stored: undefined,
@@ -437,6 +454,8 @@ export class Parties {
       percentShown: undefined,
       absorbNext: true,
       wokeAt: undefined,
+      woke,
+      inflated: false,
       compactedAt: 'next',
       floorSaid: undefined,
       nudgedAt: undefined,

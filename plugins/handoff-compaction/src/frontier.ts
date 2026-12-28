@@ -32,6 +32,8 @@ export type ParsedCall = {
   places?: unknown;
   /** The call's `rewrite` as read (`flagOf`): the whole frontier sent anew (frontier-rewrite.ts); absent when the call sent none or no flag. */
   rewrite?: boolean;
+  /** The call's `now` as read (`flagOf`): the user asked to compact now, so it compacts at any size; absent when the call sent none or no flag. */
+  now?: boolean;
   /** Absent when the call sent no `load_files`: the earlier call's stay. */
   loadFiles?: LoadFile[];
   /** The place in the call's `load_files` of each entry of `loadFiles`, so a note on one names the entry the model sent. */
@@ -86,7 +88,7 @@ function unfold(input: Record<string, unknown>): { fields: Record<string, unknow
   const fields = { ...input }, end = Object.keys(input).at(-1);
   const notes: string[] = [];
   let last: string | undefined; // the input's last argument, when its text ends on a parameter taken out: the one the model wrote last
-  const known = [...FIELDS, ...OLD_FIELDS, KEEP_FIELD, 'reply', 'rewrite'];
+  const known = [...FIELDS, ...OLD_FIELDS, KEEP_FIELD, 'reply', 'rewrite', 'now'];
   for (const key of known) {
     const value = fields[key];
     if (typeof value !== 'string') continue;
@@ -217,6 +219,7 @@ export function parseCall(input: unknown, cwd?: string): ParsedCall {
     else if (key === KEEP_FIELD) call.keepSkills = keepNamesOf(value, notes);
     else if (key === 'cache_1h') { const flag = flagOf(key, value); if (flag.on !== undefined) call.cache1h = flag.on; if (flag.note !== undefined) notes.push(flag.note); } // like model, a schema field FIELDS_ARE never names
     else if (key === 'rewrite') { const flag = flagOf(key, value); if (flag.on !== undefined) call.rewrite = flag.on; if (flag.note !== undefined) notes.push(flag.note); } // like model, a schema field FIELDS_ARE never names
+    else if (key === 'now') { const flag = flagOf(key, value); if (flag.on !== undefined) call.now = flag.on; if (flag.note !== undefined) notes.push(flag.note); }
     else if (key === 'reply') { if (typeof value === 'string' && value.trim() !== '' && !(cut && last === key)) call.reply = value; else notes.push(`${typeof value !== 'string' ? `reply must be text; got ${kind(value)}` : value.trim() === '' ? 'reply held no text' : 'reply arrived cut off where the call ended'}: ignored, so nothing is delivered and your turn goes on.`); } // like model, a schema field FIELDS_ARE never names; a reply the call ended inside is delivered never, as its end may be missing
     else if (key === 'standing_orders') {
       const entries = Array.isArray(value) ? value : [value];
@@ -320,8 +323,8 @@ export function loadFileNote(index: number, path: string, check: FileCheck): str
 
 /** `tokens`: the party's last reading, absent when it has none; it picks the sentence and is never printed, being a step behind the call. `missing`: the texts the frontier still lacks, which its wake names. `endedBroken`: the call ended at a field whose broken JSON was repaired (`ParsedCall.endedBroken`). `reply`: the call passed a reply (`ParsedCall.reply`), which the party's next request delivers as its final message: a line saying so follows the sentences. `compacts`: parties.ts `Parties.compacts` for the call; true when absent. */
 export type ReceiptInput =
-  | { party: 'main'; files: number; tokens?: number; askPoint?: number; replaced?: boolean; missing?: readonly string[]; endedBroken?: boolean; compacts?: boolean; reply?: boolean }
-  | { party: 'subagent'; files: number; tokens?: number; askPoint: number; replaced?: boolean; missing?: readonly string[]; endedBroken?: boolean; compacts?: boolean; reply?: boolean };
+  | { party: 'main'; files: number; tokens?: number; askPoint?: number; replaced?: boolean; missing?: readonly string[]; endedBroken?: boolean; compacts?: boolean; from?: number; reply?: boolean }
+  | { party: 'subagent'; files: number; tokens?: number; askPoint: number; replaced?: boolean; missing?: readonly string[]; endedBroken?: boolean; compacts?: boolean; from?: number; reply?: boolean };
 
 /** The line a call with `reply` adds to its receipt: the reply ends the party's turn as its final message. */
 const REPLY_LINE = {
@@ -337,7 +340,9 @@ function installSentences(input: ReceiptInput): string {
   const missing = input.missing ?? [], endedBroken = input.endedBroken === true, waits = callWaits(missing, endedBroken), reply = input.reply === true, them = missing.length === 1 ? 'it' : 'them';
   const replaced = input.replaced ? ' This call applied on top of your earlier one since the last wake.' : '';
   const held = `${input.files === 0 ? '' : ` with ${input.files} ${input.files === 1 ? 'file' : 'files'} to load`}${missing.length === 0 ? '' : `, without ${andList(missing)}: ${reply ? '' : `send ${them} before it installs, or `}the wake names ${them} missing`}.`;
-  if (input.compacts === false) return `Frontier updated${held} Nothing compacts: your context is still too small for a compaction to pay, and stays as it is.${reply ? '' : ' Carry on; a handoff-compaction notice asks for the call once it has grown enough.'}${replaced}`;
+  const from = input.from === undefined ? 'a larger size' : k(input.from);
+  const at = input.tokens === undefined ? 'at a size not measured since its last compaction' : k(input.tokens) === from ? 'just under that' : `at ${k(input.tokens)}`; // rounded alike, the two sizes would read as reached
+  if (input.compacts === false) return `Frontier updated${held} Nothing compacts: a call compacts from ${from} and your context is ${at}.${reply ? '' : ' Carry on; a handoff-compaction notice asks for the call once it has grown enough.'}${replaced}`;
   const stored = `Frontier stored${held}${!endedBroken ? '' : reply ? ' A broken field can end a call early: the lines above show what was stored.' : ' A broken field can end a call early: if the lines above lack something you meant to send, send it before it installs.'}`;
   const behind = 'The newest messages after this call that fit are kept verbatim behind it, the rest named as not carried';
   if (reply) return `${stored} It installs at Claude Code's compaction ask before your ${input.party === 'main' ? 'reply is delivered, or when the turn ends if no ask comes first' : 'message is delivered, or at its next ask if a later message resumes you'}. ${behind}.${replaced}`;

@@ -66,7 +66,8 @@ export type CallStats = { places?: { held?: number; set?: number; removed?: numb
   compacts: boolean; when?: string; files: number; without?: string;
   lists: Partial<Record<ListName, ListChange>>; texts: Partial<Record<TextName, 'set' | 'replaced'>>;
   storage: { stored: string[]; described: string[]; unlisted: string[]; held?: string[] };
-  sizes?: { chars: string; items: string }; held?: Record<ListName, number>;
+  /** `at` absent: just under `from`, the two rounding alike. */
+  below?: { from: string; at?: string }; sizes?: { chars: string; items: string }; held?: Record<ListName, number>;
   /** The next step the call left as it was, as the result's `next kept:` line carries it. */
   next?: string;
   model?: CallSetting; cache?: CallSetting;
@@ -102,8 +103,9 @@ function settingOf(line: string): { key: 'model' | 'cache'; setting: CallSetting
 export function callStats(result: string): CallStats | undefined {
   const lines = result.split('\n'), door = lines.map((line) => /^Frontier (stored|updated)(?: with (\d+) files? to load)?(?:, without ([^:]+):)?.*$/.exec(line)).find((m) => m !== null);
   if (door === undefined || door === null) return undefined;
+  const below = /a call compacts from (\S+) and your context is (?:at (\S+?)|just under that)\./.exec(door[0]);
   const when = /[Ii]t installs ([^.:,]+)/.exec(door[0])?.[1]?.replace(/\byour\b/g, 'the'); // the receipt's first words on the install: "at the end of this turn"
-  const stats: CallStats = { compacts: door[1] === 'stored', files: Number(door[2] ?? 0), lists: {}, texts: {}, storage: { stored: [], described: [], unlisted: [] }, ...(when !== undefined && door[1] === 'stored' ? { when } : {}), ...(door[3] !== undefined ? { without: door[3] } : {}) };
+  const stats: CallStats = { compacts: door[1] === 'stored', files: Number(door[2] ?? 0), lists: {}, texts: {}, storage: { stored: [], described: [], unlisted: [] }, ...(when !== undefined && door[1] === 'stored' ? { when } : {}), ...(below !== null && door[1] === 'updated' ? { below: { from: below[1]!, ...(below[2] === undefined ? {} : { at: below[2] }) } } : {}), ...(door[3] !== undefined ? { without: door[3] } : {}) };
   const places = (): NonNullable<CallStats['places']> => (stats.places ??= {});
   const change = (name: string): ListChange | undefined => (isList(name) ? (stats.lists[name] ??= { added: [], edited: [], removed: [], was: {} }) : undefined);
   for (const line of lines) {
@@ -326,7 +328,7 @@ export function callRow(row: CallProps, measure?: CallMeasure, opened: ReadonlyS
   if (stats === undefined && row.output !== undefined) return undefined;
   const state = stats === undefined ? [text('  writing the frontier', DIM)]
     : stats.compacts ? [text('  frontier stored', { color: 'success' }), text(` · compacts${stats.when === undefined ? '' : ` ${stats.when}`}`, DIM)]
-    : [text('  frontier updated', { color: 'warning' }), text(' · nothing compacts, the context is still small', DIM)];
+    : [text('  frontier updated', { color: 'warning' }), text(stats.below === undefined ? ' · nothing compacts' : ` · compacts from ${stats.below.from}, the context is ${stats.below.at === undefined ? 'just under that' : `at ${stats.below.at}`}`, DIM)];
   const head: RowNode = { type: 'Text', props: {}, children: [text('● ', stats === undefined ? DIM : { color: 'success' }), text(FORWARD_TOOL, { bold: true }), ...state, ...(stats?.without === undefined ? [] : [text(` · without ${stats.without}`, { color: 'warning' })])] };
   const block: RowNode[] = stats === undefined ? [] : [{ type: 'Box', props: { flexDirection: 'row' }, children: [{ type: 'Box', props: { flexShrink: 0 }, children: [text('  ⎿  ', DIM)] }, { type: 'Box', props: { flexDirection: 'column', flexGrow: 1 }, children: statLines(stats, row.input, measure, opened) }] }];
   return { type: 'Box', props: { flexDirection: 'column', marginTop: 1 }, children: [head, ...block] };

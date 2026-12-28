@@ -139,11 +139,14 @@ export function nudgeStart(floor: number, marks: NoticeMarks): number {
  * The context from which a party's call compacts, and where its nudges and its context-size line start: its nudge
  * start, after a wake its room (its working room, else as much as its nudge start, `roomAbove`) above the floor the wake
  * settled at; for main its finish start when that is lower, never under one `every` past its floor, as a compaction
- * sooner frees next to nothing. A party with no floor yet is at its floor (`tokens`).
+ * sooner frees next to nothing. A party with no floor yet is at its floor (`tokens`). After a mechanical wake, or one that
+ * landed above the context it replaced (`inflated`), the floor is the smallest a lean wake measured (`leanFloor`), and with
+ * none the plain nudge start. A mechanical wake that landed below what it replaced is lean too (`settleWake`), so its size
+ * may be `leanFloor`; one that landed above it never is.
  */
-export function compactsFrom({ held, wokeAt }: Pick<PartyState, 'held' | 'wokeAt'>, marks: NoticeMarks, tokens = 0): number {
-  const { every, ceiling, finish } = marks, floor = held?.floor;
-  const nudge = Math.max(nudgeStart(floor ?? tokens, marks), wokeAt === undefined ? 0 : wokeAt + roomAbove(wokeAt, { room: marks.room ?? marks.start, every, ceiling }));
+export function compactsFrom({ held, wokeAt, inflated, leanFloor }: Pick<PartyState, 'held' | 'wokeAt' | 'inflated' | 'leanFloor'>, marks: NoticeMarks, tokens = 0): number {
+  const { every, ceiling, finish } = marks, floor = inflated ? leanFloor : held?.floor, woke = inflated ? leanFloor : wokeAt;
+  const nudge = inflated && leanFloor === undefined ? marks.start : Math.max(nudgeStart(floor ?? tokens, marks), woke === undefined ? 0 : woke + roomAbove(woke, { room: marks.room ?? marks.start, every, ceiling }));
   return finish === undefined ? nudge : Math.min(nudge, Math.max(finish, floor === undefined ? 0 : floor + every));
 }
 
@@ -211,4 +214,21 @@ export function noticeFor(parties: Parties, key: string, tokens: number | undefi
   if (withheld !== undefined) return { level, withheld };
   const { nudges: notice, files, held } = parties.get(key), last = lastNudge(tokens, marks.every, marks.ceiling);
   return { level, sent: { row: { event: 'nudge', party: key, level, notice, last, tokens, start, every: marks.every }, ...(key === 'main' && holds(held) && !rewrite ? { prompts: true as const } : {}), text: nudgeText({ tokens, tool, party: key === 'main' ? 'main' : 'subagent', notice, last, held: holds(held), ceiling: marks.ceiling, ...(rewrite ? { rewrite } : {}), ...(files !== undefined ? { storage: storageDir(files) } : {}) }) } };
+}
+
+/** A reading settles what the last wake's size says (`first` two readings after its install): mechanical, or above the context it replaced, it is `inflated`; a lean one's settled size is the floor later ones are judged by (`leanFloor`, the smallest). */
+export function settleWake(state: PartyState, size: number, second: boolean): void {
+  const woke = state.woke;
+  if (woke === undefined) return;
+  woke.above ||= woke.before !== undefined && size > woke.before;
+  state.inflated = woke.above || (second && woke.mechanical);
+  if (!second) return;
+  if (!woke.above) state.leanFloor = Math.min(state.leanFloor ?? size, size);
+  state.woke = undefined;
+}
+
+/** A state saved before wakes were judged: the party's last compaction left more than it replaced, by its card, so its size is not added to. */
+export function judgeSavedWake(state: PartyState, cards: Iterable<{ before?: number; after?: number }>): void {
+  const size = state.compactedAt;
+  if (state.inflated === undefined && typeof size === 'number' && [...cards].some((c) => c.after === size && c.before !== undefined && c.before < size)) state.inflated = true;
 }

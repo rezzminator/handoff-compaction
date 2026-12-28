@@ -20,6 +20,7 @@ const WORDS = {
   keep_skills: "Every call: the loaded skills and commands the work ahead still follows, by name; [] for none. Only these keep their text and their rules: keep a mode the user switched on until he lifts it, drop a manual whose step is finished.",
   model: "The model to continue on, as the user names it, only when he asks for it (a sub-agent: when its brief does); never /model or a reload.",
   cache_1h: "true: the main chat's prompt cache lasts 1 hour from this compaction on; false: 5 minutes. Leave it out to keep it as it is.",
+  now: "true only when the user asks to compact now: this call compacts at any context size.",
   rewrite: "true when a notice says your frontier is over-sized, or when the user asks you to rewrite it: this one call then holds the whole frontier, every item sent with `add`, whatever it leaves out is gone, and it compacts at once at any context size. Merge duplicates, drop what is lifted or wrong, copy orders and remaining word for word.",
 };
 
@@ -55,6 +56,7 @@ describe('the handoff_compaction tool as registered', () => {
         keep_skills: { type: 'array', items: { type: 'string' }, description: WORDS.keep_skills },
         model: { type: 'string', description: WORDS.model },
         cache_1h: { type: 'boolean', description: WORDS.cache_1h },
+        now: { type: 'boolean', description: WORDS.now },
         rewrite: { type: 'boolean', description: WORDS.rewrite },
       },
     });

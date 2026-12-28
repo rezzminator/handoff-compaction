@@ -6,6 +6,7 @@ Every release of handoff-compaction, named sub-agent-compact before 1.0.0. Versi
 
 ### Added
 
+- `handoff_compaction` takes `now: true`, for when you ask to compact right away: the call compacts at any size.
 - On a Claude Code older than 2.1.333 the chat's start says so in one line and names the fix, `claude update`.
 - The README has a section for agents, and `llms.txt` points at it: the command, the minimum version, what the plugin runs, writes and sends, how to check it and how to remove it.
 
@@ -16,6 +17,12 @@ Every release of handoff-compaction, named sub-agent-compact before 1.0.0. Versi
 - **A main chat held past its ceiling says why, once after each compaction.** The line names the size it woke at, until when it is held and the largest part of its fixed context (`floor-held` in `warnings.jsonl`, and on screen). A main chat's last notice before the plugin compacts, and the wake's own lines, name the point it is compacted at, which can now lie past its ceiling.
 
 ### Fixed
+
+- **A turn you stopped, or a plugin reload, no longer ends in a mechanical compaction.** An automatic ask held just before was read as "the request is too long" by the next one.
+- **A wake no longer grows the context it replaces.** With no measured characters per token every section keeps its cap, and a mechanical wake that would land barely below or above what it replaces leaves out notifications, re-read files, commands and kept messages, each named; a small one that stays under it is left whole, and standing orders, your messages and the frontier are never cut.
+- **After a mechanical wake, or one that grew the context, a call compacts from the usual size again** instead of from a size inflated by it; a chat already stuck comes right after the update when its last wake's card is still there, else at its next wake.
+- **A call that compacts nothing says from what size a call compacts and where your context is.**
+
 
 - **A compaction of a long chat installs at once.** Reading main's transcript for the replies took minutes past 100 MB, as each 3 MB page was read again from the top. Each page now starts where the last one ended, only the rows the lookup uses reach the plugin, and `debug.jsonl` has a `reply-lookup` row with its time, bytes and rows.
 - **A message you pulled back into the prompt bar is left out of the wake.** The queue rows that say so were never read.

@@ -534,7 +534,7 @@ describe('L8 + L9: one row per registration failure, and every error and warning
 });
 
 describe('a call before the notice point only updates the frontier', () => {
-  const UPDATED = 'Frontier updated. Nothing compacts: your context is still too small for a compaction to pay, and stays as it is. Carry on; a handoff-compaction notice asks for the call once it has grown enough.';
+  const UPDATED = (from: string, at: string) => `Frontier updated. Nothing compacts: a call compacts from ${from} and your context is at ${at}. Carry on; a handoff-compaction notice asks for the call once it has grown enough.`;
   it('after a wake a call made before the context has grown again only updates the frontier: the receipt says so, the next ask and the turn end compact nothing, and a call from the notice point on (the 30k start above the settled floor: 71k after 20k and 41k) compacts', async () => {
     const f = await begin();
     const ask = (id: string) => f.dispatch('session.compact', { trigger: 'auto', messages: transcript(id) }, async () => ({ skip: 'native ran' }));
@@ -548,13 +548,13 @@ describe('a call before the notice point only updates the frontier', () => {
     await answer('t1');
     await step(f, 20_000); // the first request after the wake
     await step(f, 41_000); // the second, Claude Code's listings sent again: the floor
-    expect(await receiptOf('tu-2')).toBe(UPDATED);
+    expect(await receiptOf('tu-2')).toBe(UPDATED('71k', '41k'));
     expect(await ask('tu-2')).toEqual({ skip: "handoff-compaction: holding Claude Code's compaction for main until its frontier is stored or the ceiling is reached" });
     await answer('t2');
     expect(f.compactCalls).toEqual([]);
     await step(f, 70_999);
     expect((await read('tu-r1')).context ?? []).toEqual([]);
-    expect(await receiptOf('tu-3')).toBe(`${UPDATED}${AGAIN}`);
+    expect(await receiptOf('tu-3')).toBe(`Frontier updated. Nothing compacts: a call compacts from 71k and your context is just under that. Carry on; a handoff-compaction notice asks for the call once it has grown enough.${AGAIN}`);
     await step(f, 71_000);
     expect((await read('tu-r2')).context?.at(-1)).toContain('handoff-compaction: context 71k and increasing.');
     expect(await receiptOf('tu-4')).toBe(`Frontier stored. It installs before your next request, inside this turn: what you have read is gone then, and the rest of the turn, your reply to the user included, is written from the frontier. The newest messages after this call that fit are kept verbatim behind it, the rest named as not carried.${AGAIN}`);
@@ -566,9 +566,9 @@ describe('a call before the notice point only updates the frontier', () => {
   });
 
   it.each([
-    ['the first request after a wake', true, [[64_000, true], [20_000, false]]],
-    ['the first request of a chat', false, [[20_000, false]]],
-  ])('a call in %s, whose request Claude Code measures while the call is being answered, is judged by that reading and only updates the frontier', async (_name, woken, stored) => {
+    ['the first request after a wake', true, [[64_000, true], [20_000, false]], '50k'],
+    ['the first request of a chat', false, [[20_000, false]], '30k'],
+  ])('a call in %s, whose request Claude Code measures while the call is being answered, is judged by that reading and only updates the frontier', async (_name, woken, stored, from) => {
     const f = await begin();
     if (woken) {
       await step(f, 64_000);
@@ -576,7 +576,7 @@ describe('a call before the notice point only updates the frontier', () => {
       expect(await f.dispatch('session.compact', { trigger: 'auto', messages: transcript('tu-h') }, async () => ({ skip: 'native ran' }))).toHaveProperty('messages');
     }
     const [called] = await Promise.all([store(f, undefined, 'tu-2'), step(f, 20_000)]);
-    expect(called.result.split('\n').find((line: string) => line.startsWith('Frontier '))).toBe(UPDATED);
+    expect(called.result.split('\n').find((line: string) => line.startsWith('Frontier '))).toBe(UPDATED(from, '20k'));
     expect((await rows(f)).filter((row) => row.event === 'stored').map((row) => [row.tokens, row.compacts])).toEqual(stored);
   });
 
@@ -588,7 +588,7 @@ describe('a call before the notice point only updates the frontier', () => {
     await spawn(f, A1, 'Brief for agent one', subagentType);
     await step(f, 20_000, A1);
     await step(f, 80_000, A1);
-    expect((await store(f, A1)).result.split('\n').find((line: string) => line.startsWith('Frontier '))).toBe(compacts ? "Frontier stored. It installs at Claude Code's next compaction ask, before your next request. The newest messages after this call that fit are kept verbatim behind it, the rest named as not carried." : UPDATED);
+    expect((await store(f, A1)).result.split('\n').find((line: string) => line.startsWith('Frontier '))).toBe(compacts ? "Frontier stored. It installs at Claude Code's next compaction ask, before your next request. The newest messages after this call that fit are kept verbatim behind it, the rest named as not carried." : UPDATED('100k', '80k'));
     expect('messages' in (await f.dispatch('session.compact', { trigger: 'auto', agentId: A1, messages: transcript('tu-h') }, async () => ({ skip: 'native ran' })))).toBe(compacts);
     expect((await rows(f)).filter((row) => row.event === 'stored').map((row) => [row.party, row.tokens, row.compacts])).toEqual([[`agent:${A1}`, 80_000, compacts]]);
   });

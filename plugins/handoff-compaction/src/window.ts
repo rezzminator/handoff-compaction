@@ -111,9 +111,15 @@ function usedTokens(breakdown: UsageBreakdown | undefined, keep: (id: string) =>
 /** Every used row but the messages: at a turn's first request, what no compaction removes. */
 const FIXED = (id: string): boolean => id !== 'messages';
 
+/** The tokens of what no compaction removes, by the breakdown's rows; undefined with no such row. */
+export const fixedTokens = (breakdown: UsageBreakdown | undefined): number | undefined => usedTokens(breakdown, FIXED);
+
 /** A wake's characters, counted as `apiChars` counts a live window: text, tool inputs as JSON, tool results' text. */
 const wakeChars = (messages: readonly WakeMessage[]): number =>
   messages.reduce((n, m) => n + m.text.length + m.toolUses.reduce((u, use) => u + (use.input === undefined ? 0 : JSON.stringify(use.input).length) + (use.text?.length ?? 0), 0) + (m.toolResults ?? []).reduce((r, result) => r + (result.text?.length ?? 0), 0), 0);
+
+/** Whether a compaction ask stands at a turn's start (`afterEstimate`'s `turnStart`): any but an automatic one, or one before a call's reply is delivered. */
+export const atTurnStart = (trigger: string | undefined, reply: unknown): boolean => (trigger ?? 'auto') !== 'auto' || reply !== undefined;
 
 /**
  * A wake's first reading, estimated at its install with no request: what the compaction leaves in place plus the
@@ -198,4 +204,20 @@ export function floorHeld({ size, woke, ceiling, point, window, breakdown }: { s
     line: `handoff-compaction: main is held past its ceiling ${k(ceiling)} until ${until}: it was ${k(size)} ${woke ? 'after its last compaction' : 'at its start'}, and compacted now it would wake there again. ${cause} ${LOAD_FEWER}`,
     row: { event: 'floor-held', party: 'main', size, ceiling, point, fixed: fixed ?? null, largest: largest?.id ?? null },
   };
+}
+
+/** The most of the context it replaces a mechanical wake may be estimated at with what stays beside it (`fixed`); a design budget. */
+const CLEARLY_BELOW = 0.9;
+/** A wake adding under this share of what it replaces, and not taking it past that context, stays whole: leaving parts out of it buys nothing. */
+const SMALL_ENOUGH = 0.1;
+/** Unmeasured, a wake's characters are counted this densely: notifications, JSON and code run near 2.5 a token, and counting them at more let a wake outgrow the context it replaced. */
+export const DENSE_RATIO = 2.5;
+/** `build(0)`, else its first of `trims` smaller builds estimated clearly below the context it replaces (`tokens`), at `ratio`, else the smallest; `tokens` unknown leaves nothing out. */
+export function trimmedBelow<W extends { messages: readonly WakeMessage[] }>(build: (trim: number) => W, trims: number, { tokens, fixed = 0, ratio = DENSE_RATIO }: { tokens?: number | undefined; fixed?: number | undefined; ratio?: number | undefined }): W {
+  const small = (tokens ?? Number.POSITIVE_INFINITY) * SMALL_ENOUGH;
+  const limit = tokens === undefined ? Number.POSITIVE_INFINITY : Math.max(tokens * CLEARLY_BELOW - fixed, Math.min(small, tokens - fixed));
+  const over = (built: W): boolean => tokensOf(wakeChars(built.messages), ratio) > limit, whole = build(0);
+  let built = whole;
+  for (let trim = 1; trim <= trims && over(built); trim += 1) built = build(trim);
+  return over(built) && tokensOf(wakeChars(whole.messages), ratio) <= small ? whole : built; // a small wake no trim fits under the old size loses parts for nothing
 }

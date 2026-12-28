@@ -30,7 +30,7 @@ const STORED = [
 /** A call that closed two goals, one whose text holds a bracketed number. */
 const CLOSED = ['next unchanged', 'Closed goal [4]: ship [9] — merged. Remove or edit every item only it needed, and each order given only for it.', 'Closed goal [12]: docs — dropped. Remove or edit every item only it needed, and each order given only for it.', 'Frontier: 40 characters in 1 items (done 1)', 'Storage: none', `Frontier stored. It installs at the end of this turn, or at Claude Code's next compaction ask if one comes first. ${BEHIND}, so finish the step in hand; you need not stop.`, END].join('\n');
 /** A call below its notice point that changed nothing but `next`, which it sent as it was held. */
-const UPDATED = ['next unchanged', 'Frontier: 40 characters in 1 items (done 1)', 'Storage: none', 'Frontier updated. Nothing compacts: your context is still too small for a compaction to pay, and stays as it is. Carry on; a handoff-compaction notice asks for the call once it has grown enough.', END].join('\n');
+const UPDATED = ['next unchanged', 'Frontier: 40 characters in 1 items (done 1)', 'Storage: none', 'Frontier updated. Nothing compacts: a call compacts from 71k and your context is at 41k. Carry on; a handoff-compaction notice asks for the call once it has grown enough.', END].join('\n');
 /** Results carrying the call's model and cache_1h lines: both changing at the compaction the call makes; a result written before such a call compacted, with a forced 5-minute cache; a name not taken, with the length already set; a sub-agent's, its length the main chat's. */
 const SETS = (model: string, cache: string): string => ['next unchanged', 'Frontier: 40 characters in 1 items (done 1)', 'Storage: none', `Frontier stored. It installs at the end of this turn, or at Claude Code's next compaction ask if one comes first. ${BEHIND}, so finish the step in hand; you need not stop.`, model, cache, END].join('\n');
 const CHANGING = SETS('model opus: you continue on it from the first request after this compaction.', "cache_1h true: main's prompt cache lasts 1 hour from this compaction on.");
@@ -84,7 +84,7 @@ describe('callRow: what a handoff_compaction call draws in place of its argument
     ]],
     ['a call below its notice point says nothing compacts; one that sent the next step it held draws it unmarked, and draws no line for what does not come with it', call({ output: UPDATED }), undefined, [
       '',
-      '{success:● }{bold:handoff_compaction}{warning:  frontier updated}{dim: · nothing compacts, the context is still small}',
+      '{success:● }{bold:handoff_compaction}{warning:  frontier updated}{dim: · compacts from 71k, the context is at 41k}',
       '{dim:  ⎿  }{dim:  next       }{max3:x}',
       '           {dim,1row:────────────────────────────────────────────────────────────────}',
       '           <done>{1row:{dim:▸ }{dim:done       }1  }</>',
@@ -94,7 +94,7 @@ describe('callRow: what a handoff_compaction call draws in place of its argument
     ]],
     ['a call that left the next step out draws the one the frontier kept', call({ input: { done: { add: ['a'] } }, output: UPDATED.replace('next unchanged', 'next kept: Run the gate') }), undefined, [
       '',
-      '{success:● }{bold:handoff_compaction}{warning:  frontier updated}{dim: · nothing compacts, the context is still small}',
+      '{success:● }{bold:handoff_compaction}{warning:  frontier updated}{dim: · compacts from 71k, the context is at 41k}',
       '{dim:  ⎿  }{dim:  next       }{max3:Run the gate}',
       '           {dim,1row:────────────────────────────────────────────────────────────────}',
       '           <done>{1row:{dim:▸ }{dim:done       }1  }</>',
@@ -178,9 +178,19 @@ describe('callRow: what a handoff_compaction call draws in place of its argument
       '           {dim,1row:────────────────────────────────────────────────────────────────}',
       '           {dim:  size       }{dim:frontier 4 chars in 0 items}{dim: · }{dim:call 12 chars}',
     ]],
+    ['a call one step below its notice point, both sizes rounding alike, says it is just under', call({ output: UPDATED.replace('your context is at 41k', 'your context is just under that') }), undefined, [
+      '',
+      '{success:● }{bold:handoff_compaction}{warning:  frontier updated}{dim: · compacts from 71k, the context is just under that}',
+      '{dim:  ⎿  }{dim:  next       }{max3:x}',
+      '           {dim,1row:────────────────────────────────────────────────────────────────}',
+      '           <done>{1row:{dim:▸ }{dim:done       }1  }</>',
+      '           {dim:  empty      }{dim:orders · goals · decisions · remaining · blocked · findings}',
+      '           {dim,1row:────────────────────────────────────────────────────────────────}',
+      '           {dim:  size       }{dim:frontier 40 chars in 1 item}{dim: · }{dim:call 12 chars}',
+    ]],
     ['a call with places counts them and names the keys it set and removed', call({ input: { next: 'x', places: { parser: 'a.ts:1', old: null } }, output: UPDATED.replace('(done 1)', '(done 1, places 3)') + '\nPlaces: 1 set, 1 removed' }), undefined, [
       '',
-      '{success:● }{bold:handoff_compaction}{warning:  frontier updated}{dim: · nothing compacts, the context is still small}',
+      '{success:● }{bold:handoff_compaction}{warning:  frontier updated}{dim: · compacts from 71k, the context is at 41k}',
       '{dim:  ⎿  }{dim:  next       }{max3:x}',
       '           {dim,1row:────────────────────────────────────────────────────────────────}',
       '           <done>{1row:{dim:▸ }{dim:done       }1  }</>',

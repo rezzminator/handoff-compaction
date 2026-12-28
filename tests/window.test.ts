@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { afterEstimate, ESTIMATE_RATIO, askPointOf, ceilingTokens, charsPerToken, ignoredBy, ignoredMarks, partyMarks, RATIO_MIN_GROWTH, RATIO_RANGE, startWarnings, apiChars } from '../plugins/handoff-compaction/src/window.ts';
+import { afterEstimate, ESTIMATE_RATIO, askPointOf, ceilingTokens, charsPerToken, ignoredBy, ignoredMarks, partyMarks, RATIO_MIN_GROWTH, RATIO_RANGE, startWarnings, apiChars, trimmedBelow } from '../plugins/handoff-compaction/src/window.ts';
 
 describe('askPointOf: the ask point from $.session.usage', () => {
   it("is the breakdown's autoCompactThreshold when Claude Code reports one", () => {
@@ -180,5 +180,18 @@ describe('startWarnings: what session.start names once, from the API numbers', (
 
   it("names nothing it cannot read: no breakdown, no ask point, or main's marks not known", () => {
     expect(startWarnings(undefined, undefined, undefined, sub)).toEqual([]);
+  });
+});
+
+describe('trimmedBelow, at the edge of the context a wake replaces', () => {
+  it.each<[string, number, number, number]>([
+    ['a small wake under its context stays whole', 100_000, 80_000, 0],
+    ['a small wake ending at the old size stays whole', 100_000, 91_000, 0],
+    ['a small wake one token past it is trimmed', 100_000, 91_001, 1],
+    ['with no room beside the fixed context a small wake stays whole', 100_000, 100_000, 0],
+  ])('%s', (_name, tokens, fixed, trimmed) => {
+    const sizes = [9_000, 1_000]; // tokens, at one character each
+    const built = trimmedBelow((trim) => ({ trim, messages: [{ role: 'user' as const, text: 'x'.repeat(sizes[trim]!), toolUses: [] }] }), 1, { tokens, fixed, ratio: 1 });
+    expect(built.trim).toBe(trimmed);
   });
 });
