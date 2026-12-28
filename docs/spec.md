@@ -713,8 +713,9 @@ measured of the call's request is kept per call in the session's `$.state`
      ▸ findings   3    ~ Insert cost
        empty      blocked
      ────────────────────────────────────────────────────────────────
-       with       storage 1 file · reply 550 chars, the final message below
-       size       frontier 1,594 chars in 11 items · call 1,082 chars, 1,494 tokens · context 58k
+       storage    1 file  baseline.md
+       reply      550 chars, the final message below
+       size       frontier 1,594 chars in 11 items · call 1,082 chars, 1,494 tokens · context 58k of 250k
 ```
 
 A call that compacts has the same block under the head `frontier stored ·
@@ -743,16 +744,31 @@ the surface's width):
    more`. Lists that hold nothing and did not change share one dim line `empty`
    naming them; a list the frontier lacks (goals on a first call without one)
    draws red `missing`.
-3. `with`: only what the call brings, ` · ` between: the storage's file count
-   with the files it stored (green `+name`), described (yellow `~name`) and
-   unlisted (red `-name`); `loads N files`; the skills its wake drops (red) and
-   carries, one the call's keep_skills carries marked `(keep_skills)`; `reply N
-   chars, the final message below`; the model and the prompt-cache length when
-   the call sent one (changes green with when, one that waits yellow, one not
-   taken red with why, already so or ignored dim). The line is absent when the
-   call brings none of them. Then `size`, always: `frontier N chars in N items
-   · call N chars, N tokens · context Nk`, the tokens and the context absent
-   until Claude Code reports them.
+   The places come after the lists, a toggle of the same kind, only for a
+   frontier that holds or changed one: how many it holds, then by name what the
+   call added, replaced and removed, or the names it holds. Opened, one row a
+   place, its name and its location in two aligned columns of different
+   colours, a long location wrapping under its own column; the bar `▌` takes
+   the change's colour.
+3. One labelled row for each thing the call brings, absent when it has nothing
+   to say, then `size`:
+   - `storage`: the file count, the files it stored (green `+`), described
+     (yellow `~`) and unlisted (red `-`), and the rest dim. It is a toggle when
+     a description is at hand or a name is left out; opened, one row a file,
+     its name and description.
+   - `skills`: those the wake drops (red, `dropped`) and keeps (green, `kept`),
+     one the call's keep_skills carries marked `(keep_skills)`; a toggle when a
+     name is left out, opened one row a skill.
+   - `load N files`; `reply N chars, the final message below`; `model` and
+     `cache`, the model and the prompt-cache length when the call sent one
+     (changes green with when, one that waits yellow, one not taken red with
+     why, already so or ignored dim).
+   - `size`, always: `frontier N chars in N items · call N chars, N tokens ·
+     context Nk of Mk`, the tokens and the context absent until Claude Code
+     reports them. Labels and units are dim; the frontier's numbers blue, the
+     call's bright, the context's green below the size a call compacts at,
+     yellow from it, red once no nudge is left before the most it may reach
+     (`Mk`).
 
 A click on a list's line opens its index under it: one row an item
 (`indexRow`), a toggle holding a bar `▌` in the change's colour (dim for an
@@ -787,7 +803,10 @@ removed or edited item's old text cut at 80 characters) and says its other
 items are not known. Which folds are open is held in memory, so a reload or a
 restart folds them. Fold keys: a list's
 `handoff-compaction:call:{call key}:{list}` (`foldKey`), an item's the same
-plus `:{item number}` (`itemKey`), the turn-over's plus `:all` (`allKey`).
+plus `:{item number}` (`itemKey`), the turn-over's plus `:all` (`allKey`); the
+places', storage's and skills' folds take `places`, `storage` or `skills` where
+a list's key has its name. The places are held with the call's measures too; an
+older call draws the ones it sent and says the others are not known.
 
 - A call that failed, errored or was interrupted, the expanded view, and every
   other tool keep Claude Code's own drawing. The stored result the model reads

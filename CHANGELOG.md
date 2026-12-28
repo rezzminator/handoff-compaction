@@ -9,6 +9,7 @@ Every release of handoff-compaction, named sub-agent-compact before 1.0.0. Versi
 - `handoff_compaction` takes `now: true`, for when you ask to compact right away: the call compacts at any size.
 - On a Claude Code older than 2.1.333 the chat's start says so in one line and names the fix, `claude update`.
 - The README has a section for agents, and `llms.txt` points at it: the command, the minimum version, what the plugin runs, writes and sends, how to check it and how to remove it.
+- **A `handoff_compaction` call's card is easier to read.** `places` folds like the lists do, one place a row with its location in its own column. `storage` and `skills` have rows of their own, absent when there is nothing to say; a dropped skill is red and reads `dropped`, a kept one green and `kept`, and storage opens to each file's description. The `with` row is gone: files to load, the reply, the model and the cache length each have a labelled row. In the `size` row labels and units are dim, and the context is coloured by how full it is against the most it may reach.
 
 ### Changed
 

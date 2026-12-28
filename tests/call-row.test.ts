@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { fakeEngine, usage } from './fakes/engine.ts';
 import { rows } from './fakes/session.ts';
-import { allKey, callItems, callKey, callTitles, callResultRow, callRow, callStats, foldKey, itemKey, type CallItems, type CallMeasure, type CallProps } from '../plugins/handoff-compaction/src/call-row.ts';
+import { allKey, callItems, callPlaces, callKey, callTitles, callResultRow, callRow, callStats, foldKey, itemKey, type CallItems, type CallMeasure, type CallProps } from '../plugins/handoff-compaction/src/call-row.ts';
+import { contextLimit } from '../plugins/handoff-compaction/src/nudge.ts';
 import { emptyHeld, listApply } from '../plugins/handoff-compaction/src/lists.ts';
 import type { RowNode } from '../plugins/handoff-compaction/src/wake-row.ts';
 
@@ -79,8 +80,10 @@ describe('callRow: what a handoff_compaction call draws in place of its argument
       '           <findings>{1row:{dim:▸ }{dim:findings   }6    {warning:~ [7]}  {error:- [6]}}</>',
       '           {dim:  empty      }{dim:blocked}',
       '           {dim,1row:────────────────────────────────────────────────────────────────}',
-      '           {dim:  with       }storage 2 files {success:+map.md} {warning:~notes.md} {error:-old.md}{dim: · }loads 2 files{dim: · }{error:drops skills ultimate, dataviz}{dim: · }carries skills god-speed, pfm (keep_skills)',
-      '           {dim:  size       }{dim:frontier 9,321 chars in 29 items}{dim: · }{dim:call 12 chars, 2,080 tokens}{dim: · }{dim:context 218k}',
+      '           {dim:  storage    }2 files  {success:+ map.md}  {warning:~ notes.md}  {error:- old.md}',
+      '           {dim:  skills     }{error:dropped ultimate · dataviz}  {success:kept god-speed · pfm (keep_skills)}',
+      '           {dim:  load       }2 files',
+      '           {dim:  size       }{dim:frontier }{suggestion:9,321}{dim: chars in }{suggestion:29}{dim: items}{dim: · }{dim:call }{bold:12}{dim: chars}{dim:, }{bold:2,080}{dim: tokens}{dim: · }{dim:context }{bold:218k}',
     ]],
     ['a call below its notice point says nothing compacts; one that sent the next step it held draws it unmarked, and draws no line for what does not come with it', call({ output: UPDATED }), undefined, [
       '',
@@ -90,7 +93,7 @@ describe('callRow: what a handoff_compaction call draws in place of its argument
       '           <done>{1row:{dim:▸ }{dim:done       }1  }</>',
       '           {dim:  empty      }{dim:orders · goals · decisions · remaining · blocked · findings}',
       '           {dim,1row:────────────────────────────────────────────────────────────────}',
-      '           {dim:  size       }{dim:frontier 40 chars in 1 item}{dim: · }{dim:call 12 chars}',
+      '           {dim:  size       }{dim:frontier }{suggestion:40}{dim: chars in }{suggestion:1}{dim: item}{dim: · }{dim:call }{bold:12}{dim: chars}',
     ]],
     ['a call that left the next step out draws the one the frontier kept', call({ input: { done: { add: ['a'] } }, output: UPDATED.replace('next unchanged', 'next kept: Run the gate') }), undefined, [
       '',
@@ -100,7 +103,7 @@ describe('callRow: what a handoff_compaction call draws in place of its argument
       '           <done>{1row:{dim:▸ }{dim:done       }1  }</>',
       '           {dim:  empty      }{dim:orders · goals · decisions · remaining · blocked · findings}',
       '           {dim,1row:────────────────────────────────────────────────────────────────}',
-      '           {dim:  size       }{dim:frontier 40 chars in 1 item}{dim: · }{dim:call 22 chars}',
+      '           {dim:  size       }{dim:frontier }{suggestion:40}{dim: chars in }{suggestion:1}{dim: item}{dim: · }{dim:call }{bold:22}{dim: chars}',
     ]],
     ['a call with reply draws its length and that it is the final message below, never its text', call({ input: { next: 'x', reply: 'All done: three parsers ship.' }, output: REPLIED }), undefined, [
       '',
@@ -110,8 +113,8 @@ describe('callRow: what a handoff_compaction call draws in place of its argument
       '           <done>{1row:{dim:▸ }{dim:done       }1  }</>',
       '           {dim:  empty      }{dim:orders · goals · decisions · remaining · blocked · findings}',
       '           {dim,1row:────────────────────────────────────────────────────────────────}',
-      '           {dim:  with       }reply 29 chars, the final message below',
-      '           {dim:  size       }{dim:frontier 40 chars in 1 item}{dim: · }{dim:call 52 chars}',
+      '           {dim:  reply      }29 chars, the final message below',
+      '           {dim:  size       }{dim:frontier }{suggestion:40}{dim: chars in }{suggestion:1}{dim: item}{dim: · }{dim:call }{bold:52}{dim: chars}',
     ]],
     ['each closed goal draws as a removed goal, the number in its text never read as one', call({ output: CLOSED }), undefined, [
       '',
@@ -122,7 +125,7 @@ describe('callRow: what a handoff_compaction call draws in place of its argument
       '           <done>{1row:{dim:▸ }{dim:done       }1  }</>',
       '           {dim:  empty      }{dim:orders · decisions · remaining · blocked · findings}',
       '           {dim,1row:────────────────────────────────────────────────────────────────}',
-      '           {dim:  size       }{dim:frontier 40 chars in 1 item}{dim: · }{dim:call 12 chars}',
+      '           {dim:  size       }{dim:frontier }{suggestion:40}{dim: chars in }{suggestion:1}{dim: item}{dim: · }{dim:call }{bold:12}{dim: chars}',
     ]],
     ['a model and a cache length that change draw green with when', call({ output: CHANGING }), undefined, [
       '',
@@ -132,8 +135,9 @@ describe('callRow: what a handoff_compaction call draws in place of its argument
       '           <done>{1row:{dim:▸ }{dim:done       }1  }</>',
       '           {dim:  empty      }{dim:orders · goals · decisions · remaining · blocked · findings}',
       '           {dim,1row:────────────────────────────────────────────────────────────────}',
-      '           {dim:  with       }{success:model opus}{dim: from the first request after this compaction}{dim: · }{success:cache 1 hour}{dim: from this compaction on}',
-      '           {dim:  size       }{dim:frontier 40 chars in 1 item}{dim: · }{dim:call 12 chars}',
+      '           {dim:  model      }{success:opus}{dim: from the first request after this compaction}',
+      '           {dim:  cache      }{success:1 hour}{dim: from this compaction on}',
+      '           {dim:  size       }{dim:frontier }{suggestion:40}{dim: chars in }{suggestion:1}{dim: item}{dim: · }{dim:call }{bold:12}{dim: chars}',
     ]],
     ['a model that waits draws yellow, a cache length a forced 5 minutes keeps draws red with why', call({ output: WAITS }), undefined, [
       '',
@@ -143,8 +147,9 @@ describe('callRow: what a handoff_compaction call draws in place of its argument
       '           <done>{1row:{dim:▸ }{dim:done       }1  }</>',
       '           {dim:  empty      }{dim:orders · goals · decisions · remaining · blocked · findings}',
       '           {dim,1row:────────────────────────────────────────────────────────────────}',
-      '           {dim:  with       }{warning:model opus}{dim: waits for main\'s next compaction}{dim: · }{error:cache 1 hour not taken}{dim: FORCE_PROMPT_CACHING_5M=1 keeps 5 minutes}',
-      '           {dim:  size       }{dim:frontier 40 chars in 1 item}{dim: · }{dim:call 12 chars}',
+      '           {dim:  model      }{warning:opus}{dim: waits for main\'s next compaction}',
+      '           {dim:  cache      }{error:1 hour not taken}{dim: FORCE_PROMPT_CACHING_5M=1 keeps 5 minutes}',
+      '           {dim:  size       }{dim:frontier }{suggestion:40}{dim: chars in }{suggestion:1}{dim: item}{dim: · }{dim:call }{bold:12}{dim: chars}',
     ]],
     ['a model not taken draws red with why, a cache length already so draws dim', call({ output: REFUSED }), undefined, [
       '',
@@ -154,8 +159,9 @@ describe('callRow: what a handoff_compaction call draws in place of its argument
       '           <done>{1row:{dim:▸ }{dim:done       }1  }</>',
       '           {dim:  empty      }{dim:orders · goals · decisions · remaining · blocked · findings}',
       '           {dim,1row:────────────────────────────────────────────────────────────────}',
-      '           {dim:  with       }{error:model no-such-model not taken}{dim: model_not_found, status 404}{dim: · }{dim:cache 5 minutes already so}',
-      '           {dim:  size       }{dim:frontier 40 chars in 1 item}{dim: · }{dim:call 12 chars}',
+      '           {dim:  model      }{error:no-such-model not taken}{dim: model_not_found, status 404}',
+      '           {dim:  cache      }{dim:5 minutes already so}',
+      '           {dim:  size       }{dim:frontier }{suggestion:40}{dim: chars in }{suggestion:1}{dim: item}{dim: · }{dim:call }{bold:12}{dim: chars}',
     ]],
     ["a sub-agent's cache length is the main chat's", call({ output: SUBAGENT }), undefined, [
       '',
@@ -165,8 +171,9 @@ describe('callRow: what a handoff_compaction call draws in place of its argument
       '           <done>{1row:{dim:▸ }{dim:done       }1  }</>',
       '           {dim:  empty      }{dim:orders · goals · decisions · remaining · blocked · findings}',
       '           {dim,1row:────────────────────────────────────────────────────────────────}',
-      '           {dim:  with       }{success:model opus}{dim: from the first request after this compaction}{dim: · }{dim:cache the main chat\'s process-wide length}',
-      '           {dim:  size       }{dim:frontier 40 chars in 1 item}{dim: · }{dim:call 12 chars}',
+      '           {dim:  model      }{success:opus}{dim: from the first request after this compaction}',
+      '           {dim:  cache      }{dim:the main chat\'s process-wide length}',
+      '           {dim:  size       }{dim:frontier }{suggestion:40}{dim: chars in }{suggestion:1}{dim: item}{dim: · }{dim:call }{bold:12}{dim: chars}',
     ]],
     ['a first call with no goal says so in its head and draws goals as missing; a result with no storage line draws no storage', call({ output: WAITING }), undefined, [
       '',
@@ -176,7 +183,7 @@ describe('callRow: what a handoff_compaction call draws in place of its argument
       '           {dim:  goals      }{error:missing}',
       '           {dim:  empty      }{dim:orders · decisions · done · remaining · blocked · findings}',
       '           {dim,1row:────────────────────────────────────────────────────────────────}',
-      '           {dim:  size       }{dim:frontier 4 chars in 0 items}{dim: · }{dim:call 12 chars}',
+      '           {dim:  size       }{dim:frontier }{suggestion:4}{dim: chars in }{suggestion:0}{dim: items}{dim: · }{dim:call }{bold:12}{dim: chars}',
     ]],
     ['a call one step below its notice point, both sizes rounding alike, says it is just under', call({ output: UPDATED.replace('your context is at 41k', 'your context is just under that') }), undefined, [
       '',
@@ -186,7 +193,7 @@ describe('callRow: what a handoff_compaction call draws in place of its argument
       '           <done>{1row:{dim:▸ }{dim:done       }1  }</>',
       '           {dim:  empty      }{dim:orders · goals · decisions · remaining · blocked · findings}',
       '           {dim,1row:────────────────────────────────────────────────────────────────}',
-      '           {dim:  size       }{dim:frontier 40 chars in 1 item}{dim: · }{dim:call 12 chars}',
+      '           {dim:  size       }{dim:frontier }{suggestion:40}{dim: chars in }{suggestion:1}{dim: item}{dim: · }{dim:call }{bold:12}{dim: chars}',
     ]],
     ['a call with places counts them and names the keys it set and removed', call({ input: { next: 'x', places: { parser: 'a.ts:1', old: null } }, output: UPDATED.replace('(done 1)', '(done 1, places 3)') + '\nPlaces: 1 set, 1 removed' }), undefined, [
       '',
@@ -194,10 +201,10 @@ describe('callRow: what a handoff_compaction call draws in place of its argument
       '{dim:  ⎿  }{dim:  next       }{max3:x}',
       '           {dim,1row:────────────────────────────────────────────────────────────────}',
       '           <done>{1row:{dim:▸ }{dim:done       }1  }</>',
-      '           {dim:  places     }3  {success:+parser}  {error:-old}',
+      '           <places>{1row:{dim:▸ }{dim:places     }3    {success:+ parser}  {error:- old}}</>',
       '           {dim:  empty      }{dim:orders · goals · decisions · remaining · blocked · findings}',
       '           {dim,1row:────────────────────────────────────────────────────────────────}',
-      '           {dim:  size       }{dim:frontier 40 chars in 1 item}{dim: · }{dim:call 52 chars}',
+      '           {dim:  size       }{dim:frontier }{suggestion:40}{dim: chars in }{suggestion:1}{dim: item}{dim: · }{dim:call }{bold:52}{dim: chars}',
     ]],
     ['a call still running draws its name alone', call({ isRunning: true }), undefined, [
       '',
@@ -399,6 +406,139 @@ describe('callItems: each list\'s items as a call left them', () => {
   });
 });
 
+const UNDER = '           ';
+/** The rows of one part of the card: from the line `start` matches to the next line at the block's own margin. */
+const part = (lines: string[], start: string): string[] => {
+  const from = lines.findIndex((line) => line.includes(start));
+  if (from < 0) return [];
+  const to = lines.findIndex((line, i) => i > from && /^ {11}\S/.test(line));
+  return lines.slice(from, to < 0 ? undefined : to).map((line) => line.slice(UNDER.length));
+};
+const result = (sizes: string, ...more: string[]): string => ['next unchanged', ...more, `Frontier: 40 characters in 1 items (${sizes})`, 'Frontier stored. It installs at the end of this turn.'].join('\n');
+const drawn = (output: string, measure: CallMeasure | undefined, start: string, open: string[] = [], input: Record<string, unknown> = { next: 'x' }): string[] =>
+  part(paint(callRow(call({ input, output }), measure, new Set(open.map((name) => foldKey(input, name as 'places'))))), start);
+const nodes = (node: RowNode | string): RowNode[] => (typeof node === 'string' ? [] : [node, ...(node.children ?? []).flatMap(nodes)]);
+
+describe('callPlaces', () => {
+  it('marks each place the call added, replaced or removed, with the location a removed one had, and leaves the others unmarked', () => {
+    expect(callPlaces({ a: '1', b: '2', c: '3' }, { a: '1', b: '22', d: '4' })).toEqual([{ key: 'a', place: '1' }, { key: 'b', place: '22', mark: '~' }, { key: 'd', place: '4', mark: '+' }, { key: 'c', place: '3', mark: '-' }]);
+    expect(callPlaces(undefined, undefined)).toEqual([]);
+  });
+});
+
+describe('the places row', () => {
+  const PLACES = { places: [{ key: 'parser', place: 'src/parse.ts:40', mark: '+' as const }, { key: 'gate', place: 'Makefile:3', mark: '~' as const }, { key: 'spec', place: 'docs/spec.md:686' }, { key: 'old spot', place: 'gone.ts:1', mark: '-' as const }] };
+  const output = result('places 3', 'Places: 2 set, 1 removed');
+
+  it('folds to its count and what the call added, replaced and removed by name', () => {
+    expect(drawn(output, PLACES, '<places>')).toEqual(['<places>{1row:{dim:▸ }{dim:places     }3    {success:+ parser}  {warning:~ gate}  {error:- old spot}}</>']);
+  });
+
+  it('opens to one place a row, name and location in two columns', () => {
+    expect(drawn(output, PLACES, '<places>', ['places'])).toEqual([
+      '<places>{1row:{dim:▾ }{dim:places     }3    {success:+ parser}  {warning:~ gate}  {error:- old spot}}</>',
+      '   {success:▌ }{bold:parser    }{suggestion:src/parse.ts:40}',
+      '   {warning:▌ }{bold:gate      }{suggestion:Makefile:3}',
+      '   {dim:▌ }{bold:spec      }{suggestion:docs/spec.md:686}',
+      '   {error:▌ }{dim:old spot  }{dim:gone.ts:1}',
+    ]);
+  });
+
+  it('names the first places of a call that changed none, then how many more', () => {
+    const places = Array.from({ length: 6 }, (_, i) => ({ key: `the place number ${i + 1}`, place: 'a.ts' }));
+    expect(drawn(result('places 6'), { places }, '<places>')).toEqual(['<places>{1row:{dim:▸ }{dim:places     }6    {dim:the place number 1 · the place number 2 · +4 more}}</>']);
+  });
+
+  it('keeps the two columns at any width: the name column stands fixed and never shrinks, the location wraps under its own', () => {
+    const input = { next: 'x' }, tree = callRow(call({ input, output: result('places 1') }), { places: [{ key: 'n'.repeat(60), place: 'l'.repeat(200) }] }, new Set([foldKey(input, 'places')]))!;
+    const row = nodes(tree).find((node) => node.type === 'Box' && JSON.stringify(node).includes('lllll') && node.children!.length === 3)!;
+    const [, name, location] = row.children as RowNode[];
+    expect([name!.props, location!.props]).toEqual([{ flexShrink: 0, width: 30 }, { color: 'suggestion' }]);
+  });
+
+  it('draws what the arguments name, and says so, for a call whose places this process does not hold', () => {
+    expect(drawn(output, undefined, '<places>', ['places'], { places: { parser: 'src/parse.ts:40', 'old spot': null } })).toEqual([
+      '<places>{1row:{dim:▾ }{dim:places     }3    {success:+ parser}  {error:- old spot}}</>',
+      '   {success:▌ }{bold:parser    }{suggestion:src/parse.ts:40}',
+      '   {error:▌ }{dim:old spot}',
+      '   {dim:its other places are not known: the call came before a plugin reload or a resume}',
+    ]);
+  });
+
+  it.each([[{ places: ['a'] }], [{ places: 'a' }], [{}]])('counts a frontier\'s places when the arguments %j name none', (input) => {
+    expect(drawn(result('places 2'), undefined, '<places>', [], input)).toEqual(['<places>{1row:{dim:▸ }{dim:places     }2  }</>']);
+  });
+
+  it('is absent for a frontier that holds none', () => {
+    expect(drawn(result('done 1'), { places: [] }, 'places')).toEqual([]);
+  });
+});
+
+describe('the storage row', () => {
+  const output = result('done 1', 'Stored map.md (3 characters, as it is in the folder)', 'Storage no longer lists old.md', 'Storage: 2 files (map.md, notes.md)');
+  const held = { storage: [{ name: 'map.md', description: 'where each thing is' }, { name: 'notes.md' }] };
+
+  it('folds to its file count and names, and opens to each name with its description', () => {
+    expect(drawn(output, held, '<storage>')).toEqual(['<storage>{1row:{dim:▸ }{dim:storage    }2 files  {success:+ map.md}  {error:- old.md}  {dim:notes.md}}</>']);
+    expect(drawn(output, held, '<storage>', ['storage'])).toEqual([
+      '<storage>{1row:{dim:▾ }{dim:storage    }2 files  {success:+ map.md}  {error:- old.md}  {dim:notes.md}}</>',
+      '   {success:▌ }{bold:map.md    }{suggestion:where each thing is}',
+      '   {dim:▌ }{bold:notes.md}',
+      '   {error:▌ }{dim:old.md  }',
+    ]);
+  });
+
+  it('is a plain line with no description at hand, and a toggle once its names are too many for one', () => {
+    expect(drawn(output, undefined, 'storage')).toEqual(['{dim:  storage    }2 files  {success:+ map.md}  {error:- old.md}  {dim:notes.md}']);
+    const names = Array.from({ length: 5 }, (_, i) => `a-long-file-name-${i + 1}.md`);
+    expect(drawn(result('done 1', `Storage: 5 files (${names.join(', ')})`), undefined, '<storage>')).toEqual(['<storage>{1row:{dim:▸ }{dim:storage    }5 files  {dim:a-long-file-name-1.md · a-long-file-name-2.md · +3 more}}</>']);
+  });
+
+  it.each([['Storage: none'], ['next set']])('is absent when the result says %s', (line) => {
+    expect(drawn(result('done 1', line), { storage: [] }, 'storage')).toEqual([]);
+  });
+});
+
+describe('the skills row', () => {
+  const output = result('done 1');
+
+  it.each<[string, NonNullable<CallMeasure['skills']>, string]>([
+    ['dropped alone', { drops: ['dataviz'], carries: [] }, '{dim:  skills     }{error:dropped dataviz}'],
+    ['kept alone', { drops: [], carries: ['pfm'], kept: ['pfm'] }, '{dim:  skills     }{success:kept pfm (keep_skills)}'],
+  ])('tells a skill %s by colour and word', (_name, skills, line) => {
+    expect(drawn(output, { skills }, 'skills')).toEqual([line]);
+  });
+
+  it('folds a long list to its first names and opens to one skill a row', () => {
+    const skills = { drops: ['ultimate'], carries: ['god-speed', 'law:prompt', 'flights:spec', 'design:api', 'pfm'], kept: ['pfm'] };
+    expect(drawn(output, { skills }, '<skills>')).toEqual(['<skills>{1row:{dim:▸ }{dim:skills     }{error:dropped ultimate}  {success:kept god-speed · law:prompt · flights:spec · design:api · +1 more}}</>']);
+    expect(drawn(output, { skills }, '<skills>', ['skills']).slice(1)).toEqual([
+      '   {error:▌ }{bold:ultimate      }{error:dropped}',
+      '   {success:▌ }{bold:god-speed     }{success:kept}',
+      '   {success:▌ }{bold:law:prompt    }{success:kept}',
+      '   {success:▌ }{bold:flights:spec  }{success:kept}',
+      '   {success:▌ }{bold:design:api    }{success:kept}',
+      '   {success:▌ }{bold:pfm           }{success:kept (keep_skills)}',
+    ]);
+  });
+
+  it.each<[string, CallMeasure | undefined]>([['no measure', undefined], ['no skill either way', { skills: { drops: [], carries: [] } }]])('is absent with %s', (_name, measure) => {
+    expect(drawn(output, measure, 'skills')).toEqual([]);
+  });
+});
+
+describe('the size row', () => {
+  const limit = { warn: 150_000, alarm: 225_000, most: 250_000 };
+
+  it.each<[number, string]>([[149_999, 'success'], [150_000, 'warning'], [224_999, 'warning'], [225_000, 'error']])('colours a context of %d as %s against its limit', (context, color) => {
+    expect(drawn(result('done 1'), { context, limit }, 'size')[0]!.split('{dim:context }')[1]).toBe(`{${color}:${Math.round(context / 1000)}k}{dim: of }250k`);
+  });
+
+  it('turns where a call compacts, then where no nudge is left before the most a context may reach', () => {
+    expect(contextLimit({}, { start: 150_000, every: 25_000, ceiling: 250_000 }, 50_000)).toEqual({ warn: 150_000, alarm: 225_000, most: 250_000 });
+  });
+});
+
 describe('the adapter draws a handoff_compaction call as what it did', () => {
   let f: ReturnType<typeof fakeEngine> | undefined;
   afterEach(() => { f?.cleanup(); f = undefined; });
@@ -408,7 +548,8 @@ describe('the adapter draws a handoff_compaction call as what it did', () => {
   const shown = async (props: Record<string, unknown>): Promise<string[]> => paint((await draw('ToolUse', props)) as RowNode);
 
   it('draws the real result of a call with the skills its wake drops as of the call, then the tokens its request wrote once Claude Code measured them, opens a list and an item on a click and folds them on a second, draws a call this process never answered from its arguments, and leaves every other row to the engine', async () => {
-    f = fakeEngine({ window: 1_000_000 });
+    let window = 1_000_000;
+    f = fakeEngine({ window: () => window });
     await f.dispatch('session.start', { reason: 'startup' }, async () => ({}));
     await f.dispatch('tool.call', { tool: 'Skill', tool_use_id: 'tu-s', skill: 'dataviz' }, async () => {
       await f!.dispatch('skill.prompt', { skill: 'dataviz', text: 'DATAVIZ BODY', frontmatter: {} }, async () => ({ text: 'DATAVIZ BODY' }));
@@ -428,8 +569,8 @@ describe('the adapter draws a handoff_compaction call as what it did', () => {
       '           <done>{1row:{dim:▸ }{dim:done       }1    {success:+ Parser merge}}</>',
       '           {dim:  empty      }{dim:orders · decisions · remaining · blocked · findings}',
       '           {dim,1row:────────────────────────────────────────────────────────────────}',
-      '           {dim:  with       }{error:drops skill dataviz}',
-      '           {dim:  size       }{dim:frontier 47 chars in 2 items}{dim: · }{dim:call 131 chars}',
+      '           {dim:  skills     }{error:dropped dataviz}',
+      '           {dim:  size       }{dim:frontier }{suggestion:47}{dim: chars in }{suggestion:2}{dim: items}{dim: · }{dim:call }{bold:131}{dim: chars}',
     ]);
     expect(f.invalidated).toEqual([]);
     f.presses.get(foldKey(input, 'done'))!(); // a click on a list's line opens its index and redraws
@@ -447,8 +588,8 @@ describe('the adapter draws a handoff_compaction call as what it did', () => {
     ]);
 
     await f.dispatch('turn.step', { turnId: 't1', index: 0, model: 'claude-sonnet-4-5', messageCount: 4 }, async () => ({ turnId: 't1', index: 0, answer: '', toolUses: [{ name: 'Read', input: { file_path: '/x' } }, { name: FORWARD, input }], stopReason: 'tool_use', ...usage(50_000, 812) }));
-    expect(f.invalidated).toEqual(['ui.render', 'ui.render', 'ui.render']);
-    expect((await shown(props)).at(-1)).toBe('           {dim:  size       }{dim:frontier 47 chars in 2 items}{dim: · }{dim:call 131 chars, 812 tokens}{dim: · }{dim:context 51k}');
+    expect(f.invalidated).toEqual(['ui.render', 'ui.render', 'ui.render', 'ui.render']);
+    expect((await shown(props)).at(-1)).toBe('           {dim:  size       }{dim:frontier }{suggestion:47}{dim: chars in }{suggestion:2}{dim: items}{dim: · }{dim:call }{bold:131}{dim: chars}{dim:, }{bold:812}{dim: tokens}{dim: · }{dim:context }{success:51k}{dim: of }250k');
 
     const later = { ...input, next: 'a call made before a reload' };
     await draw('ToolUse', { ...props, input: later });
@@ -484,9 +625,20 @@ describe('the adapter draws a handoff_compaction call as what it did', () => {
     expect(await draw('ToolUse', { ...props, isExpanded: true })).toBe(ENGINE);
     expect(await draw('ToolResult', { ...props, isExpanded: true })).toBe(ENGINE);
     expect(await draw('ToolUse', { ...props, tool: 'Read' })).toBe(ENGINE);
+    window = 200_000; // /model to a smaller window: the first request's call is drawn against it, not the window last read
+    await f.dispatch('turn.step', { turnId: 't2', index: 0, model: 'claude-opus-4-1', messageCount: 6 }, async () => ({ turnId: 't2', index: 0, answer: '', toolUses: [{ name: FORWARD, input }], stopReason: 'tool_use', ...usage(50_000, 812) }));
+    expect((await shown(props)).at(-1)!.split('{dim:context }')[1]).toBe('{success:51k}{dim: of }120k');
     expect(f.unscripted).toEqual([]);
     const log = (await rows(f)).filter((row) => row.party === 'main'); // the decision log holds what each call's titles cost and what Claude Code measured of its request
     expect(log.filter((row) => row.event === 'stored').map((row) => row.titles)).toEqual([{ added: 2, titled: 1, titleChars: 12, textChars: 35 }, { added: 0, titled: 0, titleChars: 0, textChars: 0 }, { added: 0, titled: 0, titleChars: 0, textChars: 0 }]);
-    expect(log.filter((row) => row.event === 'measured').map(({ ts, version, ...row }) => row)).toEqual([{ event: 'measured', party: 'main', call: 'a71de5f7', argChars: 131, output: 812, context: 50_812 }]);
+    expect(log.filter((row) => row.event === 'measured').map(({ ts, version, ...row }) => row)).toEqual([{ event: 'measured', party: 'main', call: 'a71de5f7', argChars: 131, output: 812, context: 50_812 }, { event: 'measured', party: 'main', call: 'a71de5f7', argChars: 131, output: 812, context: 50_812 }]); // one a request: the second after the /model switch
+
+    const kept = { next: 'run the gate', places: { parser: 'src/a.ts:1' }, storage: { add: [{ name: 'map.md', description: 'where things are', value: 'x' }] } };
+    const stored = await f.dispatch('tool.call', { tool: FORWARD, tool_use_id: 'tu-4', ...kept }, async () => ({ result: 'not ours' })) as { result: string }, row = { ...props, tool_use_id: 'tu-4', input: kept, output: stored.result };
+    await draw('ToolUse', row); f.presses.get(foldKey(kept, 'places'))!(); f.presses.get(foldKey(kept, 'storage'))!();
+    expect((await shown(row)).filter((line) => line.startsWith('              {'))).toEqual([
+      '              {success:▌ }{bold:parser  }{suggestion:src/a.ts:1}',
+      '              {success:▌ }{bold:map.md  }{suggestion:where things are}',
+    ]);
   });
 });

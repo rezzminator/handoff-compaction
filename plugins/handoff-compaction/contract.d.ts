@@ -7,8 +7,8 @@ export type HandoffCompactionSkill = { at: number; skill: string; text: string; 
 /** One standing order the previous build kept for a party, read once to seed its numbered orders (orders.ts `keptOrders`); nothing writes it any more. */
 export type HandoffCompactionOrder = { order: string };
 
-/** What Claude Code measured of one handoff_compaction call's request, and the skills its coming wake drops and carries (call-row.ts `CallMeasure`). */
-export type HandoffCompactionCall = { output?: number; context?: number; skills?: { drops: string[]; carries: string[]; kept?: string[] } };
+/** What Claude Code measured of one handoff_compaction call's request, the skills its coming wake drops and carries, where its context number turns colour, and its places and storage files (call-row.ts `CallMeasure`). */
+export type HandoffCompactionCall = { output?: number; context?: number; skills?: { drops: string[]; carries: string[]; kept?: string[] }; limit?: { warn: number; alarm: number; most: number }; places?: { key: string; place?: string; mark?: '+' | '~' | '-' }[]; storage?: { name: string; description?: string }[] };
 
 /** One install's card (wake-row.ts `WakeCard`). */
 export type HandoffCompactionCard = { before?: number; after?: number; window?: number; items?: number; chars?: number; facts: number; storage: number; skills: string[] };

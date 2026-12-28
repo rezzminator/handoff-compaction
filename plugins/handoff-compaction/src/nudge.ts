@@ -100,6 +100,15 @@ export function mostContext(party: Pick<PartyState, 'limitFrom'>, { start, every
   return party.limitFrom <= most ? most : party.limitFrom < ceiling ? Math.min(party.limitFrom + every, ceiling) : party.limitFrom + every;
 }
 
+/** Where a call card's context number turns colour (call-row.ts): `warn` where a call compacts, `alarm` once no nudge is left before `most`. */
+export type ContextLimit = { warn: number; alarm: number; most: number };
+/** `party`'s limit at a reading of `tokens`, undefined with no reading or no marks; unlike `mostContext` it records nothing on the party. */
+export function contextLimit(party: Parameters<typeof compactsFrom>[0] & Pick<PartyState, 'limitFrom'>, marks: NoticeMarks | undefined, tokens: number | undefined): ContextLimit | undefined {
+  if (marks === undefined || tokens === undefined) return undefined;
+  const most = mostContext({ limitFrom: party.limitFrom }, marks, tokens);
+  return { warn: compactsFrom(party, marks, tokens), alarm: most - marks.every, most };
+}
+
 /**
  * `mostContext` as the options alone give it, for the base prompt, the same bytes for every party: the smallest of the
  * parties'. A percentage with no configured max context says nothing before a window is known and is left out; with none
