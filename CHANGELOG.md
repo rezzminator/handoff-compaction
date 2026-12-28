@@ -9,7 +9,7 @@ Every release of handoff-compaction, named sub-agent-compact before 1.0.0. Versi
 - `handoff_compaction` takes `now: true`, for when you ask to compact right away: the call compacts at any size.
 - On a Claude Code older than 2.1.333 the chat's start says so in one line and names the fix, `claude update`.
 - The README has a section for agents, and `llms.txt` points at it: the command, the minimum version, what the plugin runs, writes and sends, how to check it and how to remove it.
-- **A `handoff_compaction` call's card is easier to read.** `places` folds like the lists do, one place a row with its location in its own column. `storage` and `skills` have rows of their own, absent when there is nothing to say; a dropped skill is red and reads `dropped`, a kept one green and `kept`, and storage opens to each file's description. The `with` row is gone: files to load, the reply, the model and the cache length each have a labelled row. In the `size` row labels and units are dim, and the context is coloured by how full it is against the most it may reach.
+- **A `handoff_compaction` call's card is easier to read.** `places` folds like the lists do, one place a row with its location in its own column. `storage` and `skills` have rows of their own, absent when there is nothing to say; the `skills` row is drawn only on a call that compacts, a dropped skill red and reading `dropped`, a kept one green and `kept`, and storage opens to each file's description. The `with` row is gone: files to load, the reply, the model and the cache length each have a labelled row. In the `size` row labels and units are dim, and the context is coloured by how full it is against the most it may reach.
 
 ### Changed
 
@@ -32,6 +32,8 @@ Every release of handoff-compaction, named sub-agent-compact before 1.0.0. Versi
 - **On a Claude Code without `$.fs.rename` and `$.fs.remove` every handoff and state save reaches the disk.** Each save went through a temporary file renamed over the old one; with neither call there, every save failed and was held in memory only, one error row a write (#44). The files are then written in place, each JSON and JSON Lines file (recorded facts, history) with a whole copy beside it that is read back when a write was cut short (text files have none), and one warning at the start names the missing calls and asks for an update.
 - **The cleanup of old logs cut because the chat ended or reloaded, or a message arrived, no longer logs a warning.** It is an info `hook-aborted` row and a later start cleans up.
 - **A save cut because you pressed Escape or sent a message no longer shows an error.** The save after a hook (`writing facts/0002.jsonl failed: … aborted`) is now logged quietly as `hook-aborted`, as the frontier's own save already was, and is written again at the next hook.
+- **A redraw Claude Code cuts short no longer prints `ui.render call rejected: its hook threw HookAborted`.** It ends quietly, with an info `hook-aborted` row in the log.
+- **A folded line of a `handoff_compaction` call's card stays on one screen row on a narrow screen**, its end cut; a click still opens it.
 
 ## [5.0.0] — 2026-12-24
 

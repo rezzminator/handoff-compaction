@@ -21,9 +21,13 @@ function fixture() {
   return { root, home, dir: join(root, 'handoff-compaction') };
 }
 
+// Root passes every permission test, as in the dev fence: there the doctor runs without the two capabilities that
+// let it, so a mode bit binds it as it binds a user. A missing setpriv fails each test, never skips it.
+const [SHELL = '', ...SHELL_ARGS] = process.getuid?.() === 0 ? ['setpriv', '--bounding-set', '-dac_override,-dac_read_search', '/bin/sh'] : ['/bin/sh'];
+
 function doctor(env: Record<string, string>, args: string[] = ['--since', SINCE]) {
   // pfm kills a doctor at 30 s; this bound turns a blocked doctor into a failed test.
-  const out = spawnSync('/bin/sh', [DOCTOR, ...args], { cwd: PLUGIN_ROOT, encoding: 'utf8', env: { PATH: process.env.PATH ?? '/usr/bin:/bin', CLAUDE_PLUGIN_ROOT: PLUGIN_ROOT, ...env } });
+  const out = spawnSync(SHELL, [...SHELL_ARGS, DOCTOR, ...args], { cwd: PLUGIN_ROOT, encoding: 'utf8', env: { PATH: process.env.PATH ?? '/usr/bin:/bin', CLAUDE_PLUGIN_ROOT: PLUGIN_ROOT, ...env } });
   const lines = out.stdout.split('\n').filter((line) => line !== '');
   for (const line of lines) expect(line, `${DOCTOR} printed a line outside the grammar`).toMatch(GRAMMAR);
   return { code: out.status, lines, stderr: out.stderr };
@@ -210,7 +214,7 @@ suite('libexec/doctor', () => {
       mkdirSync(join(f.home, '.local/state/handoff-compaction'), { recursive: true, mode: 0o300 });
       return { HOME: f.home, PLUGIN_LOG_DIR: f.root };
     }, // The find of this host words the refusal; the doctor passes its first line on.
-    (f: ReturnType<typeof fixture>) => `WARN state-dir: could not read ${f.home}/.local/state/handoff-compaction: ${spawnSync('find', [`${f.home}/.local/state/handoff-compaction`, '-mindepth', '2', '-maxdepth', '2'], { encoding: 'utf8', env: { PATH: process.env.PATH ?? '/usr/bin:/bin' } }).stderr.split('\n')[0]}`],
+    (f: ReturnType<typeof fixture>) => `WARN state-dir: could not read ${f.home}/.local/state/handoff-compaction: ${spawnSync(SHELL, [...SHELL_ARGS, '-c', 'find "$1" -mindepth 2 -maxdepth 2', 'sh', `${f.home}/.local/state/handoff-compaction`], { encoding: 'utf8', env: { PATH: process.env.PATH ?? '/usr/bin:/bin' } }).stderr.split('\n')[0]}`],
     ['a state folder that is a file', (f: ReturnType<typeof fixture>) => {
       mkdirSync(join(f.home, '.local/state'), { recursive: true }); writeFileSync(join(f.home, '.local/state/handoff-compaction'), '');
       return { HOME: f.home, PLUGIN_LOG_DIR: f.root };

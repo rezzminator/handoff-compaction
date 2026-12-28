@@ -472,3 +472,32 @@ describe('nothing begins once the dispatch is aborted', () => {
     expect(asked).toBe(1);
   });
 });
+
+describe('a redraw Claude Code cuts', () => {
+  const QUIET = { type: 'Box', props: { display: 'none' } };
+  const PROPS: Record<string, Record<string, unknown>> = {
+    UserMessage: { text: 'hi', origin: { kind: 'composer' } },
+    ToolUse: { tool: 'Read', input: {} },
+    ToolResult: { tool: 'Read', input: {} },
+    AssistantMessage: { text: 'hi', origin: { kind: 'composer' } },
+  };
+  const draw = (f: Fake, component: string, next: () => Promise<unknown>, signal?: AbortSignal) => f.dispatch('ui.render', { component, requestId: 'r1', props: PROPS[component] }, next, signal);
+
+  it.each(Object.keys(PROPS))('of %s ends quietly: no throw, no error or warning row', async (component) => {
+    const f = plain();
+    await started(f);
+    await expect(afterAbort((signal) => draw(f, component, () => new Promise<never>(() => {}), signal))).resolves.toEqual(QUIET);
+    await until(() => decisions(f).some((r) => r.event === 'hook-aborted'));
+    expect(decisions(f).filter((r) => r.event === 'hook-error' || r.level === 'error' || r.level === 'warn'), `rows of ${decisionDir(f)}`).toEqual([]);
+  });
+
+  it.each(Object.keys(PROPS))('of %s still reports a real error of the hook', async (component) => {
+    const f = plain();
+    await started(f);
+    const boom = () => Promise.reject(new Error('boom'));
+    await expect(draw(f, component, boom)).rejects.toThrow('boom');
+    const aborted = new AbortController();
+    aborted.abort();
+    await expect(draw(f, component, boom, aborted.signal)).rejects.toThrow('boom');
+  });
+});

@@ -59,16 +59,23 @@ export class HookRuns {
 
   /**
    * Runs one hook's `body`. `pass` passes the event on, and passes nothing once the hook was cut, as Claude Code went on
-   * without it. A cut hook answers `cut`'s, else what `pass` last brought, else rejects with the abort; its work goes on detached.
+   * without it. A cut hook answers `cut`'s, else what `pass` last brought, else rejects with the abort (a redraw draws nothing); its work goes on detached.
    */
   async run<E, R, T>(hook: string, next: Next<E, R>, body: (pass: (e: E) => Promise<R>) => Promise<T>, doors: HookDoors, cut?: () => NoInfer<T>): Promise<T | R> {
     const dispatch = this.begin(hook, next.signal);
     let passed: { value: R } | undefined;
     const pass = (e: E): Promise<R> => (dispatch.cut ? Promise.reject(new HookAborted(hook)) : next(e).then((value) => (passed = { value }).value));
-    return this.held<T | R>(dispatch, body(pass), next.signal, doors, () => {
+    const run = this.held<T | R>(dispatch, body(pass), next.signal, doors, () => {
       if (cut !== undefined) return cut();
       if (passed !== undefined) return passed.value;
       throw new HookAborted(hook);
+    });
+    // Claude Code cuts a redraw whenever it redraws again, and prints a render hook that throws then as a rejected call:
+    // a cut one with nothing to answer draws nothing, quietly. Its abort's row is written; any other error stays the hook's.
+    if (hook !== 'ui.render') return run;
+    return run.catch((error: unknown) => {
+      if (next.signal.aborted && hookAborted(error)) return { type: 'Box', props: { display: 'none' } } as R;
+      throw error;
     });
   }
 

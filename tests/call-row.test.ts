@@ -522,8 +522,35 @@ describe('the skills row', () => {
     ]);
   });
 
+  it.each<[string, Partial<CallProps>]>([
+    ['the call compacts nothing', { output: UPDATED }],
+    ['the call is still running, so what it does is not known', { isRunning: true }],
+    ['the call failed to store', { output: FAILED }],
+  ])('is absent, short or folded, while %s', (_name, over) => {
+    const measure = { skills: { drops: ['ultimate'], carries: ['god-speed', 'law:prompt', 'flights:spec', 'design:api', 'pfm'], kept: ['pfm'] } };
+    expect(paint(callRow(call(over), measure, new Set())).filter((line) => line.includes('skills') || line.includes('dropped'))).toEqual([]);
+  });
+
   it.each<[string, CallMeasure | undefined]>([['no measure', undefined], ['no skill either way', { skills: { drops: [], carries: [] } }]])('is absent with %s', (_name, measure) => {
     expect(drawn(output, measure, 'skills')).toEqual([]);
+  });
+});
+
+describe('a closed row stays on one screen row at any width', () => {
+  // The engine draws a toggle's own text wrapping whatever the text asks, so only a box one row high that hides the rest holds the row.
+  const clipped = (node: RowNode, inside = false): [string, boolean][] => {
+    const here = inside || (node.type === 'Box' && node.props.height === 1 && node.props.overflow === 'hidden');
+    if (node.type === 'Button') return [[String(node.props.key).replace(/^handoff-compaction:call:[0-9a-f]{8}:/, ''), here]];
+    return (node.children ?? []).flatMap((child) => (typeof child === 'string' ? [] : clipped(child, here)));
+  };
+
+  it('holds each folded line, the line that opens every item, and each item row of an opened list', () => {
+    const input = { next: 'x', places: { 'a place': 'src/a/really/deeply/nested/directory/render-row.ts:1234' }, done: { add: [{ title: 'Parser merge', text: 'merged' }, { title: 'Schema port', text: 'ported' }] } };
+    const items: CallItems = { done: [{ id: 1, title: 'Parser merge', text: 'merged' }, { id: 2, title: 'Schema port', text: 'ported' }] };
+    const measure: CallMeasure = { items, places: callPlaces(undefined, input.places), storage: [{ name: 'survey.md', description: 'the survey' }, { name: 'widths.md' }], skills: { drops: ['ultimate'], carries: ['god-speed', 'law:prompt', 'flights:spec', 'design:api', 'pfm'], kept: ['pfm'] } };
+    const output = result('done 2, places 1', 'Places: 1 set', 'Stored survey.md (10 characters, as it is in the folder)', 'Storage: 2 files (survey.md, widths.md)');
+    const rows = clipped(callRow(call({ input, output }), measure, new Set([foldKey(input, 'done')]))!);
+    expect(rows).toEqual([['done', true], ['done:1', true], ['done:2', true], ['done:all', true], ['places', true], ['storage', true], ['skills', true]]);
   });
 });
 

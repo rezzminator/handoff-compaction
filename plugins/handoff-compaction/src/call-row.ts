@@ -207,7 +207,7 @@ function lead(body: string): { lead: string; rest: string } {
 /** An item of an opened list on one row of its index: a toggle that opens it, holding a bar in its change's colour (dim for one the call left alone), its number and its name in a column as wide as the list's widest (`titleWidth`), an untitled one's opening words in the name's place; then who a step waits on and the start of its text, cut at the surface's width (a toggle's own text wraps, so the cut part stands beside it). */
 function indexRow(item: Shown, key: string, numberWidth: number, titleWidth: number): RowNode {
   const { title, body } = namedItem(item), gone = item.mark === '-', flat = body.replace(/\s+/g, ' ').trim(), opening = title === undefined ? lead(flat) : { lead: title.padEnd(titleWidth), rest: flat };
-  return { type: 'Box', props: { flexDirection: 'row' }, children: [
+  return { type: 'Box', props: { flexDirection: 'row', ...ONE_ROW_BOX }, children: [
     { type: 'Box', props: { flexShrink: 0 }, children: [{ type: 'Button', props: { key, plain: true }, children: [text('▌', item.mark === undefined ? DIM : { color: MARK_COLOR[item.mark] }), text(` ${(item.id === undefined ? '' : String(item.id)).padStart(numberWidth)}  `, DIM), text(opening.lead, gone ? DIM : title === undefined ? {} : { bold: true })] }] },
     ...(opening.rest === '' && item.waits === undefined ? [] : [{ type: 'Text' as const, props: ONE_ROW, children: [title === undefined ? '' : '  ', ...(item.waits === undefined ? [] : [text(`${title === undefined ? ' ' : ''}⧖ ${item.waits}  `, { color: 'warning' })]), text(opening.rest.slice(0, SNIPPET_CHARS), title !== undefined || gone ? DIM : {})] }]),
   ] };
@@ -246,11 +246,14 @@ function sentItems(change: ListChange | undefined, sent: unknown): Shown[] {
 export const itemKey = (input: unknown, list: ListName, item: number | string): string => `${foldKey(input, list)}:${item}`;
 export const allKey = (input: unknown, list: ListName): string => `${foldKey(input, list)}:all`;
 
+/** A toggle's line held to one screen row at any width: the engine draws a toggle's own text wrapping whatever it asks, so the box hides all under the first row. */
+const ONE_ROW_BOX = { height: 1, overflow: 'hidden' } as const;
+const oneRow = (node: RowNode): RowNode => ({ type: 'Box', props: ONE_ROW_BOX, children: [node] });
 /** A line a click opens: a toggle with its mark, its dim label and its cells, never wrapping; opened, `rows` under it, indented. */
 function fold(key: string, label: string, cells: (RowNode | undefined)[], rows: () => RowNode[], opened: ReadonlySet<string>): RowNode[] {
   const open = opened.has(key);
   const toggle: RowNode = { type: 'Button', props: { key, plain: true }, children: [{ type: 'Text', props: ONE_ROW, children: [quiet(open ? FOLD_MARK.open : FOLD_MARK.closed), quiet(label.padEnd(LABEL_WIDTH)), ...joined(cells, '  ')] }] };
-  return open ? [toggle, { type: 'Box', props: { flexDirection: 'column', marginLeft: GUTTER.length + 1 }, children: rows() }] : [toggle];
+  return open ? [oneRow(toggle), { type: 'Box', props: { flexDirection: 'column', marginLeft: GUTTER.length + 1 }, children: rows() }] : [oneRow(toggle)];
 }
 
 /** One change's names on a folded line, in the change's colour after its sign, cut as a list's are (`names`). */
@@ -286,7 +289,7 @@ function listLines(name: ListName, stats: CallStats, lacks: string[], input: unk
   return fold(foldKey(input, name), name, [countCell(count), ...groups, rest === '' ? undefined : quiet(rest)], () => {
     const all = opened.has(allKey(input, name)), numberWidth = Math.max(0, ...items.map((item) => (item.id === undefined ? 0 : String(item.id).length))), titleWidth = Math.max(0, ...items.map((item) => namedItem(item).title?.length ?? 0));
     const rows = items.map((item, i) => { const at = itemKey(input, name, item.id ?? `+${i}`); return opened.has(at) !== all ? card(item, at, name) : indexRow(item, at, numberWidth, titleWidth); });
-    const turn: RowNode[] = items.length < 2 ? [] : [{ type: 'Button', props: { key: allKey(input, name), plain: true }, children: [text(all ? `close all ${items.length}` : `open all ${items.length}`, { dimColor: true, underline: true })] }];
+    const turn: RowNode[] = items.length < 2 ? [] : [oneRow({ type: 'Button', props: { key: allKey(input, name), plain: true }, children: [text(all ? `close all ${items.length}` : `open all ${items.length}`, { dimColor: true, underline: true })] })];
     return [...rows, ...turn, ...(held === undefined ? [quiet(NOT_HELD)] : [])];
   }, opened);
 }
@@ -340,7 +343,7 @@ function storageLines(stats: CallStats, input: unknown, measure: CallMeasure | u
   return fold(foldKey(input, 'storage'), 'storage', cells, () => pairRows([...all.map((n) => row(n, stored.includes(n) ? '+' : changed.includes(n) ? '~' : undefined)), ...unlisted.map((n) => row(n, '-'))]), opened);
 }
 
-/** The skills' line, only when the coming wake drops or carries one: the dropped (red) and the kept (green), each named by its word, `(keep_skills)` on one the call named. It folds when a name is left out: opened, one skill a row. */
+/** The skills' line, only for a call that compacts (`statLines`) and only when its wake drops or carries one: the dropped (red) and the kept (green), each named by its word, `(keep_skills)` on one the call named. It folds when a name is left out: opened, one skill a row. */
 function skillLines(skills: SkillNames | undefined, input: unknown, opened: ReadonlySet<string>): RowNode[] {
   if (skills === undefined || skills.drops.length + skills.carries.length === 0) return [];
   const named = (n: string): boolean => skills.kept?.includes(n) === true, kept = skills.carries.map((n) => (named(n) ? `${n} (keep_skills)` : n));
@@ -380,7 +383,7 @@ function statLines(stats: CallStats, input: unknown, measure: CallMeasure | unde
     ...(empty.length === 0 ? [] : [labelled('empty', [quiet(empty.join(' · '))])]),
     RULE,
     ...storageLines(stats, input, measure, opened),
-    ...skillLines(measure?.skills, input, opened),
+    ...(stats.compacts ? skillLines(measure?.skills, input, opened) : []),
     ...(stats.files === 0 ? [] : [labelled('load', [text(files(stats.files))])]),
     ...(reply === undefined ? [] : [labelled('reply', [text(`${num(reply.length)} chars, the final message below`)])]),
     ...(stats.model === undefined ? [] : [labelled('model', [settingCell(stats.model)])]),

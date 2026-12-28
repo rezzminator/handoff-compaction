@@ -756,7 +756,9 @@ the surface's width):
      (yellow `~`) and unlisted (red `-`), and the rest dim. It is a toggle when
      a description is at hand or a name is left out; opened, one row a file,
      its name and description.
-   - `skills`: those the wake drops (red, `dropped`) and keeps (green, `kept`),
+   - `skills`, only on a call that compacts (a call still running, or one that
+     compacts nothing, has no such row): those the wake drops (red, `dropped`)
+     and keeps (green, `kept`),
      one the call's keep_skills carries marked `(keep_skills)`; a toggle when a
      name is left out, opened one row a skill.
    - `load N files`; `reply N chars, the final message below`; `model` and
@@ -769,6 +771,11 @@ the surface's width):
      call's bright, the context's green below the size a call compacts at,
      yellow from it, red once no nudge is left before the most it may reach
      (`Mk`).
+
+Every toggle line of the block (a list's, the places', a fold of storage or
+skills, an item's index row, `open all N`) is one screen row at any width, its
+end cut: the engine wraps a toggle's own text, so each stands in a box one row
+high that hides the rest.
 
 A click on a list's line opens its index under it: one row an item
 (`indexRow`), a toggle holding a bar `▌` in the change's colour (dim for an
