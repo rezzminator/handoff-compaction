@@ -46,8 +46,10 @@ export type DecideInput = {
   ceilingNative?: boolean;
   /** Screen name of the party: "main", or "{subagentType} {agentId first 6}". */
   label?: string;
-  /** `Parties.ignored`: the party's model is on the ignore list: with no frontier stored its asks are held until its ceiling (window.ts `ignoredMarks`), then pass to Claude Code's own summary. */
+  /** `Parties.ignored`: the party's model is on the ignore list, or its loop has no `handoff_compaction`: with no frontier stored its asks are held until its ceiling (window.ts `ignoredMarks`), then pass to Claude Code's own summary. */
   ignored?: boolean;
+  /** `ignored` because the loop was not offered the tool (parties.ts `NOT_OFFERED`): the held ask's reason says so. */
+  noTool?: boolean;
   /** `Parties.windowUnknown`: the party's ceiling is not known, so it is never reached; a reactive ask stays mechanical. */
   windowUnknown?: boolean;
   /** HANDOFF_COMPACTION_MAIN_FORK: a /compact the user types in an idle main chat is written by a fork (fork.ts). */
@@ -78,7 +80,7 @@ export type Action =
  * ask held as `unfinished`, so the party's next request can send the rest; an ask that reports the request too long
  * installs it at once. A call with `reply` holds nothing: it installs at the ask before the request its reply answers (`replyStep`).
  */
-export function decide({ trigger, party, stored = false, waits = false, tokens, ceiling = Number.POSITIVE_INFINITY, point = ceiling, reactive = false, ceilingNative = false, label = 'main', ignored = false, windowUnknown = false, mainFork = false, idle = false }: DecideInput): Action {
+export function decide({ trigger, party, stored = false, waits = false, tokens, ceiling = Number.POSITIVE_INFINITY, point = ceiling, reactive = false, ceilingNative = false, label = 'main', ignored = false, noTool = false, windowUnknown = false, mainFork = false, idle = false }: DecideInput): Action {
   if (trigger === 'manual' && mainFork && idle && party === 'main' && !ignored) return { action: 'fork', decision: 'fork', why: 'manual' };
   if (trigger === 'manual') return { action: 'next', decision: 'native', why: 'manual', dropStored: true };
   if (trigger === 'precompute') return { action: 'skip', decision: 'skip', why: 'precompute', reason: 'handoff-compaction: precompute is never used' };
@@ -96,7 +98,7 @@ export function decide({ trigger, party, stored = false, waits = false, tokens, 
     return { action: 'mechanical', decision: 'mechanical', why };
   }
   if (!windowUnknown && tokens !== undefined && tokens >= ceiling) return { action: 'skip', decision: 'skip', why: 'floor', reason: `handoff-compaction: holding Claude Code's compaction for ${label} past its ceiling: compacted now it would wake at about the size it has, so it is held until it has grown its nudge room past its size after its last compaction, or its request is too long` };
-  if (ignored) return { action: 'skip', decision: 'skip', why: 'ignored-model', reason: `handoff-compaction: holding Claude Code's compaction for ${label}: its model is on the ignore list, so Claude Code's own summary compacts it at its ceiling` };
+  if (ignored) return { action: 'skip', decision: 'skip', why: 'ignored-model', reason: `handoff-compaction: holding Claude Code's compaction for ${label}: ${noTool ? 'it was not offered handoff_compaction' : 'its model is on the ignore list'}, so Claude Code's own summary compacts it at its ceiling` };
   if (tokens === undefined) return { action: 'skip', decision: 'skip', why: 'no-reading', reason: `handoff-compaction: holding Claude Code's compaction for ${label}: it has no reading yet, and its next reading decides` };
   return { action: 'skip', decision: 'skip', why: 'waiting', reason: `handoff-compaction: holding Claude Code's compaction for ${label} until its frontier is stored or the ceiling is reached` };
 }

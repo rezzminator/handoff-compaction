@@ -257,7 +257,7 @@ describe('with the option on, the model writes its own frontier everywhere else'
     const f = await begin({ fork: () => ANSWER });
     await step(f, 51_000);
     const nudge = await read(f, 'tu-1');
-    expect([nudge.length, nudge[0], nudge[1]!.startsWith('handoff-compaction: context 51k and increasing.')]).toEqual([2, '[Context-size: 5%]', true]);
+    expect([nudge.length, nudge[0], nudge[1]!.startsWith('handoff-compaction: context 51k. A context here stays under 80k.')]).toEqual([2, '[Context-size: 51k of 80k]', true]);
     expect(await f.dispatch('session.compact', { trigger: 'auto', messages: MID }, async () => ({ skip: 'native ran' }))).toHaveProperty('skip');
     expect(f.forkCalls).toEqual([]);
     const all = await rows(f);
@@ -297,7 +297,7 @@ describe("a held main's notice ends with the user's prompts since its last front
     for (const text of after) await say(f, text);
     await step(f, 51_000);
     const notice = (await read(f, 'tu-1')).at(-1);
-    expect(notice!.startsWith('handoff-compaction: context 51k and increasing.')).toBe(true);
+    expect(notice!.startsWith('handoff-compaction: context 51k. A context here stays under 80k.')).toBe(true);
     expect(notice!.endsWith(listed.length === 0 ? 'carry on without it.' : BLOCK(...listed))).toBe(true);
     expect(notice!.includes("The user's messages since")).toBe(listed.length > 0);
   });

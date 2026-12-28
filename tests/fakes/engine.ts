@@ -106,6 +106,7 @@ export function fakeEngine(script: Script = {}) {
   const screen: ScreenCall[] = [];
   const unscripted: string[] = [];
   const configSets: { key: string; value: unknown }[] = [];
+  const registrations: { name: string; description?: string }[] = [];
   const invalidated: string[] = [];
   const presses = new Map<string, () => void>(); // Each Button a render hook drew, by its key: a test presses it as a click does.
   const compactCalls: unknown[][] = [];
@@ -237,7 +238,7 @@ export function fakeEngine(script: Script = {}) {
         return script.complete(request, options);
       },
     },
-    tool: { register: (spec: { name: string }) => (hangs('tool.register') ? never : registerFailure() !== undefined ? Promise.reject(new Error(registerFailure())) : Promise.resolve({ tool: `mcp__handoff-compaction__${spec.name}` })) },
+    tool: { register: (spec: { name: string; description?: string }) => (registrations.push(spec), hangs('tool.register') ? never : registerFailure() !== undefined ? Promise.reject(new Error(registerFailure())) : Promise.resolve({ tool: `mcp__handoff-compaction__${spec.name}` })) },
   };
 
   const proxy = (target: Record<string, unknown>, path: string): any =>
@@ -281,7 +282,7 @@ export function fakeEngine(script: Script = {}) {
   }
 
   return {
-    $, home, vars, screen, configSets, unscripted, invalidated, presses, compactCalls, appends, forkCalls, completeCalls, submitCalls, yielded, fetches, hooks, dispatch,
+    $, home, vars, screen, registrations, configSets, unscripted, invalidated, presses, compactCalls, appends, forkCalls, completeCalls, submitCalls, yielded, fetches, hooks, dispatch,
     advance: (ms: number) => void (now += ms),
     texts: () => screen.map((c) => c.text),
     cleanup: () => rmSync(home, { recursive: true, force: true }),

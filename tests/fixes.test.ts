@@ -75,16 +75,16 @@ describe("L5 + S1 + S5: each sub-agent is measured against its own model's max c
   const unset = { HANDOFF_COMPACTION_SUBAGENT_MAX_CONTEXT: '', HANDOFF_COMPACTION_SUBAGENT_CEILING: '', HANDOFF_COMPACTION_SUBAGENT_NUDGE_START: '', HANDOFF_COMPACTION_SUBAGENT_NUDGE_EVERY: '', HANDOFF_COMPACTION_IGNORE_MODELS: '' }; // every sub-agent here managed: the Haiku stands for a 200k model
   const read = (f: Fake, id: string, agentId: string) => f.dispatch('tool.call', { tool: 'Read', tool_use_id: id, file_path: '/x', agentId }, async () => ({ result: 'file' }));
   const ask = (f: Fake, agentId: string) => f.dispatch('session.compact', { trigger: 'auto', agentId, messages: [{ role: 'user', text: 'Brief for agent one', toolUses: [], handle: 'h0' }] }, async () => ({ skip: 'native ran' }));
-  it('nudges a [1m] sub-agent at 165k and again at 230k (the start and the step are the same on every max context) and holds it there, where a 200k one at 170k is past its 160k ceiling and is woken mechanically', async () => {
+  it('nudges a [1m] sub-agent at 125k and again at 150k (the start and the step are the same on every max context) and holds it there, where a 200k one at 170k is past its 160k ceiling and is woken mechanically', async () => {
     const f = await begin({ env: unset });
     await spawn(f, 'b1b1b1b1b1');
     await spawn(f, 'c2c2c2c2c2');
     await step(f, 170_000, 'b1b1b1b1b1', 'claude-haiku-4-5');
     const grown = async (tokens: number) => (await step(f, tokens, 'c2c2c2c2c2', 'claude-opus-5-5[1m]'), (await read(f, `tu-${tokens}`, 'c2c2c2c2c2')).context ?? []);
-    expect([await grown(40_000), await grown(164_999)]).toEqual([[], []]);
-    expect(await grown(165_000)).toEqual(['[Context-size: 16%]', expect.stringMatching(/^handoff-compaction: context 165k and increasing\. /)]);
-    expect(await grown(229_999)).toEqual(['[Context-size: 22%]']);
-    expect(await grown(230_000)).toEqual(['[Context-size: 23%]', expect.stringMatching(/^handoff-compaction: context 230k, and every request re-sends all of it\. /)]);
+    expect([await grown(40_000), await grown(124_999)]).toEqual([[], []]);
+    expect(await grown(125_000)).toEqual(['[Context-size: 125k of 250k]', expect.stringMatching(/^handoff-compaction: context 125k\. A context here stays under 250k\. /)]);
+    expect(await grown(149_999)).toEqual(['[Context-size: 150k of 250k]']);
+    expect(await grown(150_000)).toEqual(['[Context-size: 150k of 250k]', expect.stringMatching(/^handoff-compaction: context 150k, of 250k at most, and one notice unanswered\. /)]);
     expect(await ask(f, 'b1b1b1b1b1')).toHaveProperty('messages');
     expect(await ask(f, 'c2c2c2c2c2')).toHaveProperty('skip');
   });
@@ -535,7 +535,7 @@ describe('L8 + L9: one row per registration failure, and every error and warning
 
 describe('a call before the notice point only updates the frontier', () => {
   const UPDATED = (from: string, at: string) => `Frontier updated. Nothing compacts: a call compacts from ${from} and your context is at ${at}. Carry on; a handoff-compaction notice asks for the call once it has grown enough.`;
-  it('after a wake a call made before the context has grown again only updates the frontier: the receipt says so, the next ask and the turn end compact nothing, and a call from the notice point on (the 30k start above the settled floor: 71k after 20k and 41k) compacts', async () => {
+  it('after a wake a call made before the context has grown again only updates the frontier: the receipt says so, the next ask and the turn end compact nothing, and a call from the notice point on (one step above the settled floor: 51k after 20k and 41k) compacts', async () => {
     const f = await begin();
     const ask = (id: string) => f.dispatch('session.compact', { trigger: 'auto', messages: transcript(id) }, async () => ({ skip: 'native ran' }));
     const answer = (turnId: string) => f.dispatch('turn.complete', { reason: 'answer', answer: 'done', durationMs: 1, isAborted: false, turnId }, async () => ({ text: 'done' }));
@@ -548,25 +548,25 @@ describe('a call before the notice point only updates the frontier', () => {
     await answer('t1');
     await step(f, 20_000); // the first request after the wake
     await step(f, 41_000); // the second, Claude Code's listings sent again: the floor
-    expect(await receiptOf('tu-2')).toBe(UPDATED('71k', '41k'));
+    expect(await receiptOf('tu-2')).toBe(UPDATED('51k', '41k'));
     expect(await ask('tu-2')).toEqual({ skip: "handoff-compaction: holding Claude Code's compaction for main until its frontier is stored or the ceiling is reached" });
     await answer('t2');
     expect(f.compactCalls).toEqual([]);
-    await step(f, 70_999);
+    await step(f, 50_999);
     expect((await read('tu-r1')).context ?? []).toEqual([]);
-    expect(await receiptOf('tu-3')).toBe(`Frontier updated. Nothing compacts: a call compacts from 71k and your context is just under that. Carry on; a handoff-compaction notice asks for the call once it has grown enough.${AGAIN}`);
-    await step(f, 71_000);
-    expect((await read('tu-r2')).context?.at(-1)).toContain('handoff-compaction: context 71k and increasing.');
-    expect(await receiptOf('tu-4')).toBe(`Frontier stored. It installs before your next request, inside this turn: what you have read is gone then, and the rest of the turn, your reply to the user included, is written from the frontier. The newest messages after this call that fit are kept verbatim behind it, the rest named as not carried.${AGAIN}`);
+    expect(await receiptOf('tu-3')).toBe(`Frontier updated. Nothing compacts: a call compacts from 51k and your context is just under that. Carry on; a handoff-compaction notice asks for the call once it has grown enough.${AGAIN}`);
+    await step(f, 51_000);
+    expect((await read('tu-r2')).context?.at(-1)).toContain('handoff-compaction: context 51k. A context here stays under 80k.');
+    expect(await receiptOf('tu-4')).toBe(`Frontier stored. It installs at the end of this turn, or at Claude Code's next compaction ask if one comes first. The newest messages after this call that fit are kept verbatim behind it, the rest named as not carried, so finish the step in hand; you need not stop.${AGAIN}`);
     await answer('t3');
     expect(f.compactCalls).toEqual([[]]);
     const r = await rows(f);
-    expect(r.filter((row) => row.event === 'stored').map((row) => [row.tokens, row.compacts])).toEqual([[64_000, true], [41_000, false], [70_999, false], [71_000, true]]);
+    expect(r.filter((row) => row.event === 'stored').map((row) => [row.tokens, row.compacts])).toEqual([[64_000, true], [41_000, false], [50_999, false], [51_000, true]]);
     expect(r.filter((row) => row.event === 'compact').map((row) => [row.decision, row.why])).toEqual([['install', 'stored'], ['skip', 'waiting']]);
   });
 
   it.each([
-    ['the first request after a wake', true, [[64_000, true], [20_000, false]], '50k'],
+    ['the first request after a wake', true, [[64_000, true], [20_000, false]], '30k'],
     ['the first request of a chat', false, [[20_000, false]], '30k'],
   ])('a call in %s, whose request Claude Code measures while the call is being answered, is judged by that reading and only updates the frontier', async (_name, woken, stored, from) => {
     const f = await begin();

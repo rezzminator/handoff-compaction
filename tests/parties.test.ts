@@ -461,11 +461,11 @@ describe('the floor a mechanical wake measured stands in for an inflated one', (
     parties.read('main', after), parties.read('main', after);
   };
   it.each<[string, (p: Parties) => void, number]>([
-    ['the lean floor, and its room', () => {}, 70_000],
+    ['the lean floor, and one step above it', () => {}, 50_000],
     ['no lean floor after a model change: the plain nudge start', (p) => p.describe('main', { model: 'claude-opus-5-5' }), 30_000],
     ['no lean floor after the fixed context changed: the plain nudge start', (p) => p.fixedNow('main', 25_000), 30_000],
     ['the floor itself once Claude Code compacted it', (p) => (p.asked('main', 'native'), p.read('main', 90_000)), 100_000],
-    ['the floor itself once a reading fell below it', (p) => p.read('main', 80_000), 100_000],
+    ['the floor itself once a reading fell below it', (p) => p.read('main', 80_000), 90_000],
   ])('%s', (_name, after, want) => {
     const parties = new Parties();
     parties.describe('main', { model: 'claude-sonnet-5-5' });
@@ -475,5 +475,32 @@ describe('the floor a mechanical wake measured stands in for an inflated one', (
     woken(parties, 40_000, 90_000); // above it: inflated
     after(parties);
     expect(compactsFrom(parties.get('main'), marks, 90_000)).toBe(want);
+  });
+});
+
+describe('a loop that was not offered handoff_compaction', () => {
+  const judged = (key: string, facts: { listed?: true; offered?: true; spawned?: true; requests?: number }) => {
+    const parties = new Parties();
+    Object.assign(parties.get(key), { model: 'claude-sonnet-5-6', requests: 1, ...facts });
+    return [parties.ignored(key, ['haiku']), parties.judgement(key, { mainKnown: true, ignore: ['haiku'] })];
+  };
+  const LEFT = ['no handoff_compaction tool', 'ignored'], KEPT_ON = [undefined, 'managed'];
+
+  it.each<[string, string, Parameters<typeof judged>[1], unknown[]]>([
+    ['a sub-agent spawned here whose tools were listed without it', 'agent:a1', { spawned: true, listed: true }, LEFT],
+    ['main, listed look_back and never handoff_compaction', 'main', { listed: true }, LEFT],
+    ['a sub-agent that was offered it', 'agent:a1', { spawned: true, listed: true, offered: true }, KEPT_ON],
+    ['a fork or resumed run, never seen spawned here', 'agent:a1', { listed: true }, KEPT_ON],
+    ['a sub-agent no list was asked for', 'agent:a1', { spawned: true }, KEPT_ON],
+    ['a sub-agent with no request answered yet, its list perhaps unfinished', 'agent:a1', { spawned: true, listed: true, requests: 0 }, KEPT_ON],
+  ])('%s', (_name, key, facts, want) => {
+    expect(judged(key, facts)).toEqual(want);
+  });
+
+  it('keeps what it heard across a restart', () => {
+    const parties = new Parties(), restarted = new Parties();
+    Object.assign(parties.get('agent:a1'), { model: 'claude-sonnet-5-6', requests: 1, spawned: true, listed: true });
+    restarted.restoreKept('agent:a1', parties.kept('agent:a1', (row) => row)!, () => 0);
+    expect(restarted.ignored('agent:a1', [])).toBe('no handoff_compaction tool');
   });
 });

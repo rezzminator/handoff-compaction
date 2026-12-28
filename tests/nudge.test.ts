@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { callCompacts, compactsFrom, contextSizeLine, holds, k, lastNudge, noticeFor, nudgeLevel, nudgeStart, nudgeText, resultPrompts, withPrompts } from '../plugins/handoff-compaction/src/nudge.ts';
+import { fakeEngine, usage } from './fakes/engine.ts';
+import { rows } from './fakes/session.ts';
+import { callCompacts, compactsFrom, configuredMost, contextSizeLine, holds, k, lastNudge, noticeFor, nudgeLevel, nudgeStart, nudgeText, resultPrompts, withPrompts } from '../plugins/handoff-compaction/src/nudge.ts';
 import { Parties } from '../plugins/handoff-compaction/src/parties.ts';
 import { emptyHeld } from '../plugins/handoff-compaction/src/lists.ts';
+import { resolveOptions } from '../plugins/handoff-compaction/src/options.ts';
+import { partyMarks } from '../plugins/handoff-compaction/src/window.ts';
+import { basePrompt, BASE_PROMPT } from '../plugins/handoff-compaction/src/base-prompt.ts';
 
 describe('holds', () => {
   it('counts a live item or a next, never places alone', () => {
@@ -41,6 +46,10 @@ describe('nudgeStart', () => {
     [110_000, 160_000, 60_000, 130_000],
     [115_001, 160_000, 60_000, 130_001], // never under one step
     [150_000, 160_000, 60_000, 165_000],
+    [42_000, 230_000, undefined, 200_000], // a start two steps below the ceiling stands
+    [42_000, 229_999, undefined, 199_999], // one token past that it is held two steps below
+    [184_999, 229_999, undefined, 199_999],
+    [190_000, 229_999, undefined, 205_000], // held, never under one step past the floor
   ])('a floor of %i under a ceiling of %i with the working room %s starts the nudges at %i', (floor, ceiling, room, want) => {
     expect(nudgeStart(floor, { start: 200_000, every: 15_000, ceiling, ...(room === undefined ? {} : { room }) })).toBe(want);
   });
@@ -51,26 +60,14 @@ const DEV_TOOL = 'mcp__handoff-compaction-dev__handoff_compaction';
 const ARGS = `with goals, next and what the rest of the work needs added to orders, decisions, done, remaining and findings`;
 const SUB_ARGS = `with goals, next and what the rest of the work needs added to orders, decisions, done, remaining and findings, the rules of your brief that still bind in orders, in its words`;
 const CHANGED = `with only what changed since your last frontier`;
-const FINISH = 'If the whole work finishes first, call it with the final report passed as reply.';
 const END = `Only if ${TOOL} is missing from your tools, carry on without it.`;
 const lastText = (size: string, how: string, limit?: string): string => `context ${size}${limit === undefined ? '' : `, the plugin's limit ${limit}`}. Last notice: call ${TOOL} now, before your next reply or tool call; a reply you have ready goes in it as reply. Without it the plugin compacts this context itself${limit === undefined ? '' : ` at ${limit}`}, with no frontier from you: you wake on its recorded facts alone, and every finding, edit and open question you have not stored is gone. Send it ${how}.`;
 
 describe('nudgeText (R29)', () => {
   it('gives every notice since the last compaction its own text, each firmer than the one before', () => {
-    const rows: [notice: number, party: 'main' | 'subagent', text: string][] = [
-      [1, 'main', `handoff-compaction: context 55k and increasing. Once the step in hand has its result saved and checked, and before you read for the next step, call ${TOOL} ${ARGS}. ${FINISH} ${END}`],
-      [2, 'main', `handoff-compaction: context 55k, and every request re-sends all of it. As soon as the step in hand has its result saved and checked, and before any reading for the next step, call ${TOOL} ${ARGS}. ${FINISH} ${END}`],
-      [3, 'main', `handoff-compaction: context 55k. Start no new step and read nothing new: save the work in hand, then call ${TOOL} ${ARGS}. ${FINISH} ${END}`],
-      [1, 'subagent', `handoff-compaction: context 55k and increasing. Once the step in hand has its result saved and checked, and before you read for the next step, call ${TOOL} ${SUB_ARGS}. Skip it if all your work ends within a few calls. ${END}`],
-      [2, 'subagent', `handoff-compaction: context 55k, and every request re-sends all of it. As soon as the step in hand has its result saved and checked, and before any reading for the next step, call ${TOOL} ${SUB_ARGS}. Skip it only if your work ends within a few calls. ${END}`],
-      [3, 'subagent', `handoff-compaction: context 55k. Start no new step and read nothing new: save the work in hand, then call ${TOOL} ${SUB_ARGS}. Skip it only if the step in hand is your last. ${END}`],
-      [4, 'main', `handoff-compaction: context 55k. Compact now: your next call is ${TOOL} ${ARGS}. ${END}`],
-      [5, 'main', `handoff-compaction: context 55k. Nothing ahead needs this context. Stop and call ${TOOL} ${ARGS}. ${END}`],
-      [6, 'main', `handoff-compaction: context 55k, 5 notices unanswered. Leave the work where it stands, finished or not, and call ${TOOL} ${ARGS}. ${END}`],
-      [7, 'main', `handoff-compaction: context 55k, 6 notices unanswered. Call ${TOOL} ${ARGS}, and nothing else: all other work waits for the wake. ${END}`],
-      [9, 'subagent', `handoff-compaction: context 55k, 8 notices unanswered. Call ${TOOL} ${SUB_ARGS}, and nothing else: all other work waits for the wake. ${END}`],
-    ];
-    for (const [notice, party, text] of rows) expect(nudgeText({ tokens: 55_400, party, notice })).toBe(text);
+    const rows: [notice: number, party: 'main' | 'subagent'][] = [[1, 'main'], [2, 'main'], [3, 'main'], [4, 'main'], [7, 'main'], [1, 'subagent'], [2, 'subagent'], [3, 'subagent'], [4, 'subagent'], [9, 'subagent']];
+    for (const [n, party] of rows) expect(nudgeText({ tokens: 55_400, party, notice: n })).toBe(notice(party, n, '55k', '250k'));
+    expect(nudgeText({ tokens: 55_400, most: 160_000 })).toBe(notice('main', 1, '55k', '160k'));
   });
 
   it('gives a sub-agent the same text as main from the fourth notice on', () => {
@@ -78,16 +75,12 @@ describe('nudgeText (R29)', () => {
   });
 
   it('is the first notice to a main that holds no frontier when only the size is given, with the exact text', () => {
-    expect(nudgeText({ tokens: 55_400 })).toBe(
-      'handoff-compaction: context 55k and increasing. Once the step in hand has its result saved and checked, and before you read for the next step, call mcp__handoff-compaction__handoff_compaction with goals, next and what the rest of the work needs added to orders, decisions, done, remaining and findings. If the whole work finishes first, call it with the final report passed as reply. Only if mcp__handoff-compaction__handoff_compaction is missing from your tools, carry on without it.',
-    );
+    expect(nudgeText({ tokens: 55_400 })).toBe(notice('main', 1, '55k', '250k'));
   });
 
   it('asks a party that holds a frontier for its changes, in every notice and with the exact text', () => {
-    expect(nudgeText({ tokens: 55_400, held: true })).toBe(
-      'handoff-compaction: context 55k and increasing. Once the step in hand has its result saved and checked, and before you read for the next step, call mcp__handoff-compaction__handoff_compaction with only what changed since your last frontier. If the whole work finishes first, call it with the final report passed as reply. Only if mcp__handoff-compaction__handoff_compaction is missing from your tools, carry on without it.',
-    );
-    expect(nudgeText({ tokens: 55_400, held: true, notice: 4 })).toBe(`handoff-compaction: context 55k. Compact now: your next call is ${TOOL} ${CHANGED}. ${END}`);
+    expect(nudgeText({ tokens: 55_400, held: true })).toBe(notice('main', 1, '55k', '250k').replace(ARGS, CHANGED));
+    expect(nudgeText({ tokens: 55_400, held: true, notice: 4 })).toBe(notice('main', 4, '55k', '250k').replace(ARGS, CHANGED));
     expect(nudgeText({ tokens: 213_000, held: true, last: true })).toBe(`handoff-compaction: ${lastText('213k', CHANGED)} ${END}`);
   });
 
@@ -100,13 +93,13 @@ describe('nudgeText (R29)', () => {
 
   it('names the storage folder when the party has one', () => {
     expect(nudgeText({ tokens: 55_400, notice: 4, storage: '/h/.local/state/handoff-compaction/shop/s1/storage' })).toBe(
-      `handoff-compaction: context 55k. Compact now: your next call is ${TOOL} with goals, next and what the rest of the work needs added to orders, decisions, done, remaining and findings; your storage folder is /h/.local/state/handoff-compaction/shop/s1/storage/. ${END}`,
+      notice('main', 4, '55k', '250k').replace(`${ARGS}, and nothing`, `${ARGS}; your storage folder is /h/.local/state/handoff-compaction/shop/s1/storage/, and nothing`),
     );
   });
 
   it('names the registered tool, so a -dev copy is called by its own name', () => {
     expect(nudgeText({ tokens: 213_000, tool: DEV_TOOL, notice: 4 })).toBe(
-      `handoff-compaction: context 213k. Compact now: your next call is ${DEV_TOOL} ${ARGS}. Only if ${DEV_TOOL} is missing from your tools, carry on without it.`,
+      notice('main', 4, '213k', '250k').replaceAll(TOOL, DEV_TOOL),
     );
   });
 });
@@ -171,7 +164,7 @@ describe('noticeFor', () => {
 
   it('sends main its first nudge from its finish start, below its nudge start, and the next one a step later', () => {
     const parties = new Parties();
-    expect(noticeFor(parties, 'main', 100_000, MARKS, ['haiku'])).toEqual({ level: 1, sent: { row: { event: 'nudge', party: 'main', level: 1, notice: 1, last: false, tokens: 100_000, start: 100_000, every: 50_000 }, text: `handoff-compaction: context 100k and increasing. Once the step in hand has its result saved and checked, and before you read for the next step, call ${TOOL} ${ARGS}. ${FINISH} ${END}` } });
+    expect(noticeFor(parties, 'main', 100_000, MARKS, ['haiku'])).toEqual({ level: 1, sent: { row: { event: 'nudge', party: 'main', level: 1, notice: 1, last: false, tokens: 100_000, start: 100_000, every: 50_000 }, text: notice('main', 1, '100k', '400k') } });
     expect([noticeFor(parties, 'main', 149_999, MARKS, ['haiku']), noticeFor(parties, 'main', 150_000, MARKS, ['haiku']).sent?.row.notice]).toEqual([{ level: 1, withheld: 'not-due' }, 2]);
   });
 
@@ -179,7 +172,7 @@ describe('noticeFor', () => {
     const parties = new Parties();
     expect(noticeFor(parties, 'agent:a1', 160_000, SUB, ['haiku'], DEV_TOOL)).toEqual({
       level: 1,
-      sent: { row: { event: 'nudge', party: 'agent:a1', level: 1, notice: 1, last: false, tokens: 160_000, start: 150_000, every: 50_000 }, text: `handoff-compaction: context 160k and increasing. Once the step in hand has its result saved and checked, and before you read for the next step, call ${DEV_TOOL} ${SUB_ARGS}. Skip it if all your work ends within a few calls. Only if ${DEV_TOOL} is missing from your tools, carry on without it.` },
+      sent: { row: { event: 'nudge', party: 'agent:a1', level: 1, notice: 1, last: false, tokens: 160_000, start: 150_000, every: 50_000 }, text: notice('subagent', 1, '160k', '400k').replaceAll(TOOL, DEV_TOOL) },
     });
     expect(noticeFor(parties, 'agent:a1', 170_000, SUB, ['haiku'])).toEqual({ level: 1, withheld: 'not-due' });
     expect(noticeFor(parties, 'agent:a1', 550_000, SUB, ['haiku'])).toEqual({
@@ -204,9 +197,9 @@ describe('noticeFor', () => {
   it('asks for handoff_compaction with rewrite true and the whole frontier while the party is over-sized, in every nudge; a party under its limit is asked for its changes', () => {
     const parties = new Parties(), whole = `with "rewrite": true and your whole frontier rewritten from scratch: goals, next and every list, each item sent with add, nothing that is still needed left out`;
     parties.get('agent:a1').oversized = true, parties.get('main').oversized = true;
-    expect(noticeFor(parties, 'agent:a1', 160_000, SUB, ['haiku'], DEV_TOOL).sent?.text).toBe(`handoff-compaction: context 160k and increasing. Once the step in hand has its result saved and checked, and before you read for the next step, call ${DEV_TOOL} ${whole}. Skip it if all your work ends within a few calls. Only if ${DEV_TOOL} is missing from your tools, carry on without it.`);
-    expect(noticeFor(parties, 'main', 120_000, MARKS, ['haiku'], DEV_TOOL).sent?.text).toBe(nudgeText({ tokens: 120_000, tool: DEV_TOOL, rewrite: true, ceiling: 600_000 }));
-    expect(noticeFor(new Parties(), 'agent:a1', 160_000, SUB, ['haiku'], DEV_TOOL).sent?.text).toBe(`handoff-compaction: context 160k and increasing. Once the step in hand has its result saved and checked, and before you read for the next step, call ${DEV_TOOL} ${SUB_ARGS}. Skip it if all your work ends within a few calls. Only if ${DEV_TOOL} is missing from your tools, carry on without it.`);
+    expect(noticeFor(parties, 'agent:a1', 160_000, SUB, ['haiku'], DEV_TOOL).sent?.text).toBe(notice('subagent', 1, '160k', '400k').replaceAll(TOOL, DEV_TOOL).replace(SUB_ARGS, whole));
+    expect(noticeFor(parties, 'main', 120_000, MARKS, ['haiku'], DEV_TOOL).sent?.text).toBe(nudgeText({ tokens: 120_000, tool: DEV_TOOL, rewrite: true, ceiling: 600_000, most: 400_000 }));
+    expect(noticeFor(new Parties(), 'agent:a1', 160_000, SUB, ['haiku'], DEV_TOOL).sent?.text).toBe(notice('subagent', 1, '160k', '400k').replaceAll(TOOL, DEV_TOOL));
   });
 
   it('with a working room set, starts a party\'s nudges that room above its floor, whatever its nudge start, again above the larger of its first two readings after a compaction, and again as the first notice above a reading that fell below its floor; a party with no floor yet is at its floor, and a floor alone is no frontier', () => {
@@ -217,7 +210,7 @@ describe('noticeFor', () => {
     expect([at(42_000), at(101_999)]).toEqual([{ level: 0, withheld: 'below-start' }, { level: 0, withheld: 'below-start' }]);
     expect(at(102_000)).toEqual({
       level: 1,
-      sent: { row: { event: 'nudge', party: 'agent:a1', level: 1, notice: 1, last: false, tokens: 102_000, start: 102_000, every: 15_000 }, text: `handoff-compaction: context 102k and increasing. Once the step in hand has its result saved and checked, and before you read for the next step, call ${TOOL} ${SUB_ARGS}. Skip it if all your work ends within a few calls. ${END}` },
+      sent: { row: { event: 'nudge', party: 'agent:a1', level: 1, notice: 1, last: false, tokens: 102_000, start: 102_000, every: 15_000 }, text: notice('subagent', 1, '102k', '240k') },
     });
     parties.installed('agent:a1');
     expect([at(45_000), at(52_000), at(111_999)]).toEqual([{ level: 0, withheld: 'below-start' }, { level: 0, withheld: 'below-start' }, { level: 0, withheld: 'below-start' }]);
@@ -233,8 +226,8 @@ describe('noticeFor', () => {
     held.lists.goals.items.push({ id: 1, text: 'Fix the parser' });
     held.lists.orders.items.push({ id: 1, text: 'no new dependencies' });
     parties.get('main').held = held;
-    expect(noticeFor(parties, 'main', 160_000, MARKS, ['haiku'])?.sent?.text).toBe(`handoff-compaction: context 160k and increasing. Once the step in hand has its result saved and checked, and before you read for the next step, call ${TOOL} ${CHANGED}. ${FINISH} ${END}`);
-    expect(noticeFor(parties, 'main', 210_000, MARKS, ['haiku'])?.sent?.text).toBe(`handoff-compaction: context 210k, and every request re-sends all of it. As soon as the step in hand has its result saved and checked, and before any reading for the next step, call ${TOOL} ${CHANGED}. ${FINISH} ${END}`);
+    expect(noticeFor(parties, 'main', 160_000, MARKS, ['haiku'])?.sent?.text).toBe(notice('main', 1, '160k', '400k').replace(ARGS, CHANGED));
+    expect(noticeFor(parties, 'main', 210_000, MARKS, ['haiku'])?.sent?.text).toBe(notice('main', 2, '210k', '400k').replace(ARGS, CHANGED));
   });
 });
 
@@ -261,9 +254,12 @@ describe('k', () => {
     ['main a step above its floor when its finish start is below that', { start: 200_000, every: 50_000, ceiling: 600_000, finish: 100_000 }, 58_000, undefined, 108_000],
     ['main after a wake, a step above the larger of its first two readings', { start: 200_000, every: 50_000, ceiling: 600_000, finish: 100_000 }, undefined, [58_000, 85_000], 135_000],
     ['a sub-agent at its nudge start', { start: 200_000, every: 50_000, ceiling: 600_000 }, 45_000, undefined, 200_000],
-    ['a sub-agent after a wake, as much again above the settled floor', { start: 200_000, every: 50_000, ceiling: 600_000 }, undefined, [45_000, 50_000], 250_000],
-    ['a sub-agent after a wake, held two steps below its ceiling', { start: 80_000, every: 20_000, ceiling: 160_000 }, undefined, [46_560, 66_560], 120_000],
-    ['a sub-agent after a wake already past that hold, one step', { start: 80_000, every: 20_000, ceiling: 160_000 }, undefined, [90_000, 110_000], 130_000],
+    ['a sub-agent after a wake that landed low, its nudge start with nothing added for the wake', { start: 200_000, every: 50_000, ceiling: 600_000 }, undefined, [45_000, 50_000], 200_000],
+    ['a sub-agent after a wake less than a step under its start, a step above the wake', { start: 80_000, every: 20_000, ceiling: 160_000 }, undefined, [46_560, 66_560], 86_560],
+    ['a sub-agent after a wake past its start, one step above the wake', { start: 80_000, every: 20_000, ceiling: 160_000 }, undefined, [90_000, 110_000], 130_000],
+    ['main on a 200k window, its nudge and finish starts both held two steps below the ceiling', { start: 125_000, every: 25_000, ceiling: 120_000, finish: 125_000 }, 30_000, undefined, 70_000],
+    ['main on a 200k window after a wake, a step above the wake', { start: 125_000, every: 25_000, ceiling: 120_000, finish: 125_000 }, undefined, [60_000, 60_000], 85_000],
+    ['a sub-agent on a 200k max context, held two steps below its 160k ceiling', { start: 125_000, every: 25_000, ceiling: 160_000 }, 45_000, undefined, 110_000],
   ])('one point starts the nudges, the size line and compacting calls: %s', (_name, marks, floor, woke, want) => {
     const at = (tokens: number) => {
       const parties = new Parties();
@@ -277,22 +273,155 @@ describe('k', () => {
   it('contextSizeLine shows each new whole percent of the max context once, the current one when several passed, again after a compaction, and never to an ignored model or below the point', () => {
     const parties = new Parties(), marks = { start: 100_000, every: 50_000, ceiling: 900_000, maxContext: 1_000_000 };
     const at = (tokens: number | undefined, key = 'main', always: string[] = []) => contextSizeLine(parties, key, tokens, marks, ['haiku'], always);
-    expect([99_999, 100_000, 109_999, 110_000, 171_000, 175_000, 165_000, undefined].map((tokens) => at(tokens))).toEqual([undefined, '[Context-size: 10%]', undefined, '[Context-size: 11%]', '[Context-size: 17%]', undefined, undefined, undefined]);
+    expect([99_999, 100_000, 109_999, 110_000, 171_000, 175_000, 165_000, undefined].map((tokens) => at(tokens))).toEqual([undefined, '[Context-size: 100k of 350k]', undefined, '[Context-size: 110k of 350k]', '[Context-size: 171k of 350k]', undefined, undefined, undefined]);
     const restarted = new Parties();
     restarted.restoreKept('main', parties.kept('main', (row) => row)!, () => 0);
-    expect([contextSizeLine(restarted, 'main', 175_000, marks, [], []), contextSizeLine(restarted, 'main', 180_000, marks, [], [])]).toEqual([undefined, '[Context-size: 18%]']);
+    expect([contextSizeLine(restarted, 'main', 175_000, marks, [], []), contextSizeLine(restarted, 'main', 180_000, marks, [], [])]).toEqual([undefined, '[Context-size: 180k of 350k]']);
     parties.installed('main');
     expect(at(undefined)).toBeUndefined();
     parties.read('main', 20_000), parties.read('main', 20_000);
-    expect([at(119_999), at(120_000)]).toEqual([undefined, '[Context-size: 12%]']);
+    expect([at(99_999), at(100_000)]).toEqual([undefined, '[Context-size: 100k of 350k]']);
     parties.read('main', 15_000); // a compaction this plugin did not make
-    expect(at(115_000)).toBe('[Context-size: 11%]');
+    expect(at(115_000)).toBe('[Context-size: 115k of 350k]');
     parties.describe('agent:h', { model: 'claude-haiku-4-5' }), parties.describe('agent:l', { type: 'flights:lander' });
-    expect([at(200_000, 'agent:h'), at(43_000, 'agent:l', ['flights:lander']), contextSizeLine(parties, 'main', 300_000, undefined, [], [])]).toEqual([undefined, '[Context-size: 4%]', undefined]);
+    expect([at(200_000, 'agent:h'), at(43_000, 'agent:l', ['flights:lander']), contextSizeLine(parties, 'main', 300_000, undefined, [], [])]).toEqual([undefined, '[Context-size: 43k of 350k]', undefined]);
   });
 
   it('prints thousands as k and a million or more as M with at most one decimal', () => {
     expect([0, 999, 51_400, 999_499].map(k)).toEqual(['0k', '1k', '51k', '999k']);
     expect([999_500, 1_000_000, 1_049_999, 1_500_000, 2_000_000].map(k)).toEqual(['1M', '1M', '1M', '1.5M', '2M']);
+  });
+});
+
+/** The first four notices as tested live, word for word. */
+const OPEN = 'what is unfinished goes in remaining, and you go on from it right after';
+const FINISH_MAIN = 'If your very next message is the final reply, pass it in the call as reply.';
+const FINISH_SUB = 'Only if your very next message is the final report, send that instead.';
+const notice = (party: 'main' | 'subagent', n: number, size: string, most: string): string => {
+  const call = `${TOOL} ${party === 'main' ? ARGS : SUB_ARGS}`;
+  const body = [
+    `context ${size}. A context here stays under ${most}. Compact at the end of the step in hand, which is the one edit or check you are in the middle of, never the whole piece of work: then, before you read or start anything else, call ${call}. The work need not be finished: ${OPEN}.`,
+    `context ${size}, of ${most} at most, and one notice unanswered. Your next call is ${call}. Finish nothing first: ${OPEN}.`,
+    `context ${size}, of ${most} at most, and 2 notices unanswered. Before any other call or text, call ${call}. That only a few calls are left, or that there is still room, is no reason to wait: ${OPEN}.`,
+  ][n - 1] ?? `context ${size}, of ${most} at most, and ${n - 1} notices unanswered. Stop where you are, finished or not, and call ${call}, and nothing else: all other work waits for the wake.`;
+  return `handoff-compaction: ${body}${n > 2 ? '' : ` ${party === 'main' ? FINISH_MAIN : FINISH_SUB}`} ${END}`;
+};
+
+const shipped = resolveOptions();
+const DEFAULTS = { main: partyMarks(shipped.main, 1_000_000, undefined)!, subagent: partyMarks(shipped.subagent, 1_000_000, undefined)! };
+
+describe('the shipped sizes: a first notice at 125k, then every 25k, for main and a sub-agent alike', () => {
+  it.each<['main' | 'subagent', string]>([['main', 'main'], ['subagent', 'agent:a1']])('a %s that ignores every notice from 125k to 250k gets six, at 125k, 150k, 175k, 200k, 225k and 250k, each naming 250k', (party, key) => {
+    const parties = new Parties(), sent: [number, string][] = [], lines: string[] = [];
+    for (let tokens = 120_000; tokens <= 250_000; tokens += 1_000) {
+      const text = noticeFor(parties, key, tokens, DEFAULTS[party], []).sent?.text;
+      const line = contextSizeLine(parties, key, tokens, DEFAULTS[party], [], []);
+      if (text !== undefined) sent.push([tokens, text]);
+      if (line !== undefined) lines.push(line);
+    }
+    expect(sent).toEqual([125, 150, 175, 200, 225, 250].map((at, i) => [at * 1000, notice(party, i + 1, `${at}k`, '250k')]));
+    expect(noticeFor(parties, key, 275_000, DEFAULTS[party], []).sent?.text).toBe(notice(party, 7, '275k', '250k')); // a party that ignored its way past the limit reads the same one
+    expect(lines).toEqual([125, 130, 140, 150, 160, 170, 180, 190, 200, 210, 220, 230, 240, 250].map((at) => `[Context-size: ${at}k of 250k]`));
+  });
+
+  it('holds main back below 125k, finish start included', () => {
+    expect([noticeFor(new Parties(), 'main', 124_999, DEFAULTS.main, []).withheld, compactsFrom(new Parties().get('main'), DEFAULTS.main, 30_000)]).toEqual(['below-start', 125_000]);
+  });
+});
+
+describe('a start past the ceiling less two steps', () => {
+  it('is held there when it is a percentage too, and stands where the window leaves two steps above it', () => {
+    const { main } = resolveOptions({ vars: { HANDOFF_COMPACTION_MAIN_NUDGE_START: '55%', HANDOFF_COMPACTION_MAIN_FINISH_START: '55%' } });
+    expect([200_000, 1_000_000].map((window) => compactsFrom(new Parties().get('main'), { ...partyMarks(main, window, undefined)!, finish: undefined }, 0))).toEqual([70_000, 550_000]);
+  });
+
+  it('is held after a wake that grew the context with no lean wake measured', () => {
+    const marks = { start: 125_000, every: 25_000, ceiling: 120_000, finish: 125_000 };
+    expect(compactsFrom({ inflated: true, wokeAt: 90_000 }, marks, 90_000)).toBe(70_000);
+  });
+});
+
+describe('after a wake', () => {
+  it.each<[landed: number, first: number, most: string]>([
+    [40_000, 125_000, '250k'],
+    [100_000, 125_000, '250k'],
+    [101_000, 126_000, '250k'],
+    [110_000, 135_000, '250k'],
+    [225_000, 250_000, '250k'],
+    [226_000, 251_000, '276k'],
+    [240_000, 265_000, '290k'],
+  ])('one landing at %i sends the first notice at %i, naming %s', (landed, first, most) => {
+    for (const [party, key] of [['main', 'main'], ['subagent', 'agent:a1']] as const) for (const mechanical of [false, true]) {
+      const parties = new Parties();
+      parties.read(key, 40_000);
+      parties.installed(key, undefined, undefined, { mechanical });
+      parties.read(key, landed), parties.read(key, landed);
+      expect(noticeFor(parties, key, first - 1, DEFAULTS[party], []).sent).toBeUndefined();
+      expect(noticeFor(parties, key, first, DEFAULTS[party], []).sent?.text).toBe(notice(party, 1, `${first / 1000}k`, most));
+      expect(contextSizeLine(parties, key, first, DEFAULTS[party], [], [])).toBe(`[Context-size: ${first / 1000}k of ${most}]`);
+      expect(noticeFor(parties, key, first + 25_000, DEFAULTS[party], []).sent?.text).toBe(notice(party, 2, `${first / 1000 + 25}k`, most));
+    }
+  });
+});
+
+describe('the most a context may reach, as the notices name it', () => {
+  const said = (marks: typeof DEFAULTS.main, tokens: number): string | undefined => {
+    const parties = new Parties();
+    parties.read('agent:a1', 40_000);
+    return contextSizeLine(parties, 'agent:a1', tokens, marks, [], []);
+  };
+
+  it('is the configured start plus five steps, held to the ceiling, or one step past a first reading that is already past it', () => {
+    const small = partyMarks(shipped.subagent, 200_000, undefined)!; // a 160k ceiling
+    const set = partyMarks(resolveOptions({ vars: { HANDOFF_COMPACTION_SUBAGENT_NUDGE_START: '100k', HANDOFF_COMPACTION_SUBAGENT_NUDGE_EVERY: '10k' } }).subagent, 1_000_000, undefined)!;
+    expect([said(small, 130_000), said(set, 100_000), said(set, 150_000), said(set, 150_001)]).toEqual(['[Context-size: 130k of 160k]', '[Context-size: 100k of 150k]', '[Context-size: 150k of 150k]', '[Context-size: 150k of 160k]']);
+    const wide = partyMarks(shipped.subagent, 1_000_000, undefined)!; // an 800k ceiling
+    expect([said(wide, 790_000), said(wide, 800_000)]).toEqual(['[Context-size: 790k of 800k]', '[Context-size: 800k of 825k]']);
+  });
+
+  it('is the same in the base prompt: the configured value, the smaller of the two parties, 250k where a percentage leaves it unknown', () => {
+    const of = (vars: Record<string, string>) => { const c = resolveOptions({ vars }); return configuredMost([c.main, c.subagent]); };
+    expect([
+      of({}),
+      of({ HANDOFF_COMPACTION_SUBAGENT_NUDGE_START: '100k', HANDOFF_COMPACTION_SUBAGENT_NUDGE_EVERY: '10k' }),
+      of({ HANDOFF_COMPACTION_MAIN_NUDGE_START: '200k', HANDOFF_COMPACTION_SUBAGENT_NUDGE_START: '200k' }),
+      of({ HANDOFF_COMPACTION_MAIN_NUDGE_START: '10%', HANDOFF_COMPACTION_SUBAGENT_NUDGE_START: '10%' }),
+      of({ HANDOFF_COMPACTION_MAIN_CEILING: '180k', HANDOFF_COMPACTION_SUBAGENT_CEILING: '190k' }),
+    ]).toEqual([250_000, 150_000, 325_000, 250_000, 180_000]);
+    expect(basePrompt(250_000)).toBe(BASE_PROMPT);
+    expect(basePrompt(150_000)).toContain('`[Context-size: 150k of 150k]`');
+    expect(basePrompt(325_000)).toContain('`[Context-size: 152k of 325k]`');
+  });
+});
+
+describe('the shipped sizes on a 200k main window, through the hooks: a 125k start past the 120k ceiling', () => {
+  it('sends the first notice at 70k and the last at 95k, installs the mechanical wake at 120k, and after a wake landing at 60k sends the first at 85k', async () => {
+    const f = fakeEngine({ window: 200_000 });
+    await f.dispatch('session.start', { reason: 'startup' }, async () => ({}));
+    expect(f.registrations.find((spec) => spec.name === 'handoff_compaction')?.description).toContain('`[Context-size: 120k of 120k]`');
+    const step = (tokens: number) => f.dispatch('turn.step', { turnId: 't1', index: 0, model: 'claude-sonnet-4-5', messageCount: 4 }, async () => ({ turnId: 't1', index: 0, answer: '', toolUses: [], stopReason: 'tool_use', ...usage(tokens) }));
+    const at = async (tokens: number) => {
+      await step(tokens);
+      const r = await f.dispatch('tool.call', { tool: 'Read', tool_use_id: `tu-${tokens}`, file_path: '/x' }, async () => ({ result: 'file' }));
+      return (r.context ?? []).filter((line: string) => line.startsWith('handoff-compaction:')) as string[];
+    };
+    const messages = [{ role: 'user', text: 'Do the work', toolUses: [], handle: 'h0' }, { role: 'assistant', text: 'p'.repeat(200_000), toolUses: [], handle: 'h1' }];
+    const ask = () => f.dispatch('session.compact', { trigger: 'auto', messages }, async () => ({ skip: 'native ran' }));
+    const said: string[][] = [];
+    for (const tokens of [30_000, 69_999, 70_000, 95_000, 119_999]) said.push(await at(tokens));
+    expect(said.map((lines) => lines.length)).toEqual([0, 0, 1, 1, 0]);
+    expect(said[2]![0]!.split('. ').slice(0, 2)).toEqual(['handoff-compaction: context 70k', 'A context here stays under 120k']);
+    expect(said[3]![0]!.split('. ').slice(0, 2)).toEqual(["handoff-compaction: context 95k, the plugin's limit 120k", `Last notice: call ${TOOL} now, before your next reply or tool call; a reply you have ready goes in it as reply`]);
+    await ask();
+    await step(120_000);
+    await ask();
+    const woken: number[] = [];
+    for (const tokens of [60_000, 60_000, 84_999, 85_000]) woken.push((await at(tokens)).length);
+    expect(woken).toEqual([0, 0, 0, 1]);
+    const logged = await rows(f);
+    expect(logged.filter((r) => r.event === 'compact').map((r) => [r.decision, r.tokens, r.ceiling])).toEqual([['skip', 119_999, 120_000], ['mechanical', 120_000, 120_000]]);
+    expect(logged.filter((r) => r.event === 'nudge').map((r) => [r.tokens, r.notice, r.last, r.start])).toEqual([[70_000, 1, false, 70_000], [95_000, 2, true, 70_000], [85_000, 1, false, 85_000]]);
+    expect(f.unscripted).toEqual([]);
+    f.cleanup();
   });
 });

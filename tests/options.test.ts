@@ -53,8 +53,8 @@ describe('parseEnvFlag', () => {
 describe('resolveOptions', () => {
   it('holds the defaults with nothing set', () => {
     expect(resolveOptions()).toEqual({
-      main: { ceiling: { percent: 60 }, nudgeStart: { percent: 15 }, nudgeEvery: { percent: 5 }, finishStart: { tokens: 100_000 } },
-      subagent: { ceiling: { percent: 80 }, nudgeStart: { tokens: 165_000 }, nudgeEvery: { tokens: 65_000 } },
+      main: { ceiling: { percent: 60 }, nudgeStart: { tokens: 125_000 }, nudgeEvery: { tokens: 25_000 }, finishStart: { tokens: 125_000 } },
+      subagent: { ceiling: { percent: 80 }, nudgeStart: { tokens: 125_000 }, nudgeEvery: { tokens: 25_000 } },
       ceilingNative: false, ignoreModels: ['haiku'], ignoreCeiling: { tokens: 250_000 }, keepSkills: [], subagentCallCompacts: [], frontierWarnChars: 12_000, frontierMaxTokens: 25_000, debug: true, mainFork: false, errors: [],
     });
   });
@@ -118,11 +118,11 @@ describe('resolveOptions', () => {
     const resolved = resolveOptions({ vars: { HANDOFF_COMPACTION_MAIN_CEILING: 'abc', HANDOFF_COMPACTION_MAIN_FINISH_START: '-5', HANDOFF_COMPACTION_SUBAGENT_CEILING: '0' } });
     expect(resolved.errors).toEqual([
       'handoff-compaction: env HANDOFF_COMPACTION_MAIN_CEILING is invalid (not an integer, a k/m value or a percentage: "abc"); using the default 60%',
-      'handoff-compaction: env HANDOFF_COMPACTION_MAIN_FINISH_START is invalid (not an integer, a k/m value or a percentage: "-5"); using the default 100000',
+      'handoff-compaction: env HANDOFF_COMPACTION_MAIN_FINISH_START is invalid (not an integer, a k/m value or a percentage: "-5"); using the default 125000',
       'handoff-compaction: env HANDOFF_COMPACTION_SUBAGENT_CEILING is invalid (not positive: "0"); using the default 80%',
     ]);
     expect(resolved.main.ceiling).toEqual({ percent: 60 });
-    expect(resolved.main.finishStart).toEqual({ tokens: 100_000 });
+    expect(resolved.main.finishStart).toEqual({ tokens: 125_000 });
     expect(resolved.subagent.ceiling).toEqual({ percent: 80 });
   });
 
@@ -194,18 +194,18 @@ describe('resolveOptions', () => {
   });
 
   it('names a nudge start, set or the default, that is not below the ceiling in the same unit, and passes across units and with a working room set', () => {
-    expect(resolveOptions({ vars: { HANDOFF_COMPACTION_MAIN_CEILING: '40k', HANDOFF_COMPACTION_MAIN_NUDGE_START: '50k' } }).errors).toEqual(['handoff-compaction: env HANDOFF_COMPACTION_MAIN_NUDGE_START 50000 is not below HANDOFF_COMPACTION_MAIN_CEILING 40000; no nudge goes out before the ceiling']);
-    expect(resolveOptions({ vars: { HANDOFF_COMPACTION_SUBAGENT_CEILING: '80k', HANDOFF_COMPACTION_SUBAGENT_NUDGE_START: '80k' } }).errors).toEqual(['handoff-compaction: env HANDOFF_COMPACTION_SUBAGENT_NUDGE_START 80000 is not below HANDOFF_COMPACTION_SUBAGENT_CEILING 80000; no nudge goes out before the ceiling']);
-    expect(resolveOptions({ vars: { HANDOFF_COMPACTION_SUBAGENT_CEILING: '80k' } }).errors).toEqual(['handoff-compaction: env HANDOFF_COMPACTION_SUBAGENT_NUDGE_START 165000 is not below HANDOFF_COMPACTION_SUBAGENT_CEILING 80000; no nudge goes out before the ceiling']);
+    expect(resolveOptions({ vars: { HANDOFF_COMPACTION_MAIN_CEILING: '40k', HANDOFF_COMPACTION_MAIN_NUDGE_START: '50k' } }).errors).toEqual(['handoff-compaction: env HANDOFF_COMPACTION_MAIN_NUDGE_START 50000 is not below HANDOFF_COMPACTION_MAIN_CEILING 40000; the nudges start two HANDOFF_COMPACTION_MAIN_NUDGE_EVERY below the ceiling']);
+    expect(resolveOptions({ vars: { HANDOFF_COMPACTION_SUBAGENT_CEILING: '80k', HANDOFF_COMPACTION_SUBAGENT_NUDGE_START: '80k' } }).errors).toEqual(['handoff-compaction: env HANDOFF_COMPACTION_SUBAGENT_NUDGE_START 80000 is not below HANDOFF_COMPACTION_SUBAGENT_CEILING 80000; the nudges start two HANDOFF_COMPACTION_SUBAGENT_NUDGE_EVERY below the ceiling']);
+    expect(resolveOptions({ vars: { HANDOFF_COMPACTION_SUBAGENT_CEILING: '80k' } }).errors).toEqual(['handoff-compaction: env HANDOFF_COMPACTION_SUBAGENT_NUDGE_START 125000 is not below HANDOFF_COMPACTION_SUBAGENT_CEILING 80000; the nudges start two HANDOFF_COMPACTION_SUBAGENT_NUDGE_EVERY below the ceiling']);
     expect(resolveOptions({ vars: { HANDOFF_COMPACTION_SUBAGENT_CEILING: '80k', HANDOFF_COMPACTION_SUBAGENT_NUDGE_ROOM: '20k' } }).errors).toEqual([]);
     expect(resolveOptions({ vars: { HANDOFF_COMPACTION_MAIN_CEILING: '40k', HANDOFF_COMPACTION_MAIN_NUDGE_START: '20k' } }).errors).toEqual([]);
     expect(resolveOptions({ vars: { HANDOFF_COMPACTION_MAIN_CEILING: '30%' } }).errors).toEqual([]);
   });
 
   it('names an invalid nudge start and holds the default one, and names an invalid working room and leaves the party none', () => {
-    const shipped = { ceiling: { percent: 80 }, nudgeStart: { tokens: 165_000 }, nudgeEvery: { tokens: 65_000 } };
+    const shipped = { ceiling: { percent: 80 }, nudgeStart: { tokens: 125_000 }, nudgeEvery: { tokens: 25_000 } };
     const bad = resolveOptions({ vars: { HANDOFF_COMPACTION_SUBAGENT_NUDGE_START: 'soon' } });
-    expect([bad.subagent, bad.errors]).toEqual([shipped, ['handoff-compaction: env HANDOFF_COMPACTION_SUBAGENT_NUDGE_START is invalid (not an integer, a k/m value or a percentage: "soon"); using the default 165000']]);
+    expect([bad.subagent, bad.errors]).toEqual([shipped, ['handoff-compaction: env HANDOFF_COMPACTION_SUBAGENT_NUDGE_START is invalid (not an integer, a k/m value or a percentage: "soon"); using the default 125000']]);
     const wide = resolveOptions({ vars: { HANDOFF_COMPACTION_SUBAGENT_NUDGE_ROOM: 'wide' } });
     expect([wide.subagent, wide.errors]).toEqual([shipped, ['handoff-compaction: env HANDOFF_COMPACTION_SUBAGENT_NUDGE_ROOM is invalid (not an integer, a k/m value or a percentage: "wide"); using the default none: the nudge start decides']]);
     expect(resolveOptions({ vars: { HANDOFF_COMPACTION_SUBAGENT_NUDGE_ROOM: '60k' } }).subagent).toEqual({ ...shipped, nudgeRoom: { tokens: 60_000 } });

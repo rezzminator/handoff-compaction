@@ -7,7 +7,7 @@
 [![Claude Code plugin](https://img.shields.io/badge/Claude%20Code-plugin-D97757)](https://docs.claude.com/en/docs/claude-code/plugins)
 [![Version](https://img.shields.io/badge/version-5.0.0-blue)](./CHANGELOG.md)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](./LICENSE)
-[![Tests](https://img.shields.io/badge/tests-2041%20passing-brightgreen)](#more)
+[![Tests](https://img.shields.io/badge/tests-2083%20passing-brightgreen)](#more)
 [![Built with Professor](https://img.shields.io/badge/built%20with-Professor-8A2BE2)](https://github.com/rezzminator/professor)
 
 </div>
@@ -42,7 +42,7 @@ Coming from forward-compaction? It [moves over by itself](docs/reference.md#rena
 
 ## How it works
 
-1. As the context grows, Claude is told how full it is.
+1. From 125k tokens on, Claude is told how full its context is and, every 25k, asked more firmly for the handoff; the notices name 250k as the most it may reach. A ceiling too low for that brings them sooner: on a 200k window the main chat is first asked at 70k.
 2. Between two steps, Claude calls `handoff_compaction` and writes down only what changed: your orders, goals, decisions, what is done, what is left, what comes next.
 3. The plugin swaps the old conversation for that handoff in 0.085 s. No summarizer runs.
 4. If Claude never writes one, the plugin compacts at a ceiling and keeps your messages and the newest work.

@@ -1,15 +1,15 @@
-import type { Landing } from './wake';
+import type { AgentRow, Landing } from './wake';
 import { ignoredBy, type RatioBase } from './window';
 import type { PlanSeen } from './plan';
 import type { LoadFile } from './frontier';
 import { emptyHeld, holdsTask, roundPassed, type Held, type Item, type StorageEntry } from './lists';
 import { renderFrontier } from './goals';
 import { waitsShown, WAITS_GONE, WAITS_UNKNOWN } from './goals-text';
-import type { AgentRow } from './wake';
 import type { PartyFiles } from './disk';
 import type { ModelSwitch } from './model-switch';
 import { storageDir } from './storage';
 import { settleWake } from './nudge';
+import { lacksTool, NOT_OFFERED, type ToolFacts } from './tool-offer';
 import type { SubagentWindow } from './options';
 
 /** A `handoff_compaction` call since the party's last wake, held until a door installs the frontier: the frontier itself is the party's held lists (`PartyState.held`), rendered at the wake. */
@@ -50,7 +50,7 @@ export type IgnoreRow = { event: 'ignore'; party: string; label: string; model: 
 /** The decision row `window`: the max context a sub-agent is measured against, where it came from and the ceiling it gives, written when first known and each time it changes; `unknown` says why its model's window is not known, and the max context is then the fallback. */
 export type WindowRow = { event: 'window'; party: string; label: string; model: string; ceiling: number } & SubagentWindow;
 
-export type PartyState = {
+export type PartyState = ToolFacts & {
   /** "main" or "agent:{id}". */
   key: string;
   /** What screen lines call the party: "main", or "{subagentType} {agentId first 6}". */
@@ -98,6 +98,7 @@ export type PartyState = {
   nudgedAt?: number;
   /** The nudges delivered since the last install: the count a nudge's wording goes by (nudge.ts `nudgeText`). */
   nudges: number;
+  limitFrom?: number; // the reading of the party's first context-size line or notice since its last install (nudge.ts `mostContext`)
   /** The whole percent of its max context the party was last shown since its last install, or since its reading fell below its floor (nudge.ts `contextSizeLine`). */
   percentShown?: number;
   /** The party's completed requests. */
@@ -121,8 +122,7 @@ export type PartyState = {
   frontierAt?: number;
   /** When the newest prompt the last prompts block of a notice showed came ($.clock ms): the call's result leaves out the prompts at or before it; cleared when a frontier call or wake sets `frontierAt`; kept across a restart. */
   promptsShownAt?: number;
-  /** Main's delivered reply left a joined message unanswered: it is raised again once the turn completed (decide.ts `replyStep`). */
-  raise?: true;
+  raise?: true; // main's delivered reply left a joined message unanswered: it is raised again once the turn completed (decide.ts `replyStep`)
 };
 
 /** A party never seen: what `Parties.get` creates, and what a restart's restore fills (`Parties.restoreKept`). */
@@ -141,7 +141,7 @@ const isObj = (v: unknown, check: (o: Record<string, unknown>) => boolean): bool
  */
 const KEPT = {
   lasting: {
-    label: isStr, type: isStr, model: isStr, judged: (v: unknown) => v === 'managed' || v === 'ignored' || v === 'unknown', first: isNum, firstRatio: isNum, nudgedAt: isNum, nudges: isNum, percentShown: isNum, absorbNext: isBool, wokeAt: isNum, compactedAt: (v: unknown) => isNum(v) || v === 'next', woke: (v: unknown) => isObj(v, (o) => isBool(o.mechanical)), inflated: isBool, leanFloor: isNum, leanFixed: isNum, floorSaid: isBool, frontierAt: isNum, promptsShownAt: isNum, installs: isNum, windowed: isStr, oversized: isBool, replaced: isStr,
+    label: isStr, type: isStr, model: isStr, judged: (v: unknown) => v === 'managed' || v === 'ignored' || v === 'unknown', first: isNum, firstRatio: isNum, nudgedAt: isNum, nudges: isNum, percentShown: isNum, limitFrom: isNum, listed: isBool, offered: isBool, spawned: isBool, absorbNext: isBool, wokeAt: isNum, compactedAt: (v: unknown) => isNum(v) || v === 'next', woke: (v: unknown) => isObj(v, (o) => isBool(o.mechanical)), inflated: isBool, leanFloor: isNum, leanFixed: isNum, floorSaid: isBool, frontierAt: isNum, promptsShownAt: isNum, installs: isNum, windowed: isStr, oversized: isBool, replaced: isStr,
     base: (v: unknown) => isObj(v, (o) => isNum(o.chars) && isNum(o.tokens)),
     plan: (v: unknown) => isObj(v, (o) => isBool(o.mode)),
     landing: (v: unknown) => isObj(v, (o) => (o.kind === 'frontier' || o.kind === 'mechanical') && isStr(o.label)),
@@ -223,9 +223,9 @@ export class Parties {
     return type !== undefined && types.includes(type);
   }
 
-  /** The ignore-list entry the party's model matches: the plugin leaves it to Claude Code. Undefined while its model is not known. */
+  /** Why the plugin leaves the party to Claude Code: the ignore-list entry its model matches, or NOT_OFFERED for a loop with no `handoff_compaction` (tool-offer.ts `lacksTool`). Undefined while neither is known. */
   ignored(key: string, ignore: readonly string[]): string | undefined {
-    return ignoredBy(this.get(key).model, ignore);
+    return ignoredBy(this.get(key).model, ignore) ?? (lacksTool(this.get(key)) ? NOT_OFFERED : undefined);
   }
 
   /**
@@ -339,7 +339,7 @@ export class Parties {
     // A reading under that size is a compaction nothing here saw: it left no more than this.
     if (state.compactedAt === 'next' || (state.compactedAt !== undefined && (fell || tokens < state.compactedAt))) state.compactedAt = tokens;
     if (first || second) settleWake(state, second ? state.held!.floor! : tokens, second);
-    if (fell) Object.assign(state, { inflated: false, woke: undefined, floorSaid: undefined, nudges: 0, nudgedAt: undefined, percentShown: undefined, ...(state.wokeAt === undefined ? {} : { wokeAt: tokens }) });
+    if (fell) Object.assign(state, { inflated: false, woke: undefined, floorSaid: undefined, nudges: 0, nudgedAt: undefined, percentShown: undefined, limitFrom: undefined, ...(state.wokeAt === undefined ? {} : { wokeAt: tokens }) });
     if (second && state.wokeAt !== undefined) state.wokeAt = state.held!.floor;
     if (first) {
       state.absorbNext = false;
@@ -451,7 +451,7 @@ export class Parties {
       lastDecision: 'install',
       answeredSinceSkip: true,
       nudges: 0,
-      percentShown: undefined,
+      percentShown: undefined, limitFrom: undefined,
       absorbNext: true,
       wokeAt: undefined,
       woke,

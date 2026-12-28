@@ -95,24 +95,31 @@ and no ceiling, and an automatic ask from it with nothing stored is held as
    The first nudge comes with the first tool result at which a call would
    compact (`compactsFrom`, one point for both, see Compacting): once the
    party's context has reached its nudge start
-   (`HANDOFF_COMPACTION_MAIN_NUDGE_START`, default `15%` of the max context;
-   `HANDOFF_COMPACTION_SUBAGENT_NUDGE_START`, default `165k` tokens, the same
-   on every max context), for main its finish start
-   (`HANDOFF_COMPACTION_MAIN_FINISH_START`, default 100k) and one
+   (`HANDOFF_COMPACTION_{MAIN|SUBAGENT}_NUDGE_START`, default `125k` tokens,
+   the same on every max context), for main its finish start
+   (`HANDOFF_COMPACTION_MAIN_FINISH_START`, default `125k`) and one
    `NUDGE_EVERY` above its floor when that is sooner, the model reads one line
    saying how large its context is, in tokens. One more follows every
-   `HANDOFF_COMPACTION_{MAIN|SUBAGENT}_NUDGE_EVERY` of growth (default `5%`
-   and `65k`). After an install the next nudge waits until the context has
-   grown as much as the nudge start past the party's floor (held to
-   two `NUDGE_EVERY` below the ceiling, never under one `NUDGE_EVERY`), main's
-      until its finish start and one `NUDGE_EVERY` above its floor when that is
-   sooner.
+   `HANDOFF_COMPACTION_{MAIN|SUBAGENT}_NUDGE_EVERY` of growth (default
+   `25k`). The shipped sizes are these because of measurement: over the last
+   200 sessions on two machines, 264 of 714 sub-agent cycles passed 250k,
+   because the first notice came too late, the steps were too wide, and the
+   first plain order to compact came near 400k. After an install the next
+   nudge waits for the nudge start, or one `NUDGE_EVERY` past the size the
+   wake landed at when that is larger, main's finish start applying as
+   before.
+   A nudge start, or main's finish start, that lies above two `NUDGE_EVERY`
+   below the party's ceiling is held there, never under one `NUDGE_EVERY`
+   above its floor, so two nudges come before the mechanical wake: a main
+   chat on a 200k window (ceiling 120k) is nudged at 70k and 95k, after a
+   wake that landed at 60k from 85k, and a sub-agent on a 200k max context
+   (ceiling 160k) from 110k.
    A wake's size says nothing of what a compaction frees when the wake was
-   mechanical, or landed above the context it replaced: after one, the floor
-   these points count from is the smallest size a lean wake of the party (any
+   mechanical, or landed above the context it replaced: after one, the size
+   these points count from is the smallest a lean wake of the party (any
    wake, a mechanical one too, that did not land above what it replaced)
    settled at since its model or fixed context last changed, and with none
-   measured the point is the plain nudge start, nothing added. A compaction
+   measured the point is the plain nudge start (held as above), nothing added. A compaction
    left to Claude Code, or a reading below the floor, ends that. A state saved
    by an earlier version is read the same way when the party's last card shows
    a wake that grew its context.
@@ -124,65 +131,73 @@ and no ceiling, and an automatic ask from it with nothing stored is held as
    ceiling so a nudge still comes before the mechanical wake, and is never
    under one `NUDGE_EVERY`. A set room wins over the nudge start, which then
    decides nothing and raises no start-below-the-ceiling warning. An invalid
-   room is named in the options errors and the party has no room. Each line is worded by
-   its count since the party's last install, so no two read alike and each is
-   firmer than the one before. The first three time the call between two
-   steps: the first asks
-   for a frontier once the step in hand has its result saved and checked, and
-   before it reads for the next step, the second the same as soon as that
-   step is done, the third to start no new step and read nothing new; the
-   fourth says to compact now, the fifth to stop, and from the sixth on the
-   line names how many notices went unanswered. The last nudge before the
-   ceiling, the one that one more `NUDGE_EVERY` of growth would carry to it,
-   says instead that the plugin compacts next, with no frontier from the
-   model. A nudge prints no list. A party holding a frontier is asked for
-   only what changed since its last one; a party
-   holding none is asked for a first frontier (goals, next, and what the
-   rest of the work needs in orders, decisions, done, remaining and
-   findings), a sub-agent with the rules of its brief that still bind in
-   orders, in its words. Every line names the party's storage folder; the
-   standing rules (why a call goes between two steps, how to keep the frontier
-   clean, what goes in `storage` or `load_files`) are the base prompt's, and
-   what each field takes the schema's ([The tool](#the-tool)), each said there once.
-   The first three close on the party's exception: a sub-agent's on when it
-   may skip, as its work ends within a few calls, the main chat's on the
-   finish rule below. No line names a max context; only the last names the
-   ceiling. A held compaction ask adds no nudge of its own. After an
-   install the party's
-   first two readings settle its new floor (a
-   sub-agent's floor of system prompt, tools and skills is already 55-60k), and
-   the next nudge is measured from it. A wake lands near or above the old nudge
-   point, and a nudge a few thousand tokens later makes the party compact in
-   a loop. No nudge goes
-   within one `NUDGE_EVERY` of the last one. A model on the ignore list gets
-   no nudge, and its call is declined
-   ([Ignored models](#ignored-models)). No other call is ever refused or held
-   back: a party that does not
-   compact is compacted mechanically at its ceiling (an ignored model by
-   Claude Code's own summary at its ignore ceiling).
+   room is named in the options errors and the party has no room.
+
+   Every notice and size line name the most a party's context may reach
+   (`mostContext`): five `NUDGE_EVERY` past its nudge start (250k with the
+   defaults), never above its ceiling, and no wake moves it. A party whose
+   first size line or notice since its last compaction comes past that (a wake
+   that landed high) is told that reading plus one `NUDGE_EVERY`, so no
+   notice opens on a limit already passed. A party that ignores notices past
+   the limit keeps reading the same one. The base prompt names the limit the
+   configured sizes give, the smallest of main's and the sub-agents'
+   (`configuredMost`), main's taken on the window Claude Code reports when the
+  tool is registered (120k on 200k), 250k where nothing says.
+
+   Each line is worded by its count since the party's last install, so no two
+   read alike and each is firmer than the one before. The first lets the party
+   pick the moment within the step in hand and says how small a step is (the
+   one edit or check it is in the middle of, never the whole piece of work);
+   the second makes the frontier its next call; the third puts it before any
+   other call or text; from the fourth on the line says to stop where it is
+   and call, and names how many notices went unanswered. The last nudge before
+   the ceiling, the one that one more `NUDGE_EVERY` of growth would carry to
+   it, says instead that the plugin compacts next, with no frontier from the
+   model. A nudge prints no list. A party holding a frontier is asked for only
+   what changed since its last one; a party holding none is asked for a first
+   frontier (goals, next, and what the rest of the work needs in orders,
+   decisions, done, remaining and findings), a sub-agent with the rules of its
+   brief that still bind in orders, in its words. Every line names the party's
+   storage folder; the standing rules (why a call goes between two steps, how
+   to keep the frontier clean, what goes in `storage` or `load_files`) are the
+   base prompt's, and what each field takes the schema's
+   ([The tool](#the-tool)), each said there once. The first two close on the
+   only case a party may answer otherwise: a party whose very next message
+   ends its work (main passes its final reply in the call as `reply`, a
+   sub-agent sends its final report instead). No line names a window; only the
+   last names the ceiling. A held compaction ask adds no nudge of its own.
+   After an install the party's first two readings settle its new floor (a
+   sub-agent's floor of system prompt, tools and skills is already 55-60k). A
+   wake lands near or above the old nudge point, and a nudge a few thousand
+   tokens later makes the party compact in a loop. No nudge goes within one
+   `NUDGE_EVERY` of the last one. A model on the ignore list, and a loop that
+   was not offered `handoff_compaction`, gets no nudge, and its call is
+   declined ([Ignored models](#ignored-models)). No other call is ever refused
+   or held back: a party that does not compact is compacted mechanically at
+   its ceiling (an ignored model or a loop without the tool by Claude Code's
+   own summary at its ignore ceiling).
 
    From the same point on a tool result ends with one line of its own, before
-   any nudge, `[Context-size: 17%]` (`contextSizeLine`): the party's context in
-   whole percent of its max context, each time it reached a new one since the
-   last shown, the current one when several were passed. It starts over after a
-   compaction. An ignored model gets none, nor does any party below the point
+   any nudge, `[Context-size: 152k of 250k]` (`contextSizeLine`): the party's
+   context and the limit its notices name, each time it reached a new whole
+   percent of its max context since the last shown, the current size when
+   several were passed. It starts over after a compaction. An ignored model
+   and a loop without the tool get none, nor does any party below the point
    where its call compacts.
 
    The finish rule: the main chat also compacts when its whole work is
    finished, with its final report passed as `reply`, `remaining` "none" and
    `next` naming what follows the report. The report is written on the whole
    context; the call ends the turn, and the plugin delivers the report as
-   main's final message (see Installing). A finished chat otherwise holds a large context
-   until the user replies, and a reply after the prompt cache expired
-   re-sends all of it. The main chat reads the rule in its first three
-   nudges.
-   A sub-agent gets no finish rule: its first three
-   nudges say when it may skip (`SKIP_RULES`), and the plugin detects no
-   finish and holds no turn end. A sub-agent whose brief asks for it calls
-   with its final report passed as `reply`: the report is written on its
-   whole context and delivered as its message to its parent, and a later
-   message that resumes it (its parent's SendMessage, a child's notification)
-   meets a small context (see Installing).
+   main's final message (see Installing). A finished chat otherwise holds a
+   large context until the user replies, and a reply after the prompt cache
+   expired re-sends all of it. Main's first two nudges say what to do when its
+   very next message is that reply. The plugin detects no sub-agent's finish
+   and holds no turn end of one. A sub-agent whose brief asks for it calls
+   with its final report passed as `reply`: the report is written on its whole
+   context and delivered as its message to its parent, and a later message
+   that resumes it (its parent's SendMessage, a child's notification) meets a
+   small context (see Installing).
 2. **Compacting.** The model calls `handoff_compaction` (the model sees
    `mcp__handoff-compaction__handoff_compaction`). The plugin applies the
    call's changes to that party's frontier, writes them to its files, and
@@ -194,9 +209,10 @@ and no ceiling, and an automatic ask from it with nothing stored is held as
    after a compaction, or in a chat's first request, is judged by that
    request's reading), and the marks its nudges go by: it compacts once the party's context has reached
    the point its nudges start at since its last install (`compactsFrom`: the
-   nudge start, with a nudge room set that room above the floor, after a wake
-   its room above the floor the wake left, or after a mechanical wake or one that
-   grew the context, above the smallest lean one (Nudges); for main its finish start and one
+   nudge start (held below a low ceiling, Nudges), after a wake one `NUDGE_EVERY` past the size it landed at when
+   that is larger, with a nudge room set that room above the floor instead,
+   after a mechanical wake or one that grew the context counted from the
+   smallest lean one (Nudges); for main its finish start and one
    `NUDGE_EVERY` above its floor when that is sooner). Below that point
    the call only changes the held frontier: its lists, texts, storage and
    load_files are applied and written to disk, and nothing compacts (but for a
@@ -675,7 +691,7 @@ measured of the call's request is kept per call in the session's `$.state`
 (`calls`), so a plugin reload draws the row the same.
 
 ```text
-● handoff_compaction  frontier updated · compacts from 100k, the context is at 41k
+● handoff_compaction  frontier updated · compacts from 125k, the context is at 41k
   ⎿    next       ~ Start step 1: batch the inserts in `importer/loader.py`, then run `pytest tests/test_loader.py -q`.
      ────────────────────────────────────────────────────────────────
      ▸ orders     1    Push and tests
@@ -1360,9 +1376,9 @@ say anything.
 ### Max contexts
 
 Sizes are percentages of each party's max context or token counts; a
-sub-agent's nudge sizes default to token counts (165k, then every 65k), the
-same on every max context, as does the main chat's finish start. `[Context-size:
-N%]` is a percentage of the same max context. The main chat's max context is the
+party's nudge sizes default to token counts (125k, then every 25k), the same
+on every max context, as does the main chat's finish start. A `[Context-size:
+…]` line shows once per whole percent of the same max context. The main chat's max context is the
 window Claude Code reports through `$.session.usage()`, read at session
 start, at the main chat's first request when not read yet, and again when its
 model changes (`/model`); `HANDOFF_COMPACTION_MAIN_MAX_CONTEXT` sets it
@@ -1420,7 +1436,19 @@ tool list (`look_back` stays offered), through Claude Code's `tool.offer`
 event; a sub-agent is judged at spawn, on the model the spawn resolved. A party
 that becomes or stops being ignored has its tool list asked again; the change
 reaches the model at its next compaction (the prompt cache is kept), and its
-calls are declined until then. Every other party's call is never refused. With
+calls are declined until then. A loop that was not offered
+`handoff_compaction` (an agent definition whose tools leave it out) is left
+the same way, on any model: no notice, no size line, and Claude Code's own
+summary compacts it at the ignore ceiling, its `ignore` row matching `no
+handoff_compaction tool`. The plugin learns it from the `tool.offer` events:
+the loop was asked about its other tools and never about
+`handoff_compaction`, and has had a request answered. It says so only of the
+main chat and of a sub-agent it saw spawned, not as a fork or a resume, with
+the tool registered; a fork keeps its parent's list, so a fork of a loop
+without the tool is left the same way, and any other fork, a resumed loop or one
+older than a plugin reload is asked only for what joins later, so those keep
+their notices. A hook that answers `tool.offer` itself, without passing the
+event on, is not seen. Every other party's call is never refused. With
 nothing stored, every automatic compaction ask is held until its ceiling:
 `HANDOFF_COMPACTION_IGNORE_CEILING` (250000 tokens by default, a size) against
 its max context, or its own percent ceiling when that is lower (160k on a 200k
@@ -1445,12 +1473,12 @@ call writes a `declined` row (`party`, `model`, `matched`, `tokens`, `argChars`,
 (`party`, `tool`, `model`, `matched`).
 
 With the defaults, on a 200k sub-agent max context (on 1M the ceiling is
-800k, and a managed sub-agent is nudged at 165k, then every 65k; on 200k its
-165k start lies past the 160k ceiling):
+800k; a managed sub-agent is nudged every 25k, from 110k on 200k, as its 125k start
+is held below that ceiling, and from 125k on 1M):
 
 | Sub-agent | Nudges | Held | Compacted |
 | --- | --- | --- | --- |
-| Managed | none on 200k (the 165k start is past the ceiling); on 1M at 165k, then every 65k | every ask below 160k with nothing stored | mechanical wake at 160k |
+| Managed | at 110k, then every 25k, the one at 135k the last on 200k | every ask below 160k with nothing stored | mechanical wake at 160k |
 | Ignored (Haiku) | none | every ask below 160k (250k on 1M), Claude Code's 63k ask included | Claude Code's own summary at 160k (250k on 1M) |
 
 ### State on disk
