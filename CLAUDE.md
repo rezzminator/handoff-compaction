@@ -53,7 +53,7 @@ Binds every change to the plugin.
 
 ## Commands
 
-`npm test`, `npm run typecheck` and `npm run validate:plugin` all pass before a commit. `make release-check` runs every check `ci.yml` runs. A live check loads the checkout with `--plugin-dir plugins/handoff-compaction`, disabling the installed copy in the same `--settings`, whose `env` carries the plugin's options: the user's settings `env` wins over a launch-line variable.
+Full check: `make check` runs `npm ci`, `npm test`, `npm run typecheck` and `npm run validate:plugin` under mise `node@22`. One test file: `mise exec node@22 -- npx vitest run tests/{concern}.test.ts`. `make release-check` runs every check `ci.yml` runs. A live check loads the checkout with `--plugin-dir plugins/handoff-compaction`, disabling the installed copy in the same `--settings`, whose `env` carries the plugin's options: the user's settings `env` wins over a launch-line variable.
 
 Refresh the installed copy with `claude plugin marketplace update` as written, never under a `CLAUDE_CONFIG_DIR` override pointing at `~/.claude`: `claude` then writes `.claude.json` and `backups/` into the shared store.
 
