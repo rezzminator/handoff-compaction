@@ -2,7 +2,7 @@
 
 Every release of handoff-compaction, named sub-agent-compact before 1.0.0. Versions follow [semantic versioning](https://semver.org); each release is the `main` commit tagged `handoff-compaction--v<version>` (`forward-compaction--v<version>` through 2.14.0, `sub-agent-compact--v<version>` before 1.0.0), with a GitHub release carrying the section below.
 
-## [Unreleased]
+## [6.0.0] — 2026-12-29
 
 ### Added
 
@@ -34,6 +34,10 @@ Every release of handoff-compaction, named sub-agent-compact before 1.0.0. Versi
 - **A save cut because you pressed Escape or sent a message no longer shows an error.** The save after a hook (`writing facts/0002.jsonl failed: … aborted`) is now logged quietly as `hook-aborted`, as the frontier's own save already was, and is written again at the next hook.
 - **A redraw Claude Code cuts short no longer prints `ui.render call rejected: its hook threw HookAborted`.** It ends quietly, with an info `hook-aborted` row in the log.
 - **A folded line of a `handoff_compaction` call's card stays on one screen row on a narrow screen**, its end cut; a click still opens it.
+- A call with `rewrite: true` replaces the frontier and compacts at once, at any frontier or context size.
+- Every hook settles when Claude Code ends it, so a loaded machine no longer costs a chat its compaction.
+- A `/compact` over an empty conversation makes no error line.
+- A log writer no longer waits on a lock it already holds, which could hold every other log writer for up to 10 s.
 
 ## [5.0.0] — 2026-12-24
 
