@@ -1,4 +1,4 @@
-import { bounded, type After } from './bounded';
+import { bounded, callAborted, type After } from './bounded';
 
 // A model's context window as the Models API states it: `GET {MODELS_API}{id}` answers `max_input_tokens`. Claude Code's
 // plugin API reports a window for the session's model alone, so a sub-agent on another model is looked up here, once
@@ -94,7 +94,7 @@ export class ModelWindows {
       const answer = r.timedOut ? lookupFailed(`no answer within ${MODEL_WINDOW_TIMEOUT_MS} ms`) : r.value;
       found.running = undefined;
       if ('window' in answer) Object.assign(found, { window: answer.window, unknown: undefined });
-      else Object.assign(found, { unknown: answer.unknown, final: answer.final, failures: found.failures + 1, wait: Math.min(2 ** found.failures, MODEL_WINDOW_RETRY_MAX_STEPS) });
+      else if (!callAborted(answer.unknown)) Object.assign(found, { unknown: answer.unknown, final: answer.final, failures: found.failures + 1, wait: Math.min(2 ** found.failures, MODEL_WINDOW_RETRY_MAX_STEPS) });
       return answer;
     });
     return found.running;

@@ -5,9 +5,9 @@
 **Claude Code compaction without the wait. The model writes its own handoff while it still remembers everything, so your exact words carry through.**
 
 [![Claude Code plugin](https://img.shields.io/badge/Claude%20Code-plugin-D97757)](https://docs.claude.com/en/docs/claude-code/plugins)
-[![Version](https://img.shields.io/badge/version-5.0.0-blue)](./CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-6.0.0-blue)](./CHANGELOG.md)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](./LICENSE)
-[![Tests](https://img.shields.io/badge/tests-1727%20passing-brightgreen)](#more)
+[![Tests](https://img.shields.io/badge/tests-2119%20passing-brightgreen)](#more)
 [![Built with Professor](https://img.shields.io/badge/built%20with-Professor-8A2BE2)](https://github.com/rezzminator/professor)
 
 </div>
@@ -28,33 +28,21 @@
 
 ## Install
 
-You need Claude Code with function hooks, an early-access feature. Where Claude Code leaves them off, the plugin [says so at the chat's start](docs/reference.md#limits).
-
-**1.** Add this to `~/.claude/settings.json`:
-
-```json
-{
-  "env": {
-    "CLAUDE_CODE_ENABLE_FUNCTION_HOOKS": "1",
-    "CLAUDE_CODE_AUTO_COMPACT_WINDOW": "100000"
-  }
-}
-```
-
-**2.** Install the plugin:
-
 ```sh
-claude plugin marketplace add rezzminator/professor
-claude plugin install handoff-compaction@professor
+claude plugin install handoff-compaction --marketplace rezzminator/professor
 ```
 
-**3.** Start a new session. There is nothing else to set. The plugin sends one anonymous install ping a day, no prompts or paths; `DO_NOT_TRACK=1` turns it off ([what it sends](docs/reference.md#install-count)).
+Or inside Claude Code: `/plugin install handoff-compaction --marketplace rezzminator/professor`. Then start a new chat, or type `/reload-plugins`. It keeps itself up to date.
+
+- Needs Claude Code 2.1.333 or later.
+- Update by hand: `claude plugin update handoff-compaction@professor`. Remove: `claude plugin uninstall handoff-compaction@professor`.
+- Sends one anonymous install count a day, no prompts or paths; `DO_NOT_TRACK=1` in the environment turns it off ([what it sends](docs/reference.md#install-count)).
 
 Coming from forward-compaction? It [moves over by itself](docs/reference.md#renamed-from-forward-compaction).
 
 ## How it works
 
-1. As the context grows, Claude is told how full it is.
+1. From 125k tokens on, Claude is told how full its context is and, every 25k, asked more firmly for the handoff; the notices name 250k as the most it may reach. A ceiling too low for that brings them sooner: on a 200k window the main chat is first asked at 70k.
 2. Between two steps, Claude calls `handoff_compaction` and writes down only what changed: your orders, goals, decisions, what is done, what is left, what comes next.
 3. The plugin swaps the old conversation for that handoff in 0.085 s. No summarizer runs.
 4. If Claude never writes one, the plugin compacts at a ceiling and keeps your messages and the newest work.
@@ -77,6 +65,17 @@ The same ten-turn chat on Sonnet 5.5, five times on each side, three compactions
 | Wait at each compaction | 17.4 s | **5.6 s** |
 
 One scenario and one model. The [full table and longer chats](docs/benchmark.md) also show where Claude Code's own compaction wins.
+
+## For agents
+
+- Install: `claude plugin install handoff-compaction --marketplace rezzminator/professor`. It ends with `✔ Successfully installed plugin: handoff-compaction@professor (scope: user)`. Every option is optional.
+- Version: `claude --version` must print 2.1.333 or later; `claude update` fixes an older one.
+- Runs: a module inside Claude Code, with short `/bin/sh` commands for its files. Nothing of it keeps running once the chat ends.
+- Writes: `~/.local/state/handoff-compaction/` (each chat's handoffs, logs, the install id). Once, in `~/.claude/settings.json`, it turns on Claude Code's auto-update for the marketplace it came from (with `FORCE_AUTOUPDATE_PLUGINS=1` when Claude Code's own updater is off; switch it off in `/plugin` → Marketplaces).
+- Sends: one anonymous install count a day at most to `install-ping.rezzminator.workers.dev`: a random id, the version, the OS and architecture ([Install count](docs/reference.md#install-count)). `DO_NOT_TRACK=1` in the environment turns it off. For a sub-agent on another model than the main chat it also asks Anthropic's Models API for that model's context window, with the session's own login.
+- Check: `claude plugin list` shows `handoff-compaction@professor` with `Status: ✔ enabled`; the line `hooks module handoff-compaction@professor loaded` in the file `claude --debug-file {path}` writes.
+- Remove: `claude plugin uninstall handoff-compaction@professor`. `~/.local/state/handoff-compaction/` stays until you delete it.
+- `Cannot add marketplace "professor"` or `Marketplace "professor" is already added from a different source`: another repository was added under that name. `claude plugin marketplace remove professor` removes it, its plugins and their saved options; then run the install command again for each plugin.
 
 ## More
 

@@ -30,6 +30,8 @@ export type Script = {
   files?: Record<string, FileEntry>;
   /** `$.fs.write` rejects with this message for a path it answers for (a full disk, a read-only folder); undefined writes. */
   writeError?: (path: string) => string | undefined;
+  /** `$` calls this Claude Code lacks, by path (`fs.remove`): each is undefined there, so calling it throws a TypeError at once. */
+  lacks?: readonly string[];
   /** The home directory; a fresh temporary one by default. */
   home?: string;
   agents?: () => unknown;
@@ -47,6 +49,8 @@ export type Script = {
   registerError?: string | (() => string | undefined);
   /** The host's session state (`$.state`); pass one map to two fakes to model a plugin reload in one session. */
   state?: Map<string, { value: unknown; version: number; lasts?: string }>;
+  /** `$.state.set` rejects with this message for a key it answers for; undefined writes. */
+  stateSetError?: (key: string) => string | undefined;
   /** Answers a `$.state.get` in place of the host's map (one that never settles, or rejects); undefined reads the map. */
   stateGet?: (ref: { key: string; id?: string }) => Promise<unknown> | undefined;
   /** Answers `$.session.cwd()` in place of the home folder: a test holds the read while it aborts the hook. */
@@ -70,13 +74,23 @@ export const MODELS: Record<string, number> = { 'claude-fable-5-2': 1_000_000, '
 /** The Models API's error body, as recorded: a model it does not list (404), a request with no credential (401). */
 const apiError = (type: string, message: string): string => JSON.stringify({ type: 'error', error: { type, message }, request_id: 'req_fake' });
 
-/** The `on` a fake hands `register`. With a matcher the hook runs only for an event whose fields equal the matcher's, an array any of its values, as the engine narrows; any other event passes beneath. */
+/** A matcher node against a value as the engine narrows: an array value holds when some element matches, an array of wants is a one-of, an object a partial of an object. */
+const matches = (value: unknown, want: unknown): boolean => {
+  if (Array.isArray(value)) return value.some((item) => matches(item, want));
+  if (Array.isArray(want)) return want.some((one) => matches(value, one));
+  if (typeof want === 'object' && want !== null) return typeof value === 'object' && value !== null && Object.entries(want).every(([key, w]) => matches((value as Record<string, unknown>)[key], w));
+  return value === want;
+};
+/** `next` as a `session.compact` hook gets it: Claude Code refuses an argument with no messages. */
+const checkedNext = (name: string, next: Fn): Fn => (name !== 'session.compact' ? next : Object.assign((x: any) => (x.messages?.length === 0 ? Promise.reject(new Error('next() passed an argument with an empty messages (a compaction leaves at least one)')) : next(x)), next));
+
+/** The `on` a fake hands `register`. With a matcher the hook runs only for an event the matcher selects (`matches`); any other event passes beneath. */
 export function onInto(hooks: Map<string, Fn>): any {
   return (name: string, a: Fn | Record<string, unknown>, b?: Fn): void => {
-    if (b === undefined) return void hooks.set(name, a as Fn);
-    const matcher = Object.entries(a), beneath = hooks.get(name); // a second matched hook on one event leaves the first in place beneath it
-    const hit = (value: unknown, want: unknown): boolean => (Array.isArray(want) ? want.includes(value) : value === want);
-    hooks.set(name, ($: unknown, e: unknown, next: Fn) => (matcher.every(([key, want]) => hit((e as Record<string, unknown>)[key], want)) ? b($, e, next) : beneath !== undefined ? beneath($, e, next) : next(e)));
+    const hook = (typeof a === 'function' ? a : b) as Fn, beneath = hooks.get(name); // a second matched hook on one event leaves the first in place beneath it
+    const run = ($: unknown, e: unknown, next: Fn) => hook($, e, checkedNext(name, next));
+    if (typeof a === 'function') return void hooks.set(name, name === 'session.compact' ? run : a);
+    hooks.set(name, ($: unknown, e: unknown, next: Fn) => (matches(e, a) ? run($, e, next) : beneath !== undefined ? beneath($, e, next) : next(e)));
   };
 }
 
@@ -92,6 +106,7 @@ export function fakeEngine(script: Script = {}) {
   const screen: ScreenCall[] = [];
   const unscripted: string[] = [];
   const configSets: { key: string; value: unknown }[] = [];
+  const registrations: { name: string; description?: string }[] = [];
   const invalidated: string[] = [];
   const presses = new Map<string, () => void>(); // Each Button a render hook drew, by its key: a test presses it as a click does.
   const compactCalls: unknown[][] = [];
@@ -203,6 +218,8 @@ export function fakeEngine(script: Script = {}) {
     state: {
       get: async (ref: { key: string; id?: string }) => (await script.stateGet?.(ref)) ?? state.get(JSON.stringify(ref)) ?? { value: undefined, version: 0 },
       set: async (ref: unknown, value: unknown, options?: { lasts?: string }) => { // `lasts` as written: a test resumes with only the values kept with the conversation
+        const refused = script.stateSetError?.((ref as { key: string }).key);
+        if (refused !== undefined) throw new Error(refused);
         const version = (state.get(JSON.stringify(ref))?.version ?? 0) + 1;
         state.set(JSON.stringify(ref), { value: JSON.parse(JSON.stringify(value)), version, ...(options?.lasts !== undefined ? { lasts: options.lasts } : {}) });
         return { isSet: true, version };
@@ -221,7 +238,7 @@ export function fakeEngine(script: Script = {}) {
         return script.complete(request, options);
       },
     },
-    tool: { register: (spec: { name: string }) => (hangs('tool.register') ? never : registerFailure() !== undefined ? Promise.reject(new Error(registerFailure())) : Promise.resolve({ tool: `mcp__handoff-compaction__${spec.name}` })) },
+    tool: { register: (spec: { name: string; description?: string }) => (registrations.push(spec), hangs('tool.register') ? never : registerFailure() !== undefined ? Promise.reject(new Error(registerFailure())) : Promise.resolve({ tool: `mcp__handoff-compaction__${spec.name}` })) },
   };
 
   const proxy = (target: Record<string, unknown>, path: string): any =>
@@ -229,6 +246,7 @@ export function fakeEngine(script: Script = {}) {
       get(obj, prop) {
         if (typeof prop === 'symbol' || prop === 'then') return (obj as any)[prop];
         const at = path ? `${path}.${prop}` : prop;
+        if (script.lacks?.includes(at)) return undefined;
         const value = (obj as any)[prop];
         if (value === undefined && !(prop in obj)) return (...args: unknown[]) => { unscripted.push(at); throw new Error(`unscripted $ call ${at}`); };
         return value !== null && typeof value === 'object' ? proxy(value, at) : value;
@@ -264,7 +282,7 @@ export function fakeEngine(script: Script = {}) {
   }
 
   return {
-    $, home, vars, screen, configSets, unscripted, invalidated, presses, compactCalls, appends, forkCalls, completeCalls, submitCalls, yielded, fetches, hooks, dispatch,
+    $, home, vars, screen, registrations, configSets, unscripted, invalidated, presses, compactCalls, appends, forkCalls, completeCalls, submitCalls, yielded, fetches, hooks, dispatch,
     advance: (ms: number) => void (now += ms),
     texts: () => screen.map((c) => c.text),
     cleanup: () => rmSync(home, { recursive: true, force: true }),

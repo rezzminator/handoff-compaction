@@ -1,5 +1,5 @@
 import { tokensOf, type WakeMessage } from './kept';
-import { k } from './nudge';
+import { compactionRoom, k } from './nudge';
 import { sizeTokens, type PartySizes, type Size } from './options';
 
 /** `$.session.usage({ breakdown: 'summary' })`'s breakdown, the fields the ask point is read from. */
@@ -111,9 +111,15 @@ function usedTokens(breakdown: UsageBreakdown | undefined, keep: (id: string) =>
 /** Every used row but the messages: at a turn's first request, what no compaction removes. */
 const FIXED = (id: string): boolean => id !== 'messages';
 
+/** The tokens of what no compaction removes, by the breakdown's rows; undefined with no such row. */
+export const fixedTokens = (breakdown: UsageBreakdown | undefined): number | undefined => usedTokens(breakdown, FIXED);
+
 /** A wake's characters, counted as `apiChars` counts a live window: text, tool inputs as JSON, tool results' text. */
 const wakeChars = (messages: readonly WakeMessage[]): number =>
   messages.reduce((n, m) => n + m.text.length + m.toolUses.reduce((u, use) => u + (use.input === undefined ? 0 : JSON.stringify(use.input).length) + (use.text?.length ?? 0), 0) + (m.toolResults ?? []).reduce((r, result) => r + (result.text?.length ?? 0), 0), 0);
+
+/** Whether a compaction ask stands at a turn's start (`afterEstimate`'s `turnStart`): any but an automatic one, or one before a call's reply is delivered. */
+export const atTurnStart = (trigger: string | undefined, reply: unknown): boolean => (trigger ?? 'auto') !== 'auto' || reply !== undefined;
 
 /**
  * A wake's first reading, estimated at its install with no request: what the compaction leaves in place plus the
@@ -133,10 +139,13 @@ export function afterEstimate(given: { party: 'main' | 'subagent'; turnStart: bo
 }
 
 /**
- * The `CLAUDE_CODE_AUTO_COMPACT_WINDOW` the README asks for: Claude Code then asks about every request from about 63k, early
+ * The `CLAUDE_CODE_AUTO_COMPACT_WINDOW` the reference offers as an option: Claude Code then asks about every request from about 63k, early
  * enough for a stored frontier to install (CLAUDE.md, Spine). A recommendation named to the owner, never a measured size.
  */
 export const RECOMMENDED_COMPACT_WINDOW = 100_000;
+
+/** What a user does about a fixed context that is too large. */
+const LOAD_FEWER = 'Load fewer tools, skills and MCP servers (a gateway without tool search is sent every tool whole).';
 
 export type StartWarning = { key: string; line: string; row: Record<string, unknown> };
 
@@ -144,7 +153,7 @@ export type StartWarning = { key: string; line: string; row: Record<string, unkn
  * What session.start names once, from Claude Code's own numbers: a compaction window (`rawMaxTokens`) past
  * RECOMMENDED_COMPACT_WINDOW, which holds every frontier back to Claude Code's late ask, a party whose ceiling is below
  * its ask point, and main's fixed context at or above where main with no frontier is compacted (the higher of its ceiling
- * and its ask point), as every wake then starts past that point. Nothing it cannot read is named.
+ * and its ask point), as every wake then starts past that point and main is held from there (nudge.ts `compactionPoint`). Nothing it cannot read is named.
  */
 export function startWarnings(breakdown: UsageBreakdown | undefined, apiAsk: AskPoint | undefined, main: Marks | undefined, subagent: Marks): StartWarning[] {
   const out: StartWarning[] = [];
@@ -153,7 +162,7 @@ export function startWarnings(breakdown: UsageBreakdown | undefined, apiAsk: Ask
     const source = breakdown?.autocompactSource ?? 'unknown';
     out.push({
       key: 'compact-window',
-      line: `handoff-compaction: Claude Code compacts against a ${k(raw)} window (${source}) and asks to compact from about ${k(apiAsk.tokens)}, so a frontier installs no earlier. Set CLAUDE_CODE_AUTO_COMPACT_WINDOW to ${RECOMMENDED_COMPACT_WINDOW} in your settings env.`,
+      line: `handoff-compaction: Claude Code compacts against a ${k(raw)} window (${source}) and asks to compact from about ${k(apiAsk.tokens)}, so a sub-agent's frontier installs no earlier. To have sub-agents compact sooner, set CLAUDE_CODE_AUTO_COMPACT_WINDOW to ${RECOMMENDED_COMPACT_WINDOW} in your settings env.`,
       row: { event: 'compact-window', key: 'compact-window', rawMaxTokens: raw, autocompactSource: source, askPoint: apiAsk.tokens },
     });
   }
@@ -166,12 +175,49 @@ export function startWarnings(breakdown: UsageBreakdown | undefined, apiAsk: Ask
     });
   }
   const fixed = usedTokens(breakdown, FIXED), point = main === undefined ? undefined : Math.max(main.ceiling, main.askPoint);
-  if (fixed !== undefined && point !== undefined && fixed >= point) {
+  if (main !== undefined && fixed !== undefined && point !== undefined && fixed >= point) {
     out.push({
       key: 'floor-above-compact',
-      line: `handoff-compaction: main's fixed context is ${k(fixed)} (its system prompt, tools, memory files and listings), at or above ${k(point)}, where main is compacted with no frontier: no compaction goes below it, so main is compacted again and again. Load fewer tools, skills and MCP servers (a gateway without tool search is sent every tool whole), or raise main's ceiling.`,
+      line: `handoff-compaction: main's fixed context is ${k(fixed)} (its system prompt, tools, memory files and listings), at or above ${k(point)}, where main with no frontier is compacted: no compaction goes below it, so after each compaction main is held until it has grown ${k(compactionRoom(main))} past the size it woke at. ${LOAD_FEWER}`,
       row: { event: 'floor-above-compact', key: 'floor-above-compact', fixed, compactPoint: point },
     });
   }
   return out;
+}
+
+/** What a fixed breakdown row (`ContextCategoryId`) is to the user; an id not here is named as it is. */
+const ROW_NAMES: Readonly<Record<string, string>> = { system_prompt: 'its system prompt', system_tools: "Claude Code's own tools", mcp_tools: 'its MCP tools', mcp_instructions: "its MCP servers' instructions", custom_agents: 'its agent types', memory_files: 'its memory files', skills: 'its skill listing' };
+
+/**
+ * What the user is told when main is held past its ceiling (decide.ts `floor`), once after each compaction: until when
+ * (`point`, or its `window` when that comes first), the size its last compaction left (`woke`) or it began at, and the
+ * largest part of its fixed context, as Claude Code's breakdown measures it.
+ */
+export function floorHeld({ size, woke, ceiling, point, window, breakdown }: { size: number; woke: boolean; ceiling: number; point: number; window?: number; breakdown?: UsageBreakdown }): StartWarning {
+  const fixed = usedTokens(breakdown, FIXED), rows = (breakdown?.categories ?? []).filter((row) => row.kind === 'used' && FIXED(row.id ?? ''));
+  const largest = rows.reduce<(typeof rows)[number] | undefined>((most, row) => ((row.tokens ?? 0) > (most?.tokens ?? 0) ? row : most), undefined);
+  const until = window !== undefined && point >= window ? `a request no longer fits its ${k(window)} window` : `it reaches ${k(point)}`;
+  const cause = fixed === undefined || largest === undefined ? 'What no compaction removes (its system prompt, tools, memory files and listings), or what its wake carries, is that large.'
+    : `Its fixed context, which no compaction removes, is ${k(fixed)}, most of it ${ROW_NAMES[largest.id ?? ''] ?? largest.id} (${k(largest.tokens ?? 0)}).`;
+  return {
+    key: 'floor-held',
+    line: `handoff-compaction: main is held past its ceiling ${k(ceiling)} until ${until}: it was ${k(size)} ${woke ? 'after its last compaction' : 'at its start'}, and compacted now it would wake there again. ${cause} ${LOAD_FEWER}`,
+    row: { event: 'floor-held', party: 'main', size, ceiling, point, fixed: fixed ?? null, largest: largest?.id ?? null },
+  };
+}
+
+/** The most of the context it replaces a mechanical wake may be estimated at with what stays beside it (`fixed`); a design budget. */
+const CLEARLY_BELOW = 0.9;
+/** A wake adding under this share of what it replaces, and not taking it past that context, stays whole: leaving parts out of it buys nothing. */
+const SMALL_ENOUGH = 0.1;
+/** Unmeasured, a wake's characters are counted this densely: notifications, JSON and code run near 2.5 a token, and counting them at more let a wake outgrow the context it replaced. */
+export const DENSE_RATIO = 2.5;
+/** `build(0)`, else its first of `trims` smaller builds estimated clearly below the context it replaces (`tokens`), at `ratio`, else the smallest; `tokens` unknown leaves nothing out. */
+export function trimmedBelow<W extends { messages: readonly WakeMessage[] }>(build: (trim: number) => W, trims: number, { tokens, fixed = 0, ratio = DENSE_RATIO }: { tokens?: number | undefined; fixed?: number | undefined; ratio?: number | undefined }): W {
+  const small = (tokens ?? Number.POSITIVE_INFINITY) * SMALL_ENOUGH;
+  const limit = tokens === undefined ? Number.POSITIVE_INFINITY : Math.max(tokens * CLEARLY_BELOW - fixed, Math.min(small, tokens - fixed));
+  const over = (built: W): boolean => tokensOf(wakeChars(built.messages), ratio) > limit, whole = build(0);
+  let built = whole;
+  for (let trim = 1; trim <= trims && over(built); trim += 1) built = build(trim);
+  return over(built) && tokensOf(wakeChars(whole.messages), ratio) <= small ? whole : built; // a small wake no trim fits under the old size loses parts for nothing
 }

@@ -102,7 +102,7 @@ export type SchemaNode = { description?: string; properties?: Readonly<Record<st
 /** One line per described field of `schema`, `- \`name\`: description`, nested fields indented under theirs: the tool's own words, never retyped. */
 export function forkFields(schema: SchemaNode = FORWARD_INPUT_SCHEMA as SchemaNode, depth = 0): string[] {
   const properties = schema.properties ?? schema.items?.properties ?? {};
-  return Object.entries(properties).filter(([name]) => depth > 0 || (name !== 'reply' && name !== 'rewrite')).flatMap(([name, node]) => [...(node.description === undefined ? [] : [`${'  '.repeat(depth)}- \`${name}\`: ${node.description}`]), ...forkFields(node, depth + 1)]);
+  return Object.entries(properties).filter(([name]) => depth > 0 || (name !== 'reply' && name !== 'rewrite' && name !== 'now')).flatMap(([name, node]) => [...(node.description === undefined ? [] : [`${'  '.repeat(depth)}- \`${name}\`: ${node.description}`]), ...forkFields(node, depth + 1)]);
 }
 
 /** The frontier as stored, every text and list under its name, items numbered as a wake shows them. */

@@ -90,6 +90,31 @@ describe('a decision log that cannot be written, through the adapter', () => {
     expect(lost(f.texts())).toEqual([]);
   });
 
+  it.each([
+    ['an aborted run is one info row each, nothing shown: a later start cleans up', '$.process.run(/bin/sh) aborted', 0, ['hook-aborted', 'hook-aborted']],
+    ['a timed-out run warns', '$.process.run(/bin/sh) aborted: still running after 15000ms', 2, ['decision-retention-failed', 'state-retention-failed']],
+    ['any other failure warns', 'spawn denied', 2, ['decision-retention-failed', 'state-retention-failed']],
+  ])('the cleanup of old logs and session folders: %s', async (_name, cause, warns, events) => {
+    const ok = { exitCode: 0, stdout: '', stderr: '' };
+    const written: string[] = [];
+    const f = fakeEngine({
+      env: { CLAUDE_CODE_AUTO_COMPACT_WINDOW: '100000', PLUGIN_LOG_DIR: '/logs', HOME: '/home/u' },
+      run: (argv, init) => {
+        if (argv[3] === 'decision-retention' || argv[3] === 'state-retention') return Promise.reject(new Error(`handoff-compaction: ${cause}`));
+        if (argv[3] === 'decision-log') written.push(...(init?.stdin ?? '').split('\n').filter(Boolean));
+        return argv[3] === 'plugin-log' || argv[3] === 'decision-log' ? ok : undefined;
+      },
+    });
+    fakes.push(f);
+    await f.dispatch('session.start', { reason: 'startup' }, async () => ({}));
+    await f.dispatch('session.compact', { trigger: 'manual', messages: [{ role: 'user', text: 'go', toolUses: [], handle: 'm0' }] }, async () => ({ messages: [] }));
+    await f.dispatch('session.end', { reason: 'other' }, async () => ({}));
+    const rows = written.map((line) => JSON.parse(line) as { event: string; where?: string }).filter((row) => row.where === 'retainLogs');
+    expect(rows.map((row) => row.event)).toEqual(events);
+    expect(written.filter((line) => line.includes('"event":"said"') && line.includes('cleaning up ')).length).toBe(warns);
+    expect(f.texts()).toEqual([]);
+  });
+
   it('tells the user once when the same failure carries a varying number', async () => {
     let size = 4_194_304;
     const cc = engine(() => `EFBIG: ${size++} bytes, over the 4 MiB limit`);
@@ -209,6 +234,41 @@ describe('a plugin log whose write never returns, through the adapter', () => {
   });
 });
 
+describe('a log writer that never returns holds rows, never work', () => {
+  it.each(['plugin-log', 'decision-log'])('%s: one write is out however many hooks run, no hook waits on it, and the rows wait under the 2,000-row hold', async (log) => {
+    const stuck: { release?: () => void } = {}, written: string[] = [], ok = { exitCode: 0, stdout: '', stderr: '' };
+    let hung = false, out = 0;
+    const f = fakeEngine({
+      env: { CLAUDE_CODE_AUTO_COMPACT_WINDOW: '100000' },
+      run: (argv, init) => {
+        if (argv[3] !== 'plugin-log' && argv[3] !== 'decision-log') return undefined;
+        const rows = argv[3] === 'plugin-log' ? argv.slice(10).filter((_, i) => i % 2 === 1) : (init?.stdin ?? '').split('\n').filter(Boolean);
+        if (argv[3] !== log) return ok;
+        out++;
+        const done = () => (out--, written.push(...rows), ok);
+        return hung ? (new Promise((resolve) => { stuck.release = () => resolve(done()); }) as unknown as Promise<never>) : done();
+      },
+    });
+    fakes.push(f);
+    const ask = () => f.dispatch('session.compact', { trigger: 'manual', messages: [{ role: 'user', text: 'go', toolUses: [], handle: 'm0' }] }, async () => ({ messages: [] }));
+    await f.dispatch('session.start', { reason: 'startup' }, async () => ({}));
+    await until(() => out === 0);
+    hung = true;
+    const most: number[] = [];
+    for (let i = 0; i < 2_100; i++) { await ask(); most.push(out); } // each returns though the write never does
+    expect(Math.max(...most)).toBe(1);
+    hung = false;
+    written.length = 0;
+    stuck.release!();
+    await f.dispatch('session.end', { reason: 'other' }, async () => ({}));
+    const events = written.map((line) => JSON.parse(line));
+    if (log === 'plugin-log') expect(events.filter((r) => r.event === 'plugin-log-rows-dropped').length).toBe(1);
+    else expect(lost(f.texts())).toHaveLength(1);
+    expect(events.length).toBeLessThanOrEqual(2_000 + 2 * 64);
+    expect(events.length).toBeGreaterThanOrEqual(2_000);
+  });
+});
+
 describe('only errors reach the screen', () => {
   const A1 = 'a1b2c3d4e5';
   const ok = { exitCode: 0, stdout: '', stderr: '' };
@@ -253,7 +313,7 @@ describe('only errors reach the screen', () => {
     await step(650_000); // main past its 600k ceiling, no frontier: a mechanical wake, whose landed line is info
     await f.dispatch('session.compact', { trigger: 'auto', messages: [{ role: 'user', text: 'go', toolUses: [], handle: 'm0' }] }, async () => ({ messages: [] }));
     await step(40_000);
-    await step(40_000); await step(100_000); // the floor after the wake, then main's finish point: the call below compacts
+    await step(40_000); await step(130_000); // the floor after the wake, then main's finish point: the call below compacts
     await f.dispatch('tool.call', { tool: 'mcp__handoff-compaction__handoff_compaction', tool_use_id: 'tu-h', objective: 'o', next: 'n', done: { add: ['d'] } }, async () => ({ result: 'not ours' }));
     await f.dispatch('session.compact', { trigger: 'manual', messages: [{ role: 'user', text: 'go', toolUses: [], handle: 'm1' }] }, async () => ({ messages: [] }));
     const texts = f.texts();

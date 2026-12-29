@@ -6,7 +6,12 @@ import { dirname, join } from 'node:path';
 import { renameArgv } from '../plugins/handoff-compaction/src/rename.ts';
 
 const put = (path: string, text: string): void => { mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, text); };
-const run = (argv: string[]) => spawnSync(argv[0]!, argv.slice(1), { cwd: '/', encoding: 'utf8' });
+// Root passes every mode bit, so as root the child starts without that: what a test chmods away stays away.
+const UNPRIVILEGED = process.getuid?.() === 0 ? ['setpriv', '--bounding-set', '-dac_override,-dac_read_search'] : [];
+const run = (argv: string[]) => {
+  const [command, ...args] = [...UNPRIVILEGED, ...argv];
+  return spawnSync(command!, args, { cwd: '/', encoding: 'utf8' });
+};
 
 describe('the rename from forward-compaction moves its folders into this plugin\'s at session start', () => {
   it('names the state folder, and the plugin log folder only when PLUGIN_LOG_DIR puts it outside', () => {

@@ -2,6 +2,43 @@
 
 Every release of handoff-compaction, named sub-agent-compact before 1.0.0. Versions follow [semantic versioning](https://semver.org); each release is the `main` commit tagged `handoff-compaction--v<version>` (`forward-compaction--v<version>` through 2.14.0, `sub-agent-compact--v<version>` before 1.0.0), with a GitHub release carrying the section below.
 
+## [6.0.0] — 2026-12-29
+
+### Added
+
+- `handoff_compaction` takes `now: true`, for when you ask to compact right away: the call compacts at any size.
+- On a Claude Code older than 2.1.333 the chat's start says so in one line and names the fix, `claude update`.
+- The README has a section for agents, and `llms.txt` points at it: the command, the minimum version, what the plugin runs, writes and sends, how to check it and how to remove it.
+- **A `handoff_compaction` call's card is easier to read.** `places` folds like the lists do, one place a row with its location in its own column. `storage` and `skills` have rows of their own, absent when there is nothing to say; the `skills` row is drawn only on a call that compacts, a dropped skill red and reading `dropped`, a kept one green and `kept`, and storage opens to each file's description. The `with` row is gone: files to load, the reply, the model and the cache length each have a labelled row. In the `size` row labels and units are dim, and the context is coloured by how full it is against the most it may reach.
+
+### Changed
+
+- One command installs the plugin: `claude plugin install handoff-compaction --marketplace rezzminator/professor`. This repository's own marketplace is now named `handoff-compaction` (was `professor`), so it no longer blocks the `professor` one, or the other way round. An install made from this repository's address keeps updating. A machine that added this repository as `professor` earlier is still refused when it adds the family: `claude plugin marketplace remove professor` clears it, removing those plugins and their saved options, then install again.
+- `CLAUDE_CODE_AUTO_COMPACT_WINDOW` is described as what it is: optional, it only lets sub-agents compact sooner.
+- **A main chat held past its ceiling says why, once after each compaction.** The line names the size it woke at, until when it is held and the largest part of its fixed context (`floor-held` in `warnings.jsonl`, and on screen). A main chat's last notice before the plugin compacts, and the wake's own lines, name the point it is compacted at, which can now lie past its ceiling.
+
+### Fixed
+
+- **A turn you stopped, or a plugin reload, no longer ends in a mechanical compaction.** An automatic ask held just before was read as "the request is too long" by the next one.
+- **A wake no longer grows the context it replaces.** With no measured characters per token every section keeps its cap, and a mechanical wake that would land barely below or above what it replaces leaves out notifications, re-read files, commands and kept messages, each named; a small one that stays under it is left whole, and standing orders, your messages and the frontier are never cut.
+- **After a mechanical wake, or one that grew the context, a call compacts from the usual size again** instead of from a size inflated by it; a chat already stuck comes right after the update when its last wake's card is still there, else at its next wake.
+- **A call that compacts nothing says from what size a call compacts and where your context is.**
+
+
+- **A compaction of a long chat installs at once.** Reading main's transcript for the replies took minutes past 100 MB, as each 3 MB page was read again from the top. Each page now starts where the last one ended, only the rows the lookup uses reach the plugin, and `debug.jsonl` has a `reply-lookup` row with its time, bytes and rows.
+- **A message you pulled back into the prompt bar is left out of the wake.** The queue rows that say so were never read.
+- **A wake no longer says `(none running)` over background commands that are running.** A command started after the last Stop event is listed by its task id and command, also one Claude Code moved to the background by its timeout, which was not even counted; one reported ended by its notification or a TaskStop is left out, and where the plugin cannot know, the wake says unknown, also after a plugin reload that follows a failed save of that record (unless the disk refuses the note of that failure too).
+- **A main chat whose fixed context sits at or near its ceiling is no longer compacted again at every ask.** With many tools sent whole or large memory files, each compaction woke the chat at its ceiling again and the next ask compacted it once more, without end (#43). With no handoff stored it is now compacted at its ceiling or its nudge room past the size its last compaction left, whichever is higher (the room: 15% of its window, never more than a quarter of the ceiling; a `HANDOFF_COMPACTION_MAIN_NUDGE_ROOM` you set counts whole); between the two its asks are held, and a request that no longer fits is compacted at once, as before. A chat resumed large with its plugin state lost counts its first reading as that size, so its first compaction comes one room later. The same holds where Claude Code's own summary runs at the ceiling instead (under `HANDOFF_COMPACTION_CEILING_NATIVE`, or for an ignored model).
+- **On a Claude Code without `$.fs.rename` and `$.fs.remove` every handoff and state save reaches the disk.** Each save went through a temporary file renamed over the old one; with neither call there, every save failed and was held in memory only, one error row a write (#44). The files are then written in place, each JSON and JSON Lines file (recorded facts, history) with a whole copy beside it that is read back when a write was cut short (text files have none), and one warning at the start names the missing calls and asks for an update.
+- **The cleanup of old logs cut because the chat ended or reloaded, or a message arrived, no longer logs a warning.** It is an info `hook-aborted` row and a later start cleans up.
+- **A save cut because you pressed Escape or sent a message no longer shows an error.** The save after a hook (`writing facts/0002.jsonl failed: … aborted`) is now logged quietly as `hook-aborted`, as the frontier's own save already was, and is written again at the next hook.
+- **A redraw Claude Code cuts short no longer prints `ui.render call rejected: its hook threw HookAborted`.** It ends quietly, with an info `hook-aborted` row in the log.
+- **A folded line of a `handoff_compaction` call's card stays on one screen row on a narrow screen**, its end cut; a click still opens it.
+- A call with `rewrite: true` replaces the frontier and compacts at once, at any frontier or context size.
+- Every hook settles when Claude Code ends it, so a loaded machine no longer costs a chat its compaction.
+- A `/compact` over an empty conversation makes no error line.
+- A log writer no longer waits on a lock it already holds, which could hold every other log writer for up to 10 s.
+
 ## [5.0.0] — 2026-12-24
 
 ### Changed

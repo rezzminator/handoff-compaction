@@ -10,8 +10,8 @@
 import { emptyHeld, listApply, LISTS, TEXTS, titleOf, type Held, type Item, type Left, type List, type ListName, type StorageEntry, type TextName } from './lists';
 import { switchRead } from './model-switch';
 
-/** The file calls the adapter hands in: `$.fs.read`, `$.fs.write` (which creates directories), `$.fs.exists`, `$.fs.rename` (one step, over a file at its target), `$.fs.remove` and `mtime`, `$.fs.stat`'s `mtimeMs` (rejecting for a missing path). The API has no append: a file that grows is written whole. */
-export type Fs = { read: (path: string) => Promise<string>; write: (path: string, text: string) => Promise<void>; exists: (path: string) => Promise<boolean>; rename: (from: string, to: string) => Promise<void>; remove: (path: string) => Promise<void>; mtime: (path: string) => Promise<number> };
+/** The file calls the adapter hands in: `$.fs.read`, `$.fs.write` (which creates directories), `$.fs.exists`, `$.fs.rename` (one step, over a file at its target), `$.fs.remove` and `mtime`, `$.fs.stat`'s `mtimeMs` (rejecting for a missing path). `rename` and `remove` are absent on a Claude Code whose API lacks them (lacked-calls.ts). The API has no append: a file that grows is written whole. */
+export type Fs = { read: (path: string) => Promise<string>; write: (path: string, text: string) => Promise<void>; exists: (path: string) => Promise<boolean>; rename?: (from: string, to: string) => Promise<void>; remove?: (path: string) => Promise<void>; mtime: (path: string) => Promise<number> };
 
 let temps = 0;
 /** How often a whole-file write is tried while Claude Code refuses it with `EBUSY`. */
@@ -23,21 +23,61 @@ const busy = (error: unknown): boolean => (error as { code?: unknown } | null)?.
  * A whole-file write: the text goes to a temporary file beside `path`, renamed over it once written, so a reader never finds
  * `path` part written and a write cut short never replaces it. A write or rename refused with `EBUSY` is tried again under a
  * new temporary name, `BUSY_TRIES` times in all. A failed try's temporary file is removed when it can be; the last try's own
- * error is the one thrown.
+ * error is the one thrown. Without `$.fs.rename` the text goes straight to `path` (`writeInPlace`).
  */
 export async function writeWhole(fs: Fs, path: string, text: string): Promise<void> {
   for (let left = BUSY_TRIES; ; left -= 1) {
-    const temp = `${path}.tmp-${Date.now().toString(36)}-${(temps += 1)}`;
+    const temp = fs.rename === undefined ? path : `${path}.tmp-${Date.now().toString(36)}-${(temps += 1)}`;
     try {
-      await fs.write(temp, text);
-      await fs.rename(temp, path);
+      if (fs.rename === undefined) await writeInPlace(fs, path, text);
+      else (await fs.write(temp, text), await fs.rename(temp, path));
       return;
     } catch (error) {
-      await fs.remove(temp).catch(() => undefined); // best effort: the write's failure is what the caller says, and a temporary file is never read
+      if (temp !== path) await tryRemove(fs, temp); // best effort: the write's failure is what the caller says, and a temporary file is never read
       if (left <= 1 || !busy(error)) throw error;
     }
   }
 }
+
+/** What the name of the whole copy beside a JSON or JSON Lines file written in place ends in (`writeInPlace`). */
+export const WHOLE_COPY = '.whole';
+
+/** The paths whose last write in place did not land, so their copy is the one whole text there is. */
+const torn = new Set<string>();
+
+/**
+ * A write with no `$.fs.rename`. A JSON or JSON Lines file is written whole to its `WHOLE_COPY` first, then to `path`, so a
+ * write cut short tears one of the two, never both; where `path` is the torn one already, it is written first and its copy
+ * stays. A load reads the copy for a torn file (`PartyFiles.load`, `readLines`).
+ * shortcut: a text file (a stored value, a skill, a replaced frontier) has no copy, as the model reads it by its own path.
+ */
+async function writeInPlace(fs: Fs, path: string, text: string): Promise<void> {
+  if (!path.endsWith('.json') && !path.endsWith('.jsonl')) return fs.write(path, text);
+  const copy = (): Promise<void> => fs.write(`${path}${WHOLE_COPY}`, text), pathFirst = torn.has(path);
+  if (!pathFirst) await copy();
+  await fs.write(path, text).catch((error: unknown) => { torn.add(path); throw error; });
+  torn.delete(path);
+  if (pathFirst) await copy();
+}
+
+/**
+ * A JSON Lines file's text. With no `$.fs.rename`, a file that is missing or holds only the first part of its whole copy was
+ * cut short: the copy is read and put back (`cut`). Rejects as `fs.read` does when neither is there.
+ */
+export async function readLines(fs: Fs, path: string): Promise<{ text: string; cut: boolean }> {
+  if (fs.rename !== undefined) return { text: await fs.read(path), cut: false };
+  const own = await fs.read(path).then((text) => ({ text }), (error: unknown) => { if (absent(error)) return { error }; throw error; });
+  const copy = await fs.read(`${path}${WHOLE_COPY}`).catch(() => undefined);
+  if (copy !== undefined && (!('text' in own) || (copy.length > own.text.length && copy.startsWith(own.text)))) {
+    await fs.write(path, copy).catch(() => { torn.add(path); }); // one refused is written with the next save
+    return { text: copy, cut: true };
+  }
+  if ('text' in own) return { text: own.text, cut: false };
+  throw own.error;
+}
+
+/** A removal nothing depends on: one that fails, throws or is not there to call leaves the path. */
+const tryRemove = async (fs: Fs, path: string): Promise<void> => { try { await fs.remove?.(path); } catch { /* what stays is never read */ } };
 
 /** Where every session's folder lives, under the home directory. */
 export const STATE_DIR = '.local/state/handoff-compaction';
@@ -64,6 +104,8 @@ const hasHistory = (key: FileKey): key is ListName | TextName => (LISTS as reado
 export const STORAGE_DIR = 'storage';
 /** What a file that could not be read at load means for the party, as the line naming it ends. */
 export const UNREAD_MEANS = 'it is shown empty and left as it is until a call changes it';
+/** What a torn file read from its whole copy means, as the line naming it ends. */
+export const COPY_MEANS = 'a write to it was cut short, so the whole copy beside it was read in its place';
 /** One history file per list and text, one JSON line appended per value that left. */
 export const historyFile = (key: ListName | TextName): string => `history/${key}.jsonl`;
 
@@ -121,8 +163,8 @@ function rawMax(raw: string | undefined): number {
 const asText = (v: unknown): string | undefined => (typeof v === 'object' && v !== null && typeof (v as Record<string, unknown>).text === 'string' ? ((v as Record<string, unknown>).text as string) : undefined);
 const asStorage = (v: unknown): StorageEntry[] | undefined => (Array.isArray(v) && v.every((e) => typeof e === 'object' && e !== null && typeof e.name === 'string' && typeof e.description === 'string') ? v.map(({ name, description }) => ({ name, description })) : undefined);
 
-/** A problem a file call met: the file, relative to the party's folder, and the error. */
-export type FileProblem = { file: string; error: string };
+/** A problem a file call met: the file, relative to the party's folder, and the error; `copy`, a load read its whole copy instead, so nothing is lost. */
+export type FileProblem = { file: string; error: string; copy?: true };
 
 type StorageOp = { kind: 'save'; name: string; text: string } | { kind: 'write'; name: string; text: string };
 
@@ -169,13 +211,19 @@ export class PartyFiles {
       this.unreadFiles.set(into, new Set([...(this.unreadFiles.get(into) ?? []), file]));
     };
     const readJson = async (file: string, keys: readonly FileKey[], into?: string): Promise<{ value?: unknown; missing?: true; raw?: string }> => {
-      const raw = await fs.read(`${this.root}/${file}`).catch((error: unknown) => ({ error }));
-      if (typeof raw !== 'string') return absent(raw.error) ? { missing: true } : (unread(keys, file, message(raw.error), into), {});
-      try {
-        return { value: JSON.parse(raw), raw };
-      } catch (error) {
-        return (unread(keys, file, message(error), into), { raw });
-      }
+      const path = `${this.root}/${file}`, raw = await fs.read(path).catch((error: unknown) => ({ error }));
+      if (typeof raw !== 'string' && !absent(raw.error)) return (unread(keys, file, message(raw.error), into), {});
+      let reason = 'it is missing';
+      if (typeof raw === 'string') try { return { value: JSON.parse(raw), raw }; } catch (error) { reason = message(error); }
+      const beside = await fs.read(`${path}${WHOLE_COPY}`).catch(() => undefined);
+      const copy = beside === undefined ? undefined : await Promise.resolve().then(() => ({ value: JSON.parse(beside) as unknown, raw: beside })).catch(() => undefined);
+      if (typeof raw === 'string' && copy === undefined) return (unread(keys, file, reason, into), { raw });
+      if (beside === undefined) return { missing: true };
+      // A copy cut short with no file beside it is a first save that never landed: said, never read as a party with nothing.
+      if (copy === undefined) return (unread(keys, file, 'it is missing and the whole copy beside it was cut short', into), {});
+      problems.push({ file, error: reason, copy: true });
+      await fs.write(path, copy.raw).then(() => { torn.delete(path); }, () => { torn.add(path); }); // put back before the next save writes over the copy; one refused is written with that save
+      return copy;
     };
     const mtime = (file: string): Promise<number | undefined> => fs.mtime(`${this.root}/${file}`).catch((error: unknown) => (absent(error) ? undefined : Promise.reject(error)));
     /**
@@ -350,11 +398,13 @@ export class PartyFiles {
     }
     for (const [file, lines] of only === undefined ? [...this.history] : []) {
       try {
-        const old = await fs.read(`${this.root}/${file}`).catch((error: unknown) => {
-          if (absent(error)) return '';
+        const { text: old, cut } = await readLines(fs, `${this.root}/${file}`).catch((error: unknown) => {
+          if (absent(error)) return { text: '', cut: false };
           throw error;
         });
-        await writeWhole(fs, `${this.root}/${file}`, `${old}${old === '' || old.endsWith('\n') ? '' : '\n'}${lines.join('\n')}\n`);
+        const added = `${lines.join('\n')}\n`;
+        // A write cut short may have left these lines in the copy already.
+        if (!(cut && old.endsWith(added))) await writeWhole(fs, `${this.root}/${file}`, `${old}${old === '' || old.endsWith('\n') ? '' : '\n'}${added}`);
         this.history.delete(file);
       } catch (error) {
         problems.push({ file, error: message(error) });
@@ -374,15 +424,15 @@ export class PartyFiles {
           await writeWhole(fs, `${this.root}/${file}`, `${JSON.stringify(value, null, 2)}\n`).catch((error: unknown) => { for (const key of keys) this.dirty.add(key); throw error; });
           for (const key of keys) this.unreadable.delete(key);
         }
-        const moving = [...(this.oldFiles.get(file) ?? [])];
+        const rename = fs.rename, moving = rename === undefined ? [] : [...(this.oldFiles.get(file) ?? [])]; // with no rename they stay where they are, older than the new file, which then wins every load
         for (const old of moving) { // one that failed stays listed, moved at the next flush; a copy moved there earlier keeps a free name, the newest the plain one
           const [from, to] = [`${this.root}/${old}`, `${this.root}/${LEGACY_DIR}/${old}`];
-          if ((await fs.exists(from)) && (await fs.exists(to))) await fs.rename(to, await freeName(fs, `${this.root}/${LEGACY_DIR}`, old));
-          await fs.rename(from, to).catch((error: unknown) => { if (!absent(error)) throw Object.assign(new Error(`moving ${old}: ${message(error)}`), { file: old }); });
+          if ((await fs.exists(from)) && (await fs.exists(to))) await rename!(to, await freeName(fs, `${this.root}/${LEGACY_DIR}`, old));
+          await rename!(from, to).catch((error: unknown) => { if (!absent(error)) throw Object.assign(new Error(`moving ${old}: ${message(error)}`), { file: old }); });
           this.oldFiles.set(file, this.oldFiles.get(file)!.filter((o) => o !== old));
         }
         if (moving.length > 0) this.oldFiles.delete(file);
-        if (moving.some((old) => old.startsWith('data/'))) await fs.remove(`${this.root}/data`).catch(() => undefined); // the old layout's folder once empty; one still holding a file stays
+        if (moving.some((old) => old.startsWith('data/'))) await tryRemove(fs, `${this.root}/data`); // the old layout's folder once empty; one still holding a file stays
       } catch (error) {
         problems.push({ file: (error as { file?: string }).file ?? file, error: message(error) });
       }

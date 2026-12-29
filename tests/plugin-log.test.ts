@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { afterEach, describe, expect, it } from 'vitest';
-import { APPEND_BATCH_ROWS, appendArgv, LEVEL_STALL_MS, levelFlushDue, levelRow, LevelStall, levelStalled, PLUGIN_LOG_CAP_BYTES, PLUGIN_LOG_HOLD_ROWS, PluginLogQueue, runAborted, type PluginLogIo } from '../plugins/handoff-compaction/src/plugin-log';
+import { appendArgv, LEVEL_STALL_MS, levelRow, LevelStall, levelStalled, PLUGIN_LOG_CAP_BYTES, PLUGIN_LOG_HOLD_ROWS, PluginLogQueue, runAborted, type PluginLogIo } from '../plugins/handoff-compaction/src/plugin-log';
 
 const exec = promisify(execFile);
 const TIMEOUT = '$.process.run failed: $.process.run(/bin/sh) aborted: still running after 15000ms';
@@ -201,7 +201,8 @@ describe('plugin log writer', () => {
     });
     // Each lock round waits for the lock to go, however long its holder takes: the writer's 200 rounds are spent on lost
     // races alone, and the test proves the lock, not the clock.
-    const sleep = await fakeSleep(`while [ -e '${join(dir, '.lock')}' ]; do /bin/sleep 0.05; done`);
+    // Bounded at 1 s a round, so a writer that never gets the lock runs out of rounds and fails instead of running for ever.
+    const sleep = await fakeSleep(`n=0; while [ -e '${join(dir, '.lock')}' ] && [ $n -lt 20 ]; do /bin/sleep 0.05; n=$((n + 1)); done`);
     const results = await Promise.all(writers.map((queue) => queue.flush(nodeIo({ path: sleep.bin }))));
     expect(results).toEqual(writers.map(() => ({ held: 0, lost: 0 })));
     const written = await lines(join(dir, 'info.jsonl'));
@@ -226,6 +227,21 @@ describe('plugin log writer', () => {
     await chmod(join(bin, 'wc'), 0o755);
     const sleep = await fakeSleep(`/bin/rm -f '${lock}'`);
     await writeFile(join(sleep.bin, 'wc'), await readFile(join(bin, 'wc'), 'utf8'));
+    await chmod(join(sleep.bin, 'wc'), 0o755);
+    const out = await nodeIo({ path: sleep.bin }).run(appendArgv(dir, 'p', '1.2.3', { epoch: nowEpoch(), id: 'b1', over: ['info.jsonl'] }, [row('one'), row('two')]), '/');
+    expect([out.exitCode, out.stderr]).toEqual([0, '']);
+    expect(await sleep.slept()).toBe(1);
+    expect(await lines(join(dir, 'info.jsonl'))).toEqual(['zero', 'one', 'two']);
+    expect((await readdir(dir)).sort()).toEqual(['.lock.released', 'info.jsonl']);
+  });
+
+  it('a writer whose lock is taken mid-batch and put back holding its own token goes on at once', async () => {
+    const dir = await fresh();
+    const lock = join(dir, '.lock');
+    await writeFile(join(dir, 'info.jsonl'), row('zero'));
+    // The rotation check's wc is the moment a racing breaker moves this writer's lock aside; its put-back lands during the one wait.
+    const sleep = await fakeSleep(`/bin/cp "\${0%/*}/own" '${lock}'`);
+    await writeFile(join(sleep.bin, 'wc'), `#!/bin/sh\n/bin/cp '${lock}' "\${0%/*}/own"\nprintf '%s %s b9\\n' ${process.pid} ${nowEpoch()} > '${lock}'\nexec /usr/bin/wc "$@"\n`);
     await chmod(join(sleep.bin, 'wc'), 0o755);
     const out = await nodeIo({ path: sleep.bin }).run(appendArgv(dir, 'p', '1.2.3', { epoch: nowEpoch(), id: 'b1', over: ['info.jsonl'] }, [row('one'), row('two')]), '/');
     expect([out.exitCode, out.stderr]).toEqual([0, '']);
@@ -385,18 +401,6 @@ describe('plugin log writer', () => {
       expect(names).toEqual(['info.jsonl', 'info.jsonl.1']);
       expect((await stat(join(dir, 'info.jsonl'))).size).toBe(size + row('one').length);
     }
-  });
-});
-
-describe('a burst of level rows', () => {
-  // A link alone in the chain writes; a burst writes once it holds a batch's worth, so rows arriving faster than the chain drains never wait forever.
-  it.each([
-    ['the only link, one row', 1, 1, true],
-    ['a link with more behind it, one row short of a batch', 5, APPEND_BATCH_ROWS - 1, false],
-    ['a link with more behind it, a batch held', 5, APPEND_BATCH_ROWS, true],
-    ['a link with more behind it, past a batch', 5, APPEND_BATCH_ROWS + 1, true],
-  ])('%s', (_name, links, batched, due) => {
-    expect(levelFlushDue(links, batched)).toBe(due);
   });
 });
 

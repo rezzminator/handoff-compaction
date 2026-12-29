@@ -1,12 +1,14 @@
 // The wake: what a compaction installs. [start…] [facts] [frontier] [tail…] — the facts and the frontier are built here from
 // typed values; a sub-agent's start and the tail are the engine's own messages, chosen in kept.ts and returned untouched.
 // Pure: files, agents and the clock arrive as inputs.
+import { backgroundSection } from './tasks';
 import { NO_FRONTIER_WRITTEN } from './goals-text';
 import { SUBAGENT_SUFFIX } from './base-prompt';
 import { andList, DEFAULT_TOOL, k as kilo } from './nudge';
 import { keptSaid, newestWithinWords } from './ledger';
 import { experimental, EXPERIMENTAL_OPENING } from './frontier';
 import { skillSplit, SKILLS_LISTED_NOTE, SKILLS_MAX_CHARS } from './carry';
+import { DENSE_RATIO, trimmedBelow } from './window';
 import { briefMessages, fitTail, keptTexts, messageTokens, splitAtCall, tokensOf, type BuiltMessage, type Sibling, type WakeMessage } from './kept';
 import { ordersSection } from './orders';
 import { num, unchangedNote, type Item, type StorageEntry } from './lists';
@@ -17,8 +19,7 @@ import { switchWakeLine, type ModelSwitch } from './model-switch';
 import { frontierBlock, WAKE_OPENING } from './wake-row';
 import { ATTENTION_HEAD, attentionBlock, MECHANICAL_REWRITE, replacedWakeLine } from './frontier-rewrite-text';
 
-// Tokens to characters, only ever at the party's measured ratio (`charsPerToken` in window.ts; `tokensOf` in kept.ts the other way): unmeasured, no limit.
-const charsIn = (tokens: number, ratio: number | undefined): number => (ratio === undefined ? Number.POSITIVE_INFINITY : Math.floor(tokens * ratio));
+const charsIn = (tokens: number, ratio: number): number => Math.floor(tokens * ratio), usable = (ratio: number | undefined): ratio is number => ratio !== undefined && Number.isFinite(ratio) && ratio > 0;
 const iso = (at: number): string => new Date(at).toISOString();
 
 /**
@@ -30,7 +31,7 @@ const iso = (at: number): string => new Date(at).toISOString();
  */
 const SHARE = { arrived: 0.25, notices: 0.05, siblings: 0.1, commands: 0.05 } as const;
 /** The plugin version that builds a wake, named in its facts header so a chat on an old build is visible; tests/layout.test.ts pins it to plugin.json. */
-export const PLUGIN_VERSION = '5.0.0';
+export const PLUGIN_VERSION = '6.0.0';
 /** An image the user attached: a built wake message holds only text (`session.compact`'s messages), so each is named, never silently gone. */
 const IMAGE = /\[Image #\d+\]/g;
 const IMAGE_NOTE = '$& (image not carried: the wake cannot hold images)';
@@ -73,8 +74,10 @@ export type WakeFacts = {
   };
   /** A sub-agent's only (ledger.ts `Facts`): `shells` then holds the tasks tied to it, and this many other tasks and crons of the session are counted, never listed. */
   otherTasks?: number;
-  /** Background commands started after `shells` was taken, which it cannot list. */
-  backgroundSince?: number;
+  /** Background commands started after `shells` was taken and not known to have ended (ledger.ts `Facts`). */
+  started?: readonly { id?: string; type: string; command: string }[];
+  /** Commands started before this plugin loaded may be missing. */
+  tasksUnread?: true;
   /** The files the party's finished calls touched, newest first, and its task list as last set. */
   work?: { files: readonly { path: string; tag: 'R' | 'E' | 'W' }[]; commands?: readonly { command: string; description?: string }[]; tasks: readonly string[] };
   startedAt?: number;
@@ -148,9 +151,11 @@ export type BuildWakeInput<M> = Shared<M> & { toolUseId: string; frontier: strin
 /** `trailing`: main's last assistant run and every message after it (fork.ts `forkTrailing`): what a model-written frontier keeps after its call, with the fork's call placed just before that run. */
 export type ForkWakeInput<M> = Shared<M> & { frontier: string; files?: readonly WakeFile[]; missing?: readonly string[]; trailing: number };
 export type MechanicalWakeInput<M> = Shared<M> & {
-  reason: { kind: 'ceiling'; ceiling: number } | { kind: 'reactive' } | { kind: 'fork-failed' };
+  reason: { kind: 'ceiling'; ceiling: number } | { kind: 'reactive' } | { kind: 'manual' } | { kind: 'fork-failed' };
   /** The party's newest files, read at install (`recentFiles`); absent or empty, no section. */
   recent?: readonly RecentFile[];
+  /** What `trimmedBelow` (window.ts) estimates by: the tokens staying beside the wake and the ratio the card's estimate uses, with none the measured one. */
+  fixed?: number; estimateRatio?: number;
 };
 
 export type Wake<M> = {
@@ -195,14 +200,18 @@ function age(ms: number): string {
   return `${Math.round(s / 3600)}h`;
 }
 
-type Extras = { siblings: readonly Sibling[]; files: readonly WakeFile[]; recent?: readonly RecentFile[]; mechanical?: boolean };
+/** `trim`: how many of a mechanical wake's optional parts (notifications, re-read files, shell commands, the tail) are left out, each named. */
+type Extras = { siblings: readonly Sibling[]; files: readonly WakeFile[]; recent?: readonly RecentFile[]; mechanical?: boolean; trim?: number };
+const TRIMS = 4;
+const TRIMMED = 'left out so the wake lands below the context it replaces';
 
 type Rendered = { text: string; sections: number; sizes: Wake<never>['sizes']; carried: string[]; notCarried: string[]; skills: Wake<never>['skills']; skillNames: string[]; storage: number };
 
-/** F: every section with its cap; whole or not, never cut. With no measured ratio no section is capped. */
-function renderFacts<M extends WakeMessage>(input: Shared<M>, facts: WakeFacts, { siblings, files, recent = [], mechanical = false }: Extras): Rendered {
+/** F: every section with its cap; whole or not, never cut. With no measured ratio the sections are capped at DENSE_RATIO. */
+function renderFacts<M extends WakeMessage>(input: Shared<M>, facts: WakeFacts, { siblings, files, recent = [], mechanical = false, trim = 0 }: Extras): Rendered {
   const B = wakeBudget(input.askPoint);
-  const room = (share: number): number => charsIn(B * share, input.charsPerToken);
+  const ratio = usable(input.charsPerToken) ? input.charsPerToken : DENSE_RATIO;
+  const room = (share: number): number => charsIn(B * share, ratio);
   const filesCarried: string[] = [];
   const filesNotCarried: string[] = [];
   const sections: Section[] = [];
@@ -265,7 +274,8 @@ function renderFacts<M extends WakeMessage>(input: Shared<M>, facts: WakeFacts, 
   }
 
   const inbox = sub ? { entries: facts.received, title: 'Messages delivered to you' } : { entries: facts.notices, title: 'Notifications delivered to you' };
-  if (inbox.entries.length > 0) {
+  if (inbox.entries.length > 0 && trim >= 1 && !sub) sections.push(section([`## ${inbox.title}`, `(${inbox.entries.length} not carried: ${TRIMMED}; look_back finds them)`].join('\n')));
+  else if (inbox.entries.length > 0) {
     const render = (m: (typeof inbox.entries)[number]): string => `### ${iso(m.at)} (${m.origin})\n${m.origin === 'task-notification' ? notificationText(m.text) : m.text}`;
     const shown = sub ? newestWithinWords(inbox.entries).map(render) : newestFitting(inbox.entries, render, room(SHARE.notices)).shown; // a coordinator's messages are the sub-agent's prompts: the word budget alone, each whole, like main's user messages
     const left = inbox.entries.length - shown.length;
@@ -301,7 +311,7 @@ function renderFacts<M extends WakeMessage>(input: Shared<M>, facts: WakeFacts, 
     sections.push(section(['## Files touched, newest first (R read, E edited, W written)', ...work.files.slice(0, FILES_MAX).map((f) => `${f.tag} ${f.path}`), ...(more > 0 ? [`(${more} older not listed)`] : [])].join('\n')));
   }
   if (work?.commands !== undefined && work.commands.length > 0) {
-    const kept = work.commands.slice(0, COMMANDS_KEPT); // newest first; fitted from the newest, the older left out named
+    const kept = trim >= 3 ? [] : work.commands.slice(0, COMMANDS_KEPT); // newest first; fitted from the newest, the older left out named
     const { shown, left } = newestFitting([...kept].reverse(), (c) => `### ${c.description ?? '(no description)'}\n${c.command}`, room(SHARE.commands));
     const out = left + work.commands.length - kept.length;
     sections.push(section([`## Shell commands you ran, newest first${out > 0 ? ` (${out} older not carried; look_back finds them)` : ''}`, ...shown.reverse()].join('\n')));
@@ -320,18 +330,7 @@ function renderFacts<M extends WakeMessage>(input: Shared<M>, facts: WakeFacts, 
     }
   }
 
-  if (facts.shells === undefined) sections.push({ text: '## Background shells and crons\n(unknown: no Stop event yet in this process)', content: false });
-  else {
-    const rows = [
-      ...facts.shells.tasks.filter((t) => t.id !== input.self).map((t) => `- ${t.type} ${t.id} ${t.status}: ${t.command ?? t.description}`),
-      ...facts.shells.crons.map((c) => `- cron ${c.id} ${c.schedule}${c.recurring ? ' recurring' : ''}: ${c.prompt}`),
-    ];
-    const since = facts.backgroundSince ?? 0, others = facts.otherTasks;
-    const header = `## Background shells and ${others === undefined ? 'crons (session-wide, ' : 'agents you started ('}from the Stop event ${age(input.now - facts.shells.at)} before install${since === 0 ? '' : `; ${since} background command${since === 1 ? '' : 's'} started since ${since === 1 ? 'is' : 'are'} not in this list`})`;
-    // What another party started is counted with no id or command: nothing there for the woken sub-agent to wait on, stop or look up.
-    const rest = others === undefined || others === 0 ? [] : [`(not listed: ${others} other background task${others === 1 ? '' : 's'} or cron${others === 1 ? '' : 's'} of this session, not recorded as yours)`];
-    sections.push({ text: [header, ...(rows.length > 0 ? rows : ['(none running)']), ...rest].join('\n'), content: rows.length > 0 });
-  }
+  sections.push(backgroundSection(facts, input.self, (at) => age(input.now - at)));
 
   if (files.length > 0) {
     // each already cut to LOAD_FILE_MAX_LINES (frontier.ts `sliceFile`); no room and no count cap
@@ -354,6 +353,7 @@ function renderFacts<M extends WakeMessage>(input: Shared<M>, facts: WakeFacts, 
   if (recent.length > 0) {
     // each already cut to LOAD_FILE_MAX_LINES (frontier.ts `sliceFile`); one that could not be read is named in place
     const blocks = recent.map((f) => {
+      if (trim >= 2) return (filesNotCarried.push(f.path), `- ${f.path}: not carried, ${TRIMMED}`);
       (f.problem === undefined ? filesCarried : filesNotCarried).push(f.path);
       return f.problem === undefined ? `### ${f.path}${f.lines === undefined ? '' : ` lines ${f.lines}`}\n${f.content}` : `### ${f.path}\n(not carried: ${f.problem})`;
     });
@@ -394,9 +394,10 @@ function assemble<M extends WakeMessage>(
   const pool = input.party === 'main' ? candidates : candidates.filter((m) => !brief.includes(m) && !m.text.startsWith(WAKE_OPENING.facts));
   const longest = head({ kept: Math.max(1, pool.length), dropped: Math.max(1, pool.length) }).length;
   let kept: readonly M[] = pool;
+  if ((extras.trim ?? 0) >= TRIMS) kept = [];
   for (;;) {
     const f = renderFacts(input, input.facts(keptTexts(kept)), extras);
-    const fit = ratio === undefined ? { messages: unmeasured === 'all' ? [...pool] : [] } : fitTail(pool, B - tokensOf(f.text.length, ratio) - tokensOf(longest, ratio), ratio);
+    const fit = kept.length === 0 ? { messages: [] } : ratio === undefined ? { messages: unmeasured === 'all' ? [...pool] : [] } : fitTail(pool, B - tokensOf(f.text.length, ratio) - tokensOf(longest, ratio), ratio);
     // only a smaller fit is taken: facts can shrink with the tail, and a fit growing back would loop forever
     if (fit.messages.length < kept.length) {
       kept = fit.messages;
@@ -448,16 +449,24 @@ export function buildWake<M extends WakeMessage>(input: BuildWakeInput<M>): Wake
   }, split === undefined ? 'none' : 'all');
 }
 
+/** Why a mechanical wake happened, claiming only what is known: a ceiling only when the measured size passed it, a size only when measured. */
+function mechanicalWhy(reason: MechanicalWakeInput<never>['reason'], tokens: number | undefined): string {
+  const size = tokens === undefined ? undefined : `${kilo(tokens)} tokens`, at = size === undefined ? '' : ` at ${size}`;
+  if (reason.kind === 'manual' || reason.kind === 'fork-failed') return `The user asked for this compaction with /compact${at}${reason.kind === 'fork-failed' ? ', whose fork Claude Code refused and whose own frontier request failed' : ''}`;
+  if (reason.kind === 'reactive') return size === undefined ? 'Claude Code reported your request too long' : `Your context reached ${size}, and Claude Code reported your request too long`;
+  return tokens !== undefined && tokens >= reason.ceiling ? `Your context reached ${size}, past the ${kilo(reason.ceiling)} ceiling` : `Claude Code asked to compact your context${at}`;
+}
+
 /** The wake for a party with no frontier: the same facts, then the newest messages of `messages` that fit. */
 export function mechanicalWake<M extends WakeMessage>(input: MechanicalWakeInput<M>): Wake<M> {
-  const why = input.reason.kind === 'ceiling' ? `, past the ${kilo(input.reason.ceiling)} ceiling` : input.reason.kind === 'fork-failed' ? ', at a /compact whose fork Claude Code refused and whose own frontier request failed' : ', and Claude Code reported your request too long', source = sourceOf(input.party);
-  const frontier = input.frontier ?? '', reached = `${WAKE_OPENING.mechanical} Your context reached ${input.tokens === undefined ? 'a size not measured yet' : `${kilo(input.tokens)} tokens`}${why}, ${frontier === '' ? 'and you had not called handoff_compaction' : 'before a handoff_compaction call compacted it'}, so the plugin compacted it mechanically`; // a call made below its notice point changes the frontier and compacts nothing, so a held frontier does not say no call was made
-  return assemble(input, input.messages, { siblings: [], files: [], recent: input.recent ?? [], mechanical: true }, ({ kept, dropped }) => experimental(
+  const frontier = input.frontier ?? '', reached = `${WAKE_OPENING.mechanical} ${mechanicalWhy(input.reason, input.tokens)}, ${frontier === '' ? 'and you had not called handoff_compaction' : 'before a handoff_compaction call compacted it'}, so the plugin compacted it mechanically`, source = sourceOf(input.party); // a call made below its notice point changes the frontier and compacts nothing, so a held frontier does not say no call was made
+  const wake = (trim: number) => assemble(input, input.messages, { siblings: [], files: [], recent: input.recent ?? [], mechanical: true, trim }, ({ kept, dropped }) => experimental(
     frontier === ''
       ? `${reached}: the facts above and your newest ${kept} transcript entries below, kept verbatim; ${dropped} older entries are gone (look_back finds an exact detail). ${NO_FRONTIER_WRITTEN} Re-establish them from ${source} and the messages below, then continue${within(input.orders)}; call ${input.tool ?? DEFAULT_TOOL} at your next milestone.`
       : `${reached}: the facts above, your frontier below as handoff-compaction holds it, and your newest ${kept} transcript entries after this one, kept verbatim; ${dropped} older entries are gone (look_back finds an exact detail). The frontier is as your last call left it: what you did after that call is missing from its ## Done, ## Remaining and ## Next, and the facts above show it (files touched, shell commands run, messages). Continue from where the messages leave off, or from its ## Next less every step the facts show done${within(input.orders)}; at your next milestone ${input.oversized !== undefined ? MECHANICAL_REWRITE : `bring the frontier up to date with one ${input.tool ?? DEFAULT_TOOL} call.`}${unchangedNote(frontier, ordersSection(input.orders ?? [], input.rounds))}\n\n${frontierShown(input, frontier)}`,
     input.logDir),
   'none');
+  return trimmedBelow(wake, TRIMS, { tokens: input.tokens, fixed: input.fixed, ratio: [input.estimateRatio, input.charsPerToken].find(usable) });
 }
 
 /** The wake for a frontier a fork wrote at a typed /compact (fork.ts): the facts, the frontier, then what a model-written frontier keeps after its call, the fork's call placed just before main's last assistant run: that run and every message after it, fitted as `buildWake` fits the messages after a call; every older message is named as not carried. */

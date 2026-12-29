@@ -11,6 +11,7 @@ describe('the mechanical wake re-reads the newest files the party touched', () =
     const files = Object.fromEntries(paths.filter((p) => p !== '/work/r5.ts').map((p) => [p, { content: p === '/work/r6.ts' ? long : p === '/work/r4.ts' ? 'PNG\u0000IHDR' : p === '/work/r3.ts' ? 'y'.repeat(40_001) : `body of ${p}` }]));
     const f = await begin({ files });
     for (const p of paths) await f.dispatch('tool.call', { tool: 'Read', tool_use_id: `tu-${p}`, file_path: p }, async () => ({ result: 'read' }));
+    await step(f, 40_000);
     await step(f, 125_000);
     const wake = (await f.dispatch('session.compact', { trigger: 'auto', messages: transcript() }, async () => ({ skip: 'native ran' }))).messages[0].text;
     expect(wake).toContain('## Files you were working on, newest first, read at install\n### /work/r6.ts lines 1-250\nx1\n');

@@ -300,7 +300,7 @@ export function pluginLogEvent(row: Record<string, unknown>): Omit<PluginLogFiel
   const debug = ['start', 'tool-registered', 'ignore', 'window', 'withheld', 'facts-healed'];
   const level = errors.includes(event) ? 'error' : warnings.includes(event) ? 'warning' : debug.includes(event) ? 'debug' : 'info';
   const detail: Record<string, unknown> = {};
-  for (const key of ['party', 'type', 'tool', 'tries', 'seq', 'why', 'tokens', 'chars', 'files', 'before', 'after', 'held', 'error', 'problem', 'dir', 'level', 'decision', 'trigger', 'count', 'from', 'to', 'firstTokens', 'lastTokens', 'label', 'model', 'judged', 'matched', 'maxContext', 'source', 'ceiling', 'unknown']) {
+  for (const key of ['party', 'type', 'tool', 'tries', 'seq', 'why', 'tokens', 'chars', 'files', 'before', 'after', 'held', 'error', 'problem', 'dir', 'level', 'decision', 'trigger', 'count', 'from', 'to', 'firstTokens', 'lastTokens', 'label', 'model', 'judged', 'matched', 'maxContext', 'source', 'ceiling', 'unknown', 'hook', 'folded']) {
     const value = row[key];
     if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean' || value === null) detail[key] = value;
   }

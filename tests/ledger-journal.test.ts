@@ -27,6 +27,16 @@ describe('the facts journal', () => {
     expect(fs.files[`${R}/${factsFile(newest)}`]!.trimEnd().split('\n').at(-1)).toBe(JSON.stringify(said(count + 1)));
   });
 
+  it('loses no recorded fact when a write in place is cut short, on a Claude Code with no rename', async () => {
+    const root = `${R}-cut`, disk = memFs(), inPlace = { ...disk, rename: undefined, remove: undefined }, journal = new FactsJournal(root), path = `${root}/${factsFile(1)}`;
+    journal.add(said(1)), journal.add(said(2));
+    expect(await journal.flush(inPlace)).toEqual([]);
+    journal.add(said(3));
+    await journal.flush({ ...inPlace, write: async (to, text) => { if (to !== path) return disk.write(to, text); disk.files[to] = text.slice(0, 5); throw new Error('cut'); } });
+    const back = await new FactsJournal(root).load(inPlace);
+    expect([back.facts, back.problems]).toEqual([[said(1), said(2), said(3)], [{ file: factsFile(1), error: 'it was cut short', copy: true }]]);
+  });
+
   it("keeps a skill's text in skills/{name}.md, its name percent-encoded, and reads it back into its fact", async () => {
     const fs = memFs(), journal = new FactsJournal(R), skill: EntryInput = { kind: 'skill', party: 'main', at: 3, skill: 'god-speed', text: 'GOD SPEED BODY' } as EntryInput;
     journal.add(skill);

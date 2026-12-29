@@ -1,5 +1,6 @@
 import { FIRST_FRONTIER_ARGS, FIRST_FRONTIER_BRIEF, PROMPTS_CLOSING, PROMPTS_RESULT_CLOSING, promptLine, promptsHeading, promptsOlder, promptsResultHeading } from './goals-text';
 import type { Parties, PartyState } from './parties';
+import { DEFAULT_SUBAGENT, sizeTokens, type PartySizes } from './options';
 import { storageDir } from './storage';
 import { type Held, LISTS } from './lists';
 import { REWRITE_NOTICE_ARGS } from './frontier-rewrite-text';
@@ -58,6 +59,8 @@ export type NudgeInput = {
   held?: boolean;
   /** The party's ceiling in tokens; the last notice names it, others never. */
   ceiling?: number;
+  /** The size the party's notices say its context stays under (`mostContext`); the shipped one when absent. */
+  most?: number;
   /** The party's frontier is over-sized (frontier-rewrite.ts `oversized`): the call is asked for whole (`REWRITE_NOTICE_ARGS`); false when absent. */
   rewrite?: boolean;
 };
@@ -66,21 +69,58 @@ export type NudgeInput = {
 const args = (party: 'main' | 'subagent', held: boolean, storage?: string, rewrite = false): string =>
   `${rewrite ? REWRITE_NOTICE_ARGS : held ? 'with only what changed since your last frontier' : `${FIRST_FRONTIER_ARGS}${party === 'main' ? '' : FIRST_FRONTIER_BRIEF}`}${storage === undefined ? '' : `; your storage folder is ${storage}/`}`;
 
-/** The first notices leave the timing to the party, so they close on its exception: main's on the end of the whole work, a sub-agent's on when it may skip, its call before a final report being its brief's to ask. Later notices carry none. */
-const FINISH_RULE = 'If the whole work finishes first, call it with the final report passed as reply.';
-const SKIP_RULES = ['Skip it if all your work ends within a few calls.', 'Skip it only if your work ends within a few calls.', 'Skip it only if the step in hand is your last.'];
+/** The first two notices close on the only case a party may answer otherwise: its very next message ends the work. Later notices carry none. */
+const FINISH_RULE = { main: 'If your very next message is the final reply, pass it in the call as reply.', subagent: 'Only if your very next message is the final report, send that instead.' };
 
-/** A notice's words by its count, each firmer than the one before. The first three time the call between two steps. From the seventh on only the count of unanswered notices changes. */
-function nudgeBody(notice: number, size: string, call: string): string {
+/** A notice's words by its count, each firmer than the one before: the first lets the party pick the moment within the step in hand, and says how small a step is; each later one is the order itself. `most` is the size the notices say the context stays under. Every sentence was tried live: change none unmeasured. */
+function nudgeBody(notice: number, size: string, most: string, call: string): string {
+  const open = 'what is unfinished goes in remaining, and you go on from it right after';
   switch (notice) {
-    case 1: return `context ${size} and increasing. Once the step in hand has its result saved and checked, and before you read for the next step, call ${call}.`;
-    case 2: return `context ${size}, and every request re-sends all of it. As soon as the step in hand has its result saved and checked, and before any reading for the next step, call ${call}.`;
-    case 3: return `context ${size}. Start no new step and read nothing new: save the work in hand, then call ${call}.`;
-    case 4: return `context ${size}. Compact now: your next call is ${call}.`;
-    case 5: return `context ${size}. Nothing ahead needs this context. Stop and call ${call}.`;
-    case 6: return `context ${size}, ${notice - 1} notices unanswered. Leave the work where it stands, finished or not, and call ${call}.`;
-    default: return `context ${size}, ${notice - 1} notices unanswered. Call ${call}, and nothing else: all other work waits for the wake.`;
+    case 1: return `context ${size}. A context here stays under ${most}. Compact at the end of the step in hand, which is the one edit or check you are in the middle of, never the whole piece of work: then, before you read or start anything else, call ${call}. The work need not be finished: ${open}.`;
+    case 2: return `context ${size}, of ${most} at most, and one notice unanswered. Your next call is ${call}. Finish nothing first: ${open}.`;
+    case 3: return `context ${size}, of ${most} at most, and 2 notices unanswered. Before any other call or text, call ${call}. That only a few calls are left, or that there is still room, is no reason to wait: ${open}.`;
+    default: return `context ${size}, of ${most} at most, and ${notice - 1} notices unanswered. Stop where you are, finished or not, and call ${call}, and nothing else: all other work waits for the wake.`;
   }
+}
+
+/** How many nudge steps past the nudge start the size every notice names lies. */
+const MOST_STEPS = 5;
+/** The nudge start and the steps past it that reach the size notices name, from the shipped sizes: 250k. */
+const DEFAULT_MOST = configuredMost([DEFAULT_SUBAGENT]);
+
+/**
+ * The most a party's context may reach, as its notices, its context-size line and, in its configured form, the base prompt
+ * name it: MOST_STEPS steps past its nudge start, never above its ceiling, and no wake moves it. A party whose first
+ * line or notice since its last compaction comes past that (a wake that landed high) is told one step past that reading,
+ * so no notice opens on a limit already passed; that step stops at the ceiling while the reading is under it.
+ */
+export function mostContext(party: Pick<PartyState, 'limitFrom'>, { start, every, ceiling }: Pick<NoticeMarks, 'start' | 'every' | 'ceiling'>, tokens: number): number {
+  party.limitFrom ??= tokens;
+  const most = Math.min(start + MOST_STEPS * every, ceiling);
+  return party.limitFrom <= most ? most : party.limitFrom < ceiling ? Math.min(party.limitFrom + every, ceiling) : party.limitFrom + every;
+}
+
+/** Where a call card's context number turns colour (call-row.ts): `warn` where a call compacts, `alarm` once no nudge is left before `most`. */
+export type ContextLimit = { warn: number; alarm: number; most: number };
+/** `party`'s limit at a reading of `tokens`, undefined with no reading or no marks; unlike `mostContext` it records nothing on the party. */
+export function contextLimit(party: Parameters<typeof compactsFrom>[0] & Pick<PartyState, 'limitFrom'>, marks: NoticeMarks | undefined, tokens: number | undefined): ContextLimit | undefined {
+  if (marks === undefined || tokens === undefined) return undefined;
+  const most = mostContext({ limitFrom: party.limitFrom }, marks, tokens);
+  return { warn: compactsFrom(party, marks, tokens), alarm: most - marks.every, most };
+}
+
+/**
+ * `mostContext` as the options alone give it, for the base prompt, the same bytes for every party: the smallest of the
+ * parties'. A percentage with no configured max context says nothing before a window is known and is left out; with none
+ * left, the shipped one.
+ */
+export function configuredMost(parties: readonly (PartySizes & { maxContext?: number })[]): number {
+  const known = parties.flatMap(({ nudgeStart, nudgeEvery, ceiling, maxContext }) => {
+    if (maxContext === undefined && !('tokens' in nudgeStart && 'tokens' in nudgeEvery)) return [];
+    const of = maxContext ?? 0, top = 'tokens' in ceiling || maxContext !== undefined ? sizeTokens(ceiling, of) : Number.POSITIVE_INFINITY;
+    return [Math.min(sizeTokens(nudgeStart, of) + MOST_STEPS * sizeTokens(nudgeEvery, of), top)];
+  });
+  return known.length === 0 ? DEFAULT_MOST : Math.min(...known);
 }
 
 /** The suffix of every notice: the only case the call may be skipped. */
@@ -92,11 +132,11 @@ const missingTool = (tool: string): string => `Only if ${tool} is missing from y
  * than the one before. The last one before the ceiling says what the plugin does next and alone names the
  * ceiling; none names the window or shows a list: a party holding a frontier still has its wake's numbered lists in its context.
  */
-export function nudgeText({ tokens, tool = DEFAULT_TOOL, party = 'main', notice = 1, last = false, storage, held = false, ceiling, rewrite = false }: NudgeInput): string {
+export function nudgeText({ tokens, tool = DEFAULT_TOOL, party = 'main', notice = 1, last = false, storage, held = false, ceiling, rewrite = false, most = DEFAULT_MOST }: NudgeInput): string {
   const size = k(tokens), call = `${tool} ${args(party, held, storage, rewrite)}`, count = Math.max(1, Math.floor(notice));
   const said = last
     ? `context ${size}${ceiling === undefined ? '' : `, the plugin's limit ${k(ceiling)}`}. Last notice: call ${tool} now, before your next reply or tool call; a reply you have ready goes in it as reply. Without it the plugin compacts this context itself${ceiling === undefined ? '' : ` at ${k(ceiling)}`}, with no frontier from you: you wake on its recorded facts alone, and every finding, edit and open question you have not stored is gone. Send it ${args(party, held, storage, rewrite)}.`
-    : [nudgeBody(count, size, call), ...(count > SKIP_RULES.length ? [] : [party === 'main' ? FINISH_RULE : SKIP_RULES[count - 1]])].join(' ');
+    : [nudgeBody(count, size, k(most), call), ...(count > 2 ? [] : [FINISH_RULE[party]])].join(' ');
   return `handoff-compaction: ${said} ${missingTool(tool)}`;
 }
 
@@ -130,22 +170,56 @@ export const holds = (held: Held | undefined): boolean => held !== undefined && 
  */
 export type NoticeMarks = { start: number; every: number; ceiling: number; room?: number; finish?: number };
 
-/** The context at which a party's nudges start: its nudge start; with a working room set, that room (`roomAbove`) above its floor instead. */
+/**
+ * A configured start (a nudge start, main's finish start) as a party goes by it: itself, unless it lies above two
+ * `every` below the ceiling (a start sized for a larger window); then it is held there as a working room is
+ * (`roomAbove`), never under one `every` past the floor, so nudges still come before the mechanical wake, a floor within one `every` of the ceiling excepted.
+ */
+function heldStart(start: number, floor: number, { every, ceiling }: NoticeMarks): number {
+  return start <= ceiling - 2 * every ? start : floor + roomAbove(floor, { room: start - floor, every, ceiling });
+}
+
+/** The context at which a party's nudges start: its nudge start (`heldStart`); with a working room set, that room (`roomAbove`) above its floor instead. */
 export function nudgeStart(floor: number, marks: NoticeMarks): number {
-  return marks.room === undefined ? marks.start : floor + roomAbove(floor, { room: marks.room, every: marks.every, ceiling: marks.ceiling });
+  return marks.room === undefined ? heldStart(marks.start, floor, marks) : floor + roomAbove(floor, { room: marks.room, every: marks.every, ceiling: marks.ceiling });
 }
 
 /**
- * The context from which a party's call compacts, and where its nudges and its context-size line start: its nudge
- * start, after a wake its room (its working room, else as much as its nudge start, `roomAbove`) above the floor the wake
- * settled at; for main its finish start when that is lower, never under one `every` past its floor, as a compaction
- * sooner frees next to nothing. A party with no floor yet is at its floor (`tokens`).
+ * The context from which a party's call compacts, and where its nudges and its context-size line start: its nudge start
+ * (both starts as `heldStart` holds them under a low ceiling),
+ * or after a wake one `every` past the size the wake landed at when that is larger; with a working room set, its room
+ * (`roomAbove`) above its floor instead, and again above the size a wake settled at. For main its finish start when that
+ * is lower, never under one `every` past its floor, as a compaction sooner frees next to nothing. A party with no floor
+ * yet is at its floor (`tokens`). After a mechanical wake, or one that landed above the context it replaced (`inflated`),
+ * the wake's size says nothing of what a compaction frees: the floor is then the smallest a lean wake measured
+ * (`leanFloor`), and with none the plain nudge start. A mechanical wake that landed below what it replaced is lean too
+ * (`settleWake`), so its size may be `leanFloor`; one that landed above it never is.
  */
-export function compactsFrom({ held, wokeAt }: Pick<PartyState, 'held' | 'wokeAt'>, marks: NoticeMarks, tokens = 0): number {
-  const { every, ceiling, finish } = marks, floor = held?.floor;
-  const nudge = Math.max(nudgeStart(floor ?? tokens, marks), wokeAt === undefined ? 0 : wokeAt + roomAbove(wokeAt, { room: marks.room ?? marks.start, every, ceiling }));
-  return finish === undefined ? nudge : Math.min(nudge, Math.max(finish, floor === undefined ? 0 : floor + every));
+export function compactsFrom({ held, wokeAt, inflated, leanFloor }: Pick<PartyState, 'held' | 'wokeAt' | 'inflated' | 'leanFloor'>, marks: NoticeMarks, tokens = 0): number {
+  const { start, every, ceiling, room, finish } = marks, floor = inflated ? leanFloor : held?.floor, woke = inflated ? leanFloor : wokeAt;
+  const after = woke === undefined ? 0 : room === undefined ? woke + every : woke + roomAbove(woke, { room, every, ceiling });
+  const nudge = inflated && leanFloor === undefined ? heldStart(start, 0, marks) : Math.max(nudgeStart(floor ?? tokens, marks), after);
+  return finish === undefined ? nudge : Math.min(nudge, Math.max(heldStart(finish, 0, marks), floor === undefined ? 0 : floor + every));
 }
+
+/** The size main's last compaction left, a wake's or Claude Code's own summary's, else its floor; undefined before a reading measures it. */
+export const compactedSize = ({ held, compactedAt }: Pick<PartyState, 'held' | 'compactedAt'>): number | undefined => (compactedAt === undefined ? held?.floor : compactedAt === 'next' ? undefined : compactedAt);
+
+/** The most of its ceiling main's nudge start counts for as room past its last compaction: a quarter, so a ceiling set low on a large window, under a start sized by that window, still holds. */
+const ROOM_OF_CEILING = 1 / 4;
+
+/**
+ * The context at which main with no frontier is compacted: its ceiling, or its room (a set working room, else as much as
+ * its nudge start, held to ROOM_OF_CEILING) past the size its last compaction left when that is higher, so each
+ * compaction frees at least that room and a chat whose fixed context reaches the ceiling is not compacted at every ask.
+ * Never past its `window`: a context that fills it fits no further request, so holding the ask would only fail one.
+ */
+export function compactionPoint(party: Pick<PartyState, 'held' | 'compactedAt'>, marks: NoticeMarks, window = Number.POSITIVE_INFINITY): number {
+  const size = compactedSize(party);
+  return size === undefined ? marks.ceiling : Math.max(marks.ceiling, Math.min(size + compactionRoom(marks), window));
+}
+/** The growth past its last compaction `compactionPoint` gives main. */
+export const compactionRoom = (marks: Pick<NoticeMarks, 'room' | 'start' | 'ceiling'>): number => marks.room ?? Math.min(marks.start, Math.round(marks.ceiling * ROOM_OF_CEILING));
 
 /**
  * Whether a handoff_compaction call from the party compacts at its reading (`tokens`), by the marks its notices go
@@ -158,15 +232,15 @@ export function callCompacts(parties: Parties, key: string, tokens: number | und
 
 /**
  * The line that ends a tool result, before any nudge, from where a call compacts on (`callCompacts`): the party's
- * context in whole percent of its max context, each time it reached a new one, recorded as shown; it starts over with a
- * compaction. Undefined when none is due, and always for an ignored model.
+ * context and the most it may reach (`mostContext`), each time it reached a new whole percent of its max context,
+ * recorded as shown; it starts over with a compaction. Undefined when none is due, and always for an ignored party.
  */
 export function contextSizeLine(parties: Parties, key: string, tokens: number | undefined, marks: (NoticeMarks & { maxContext: number }) | undefined, ignore: readonly string[], always: readonly string[]): string | undefined {
   if (tokens === undefined || marks === undefined || parties.ignored(key, ignore) !== undefined || !callCompacts(parties, key, tokens, marks, always)) return undefined;
   const party = parties.get(key), percent = Math.floor((tokens / marks.maxContext) * 100);
   if (percent <= (party.percentShown ?? -1)) return undefined;
   party.percentShown = percent;
-  return `[Context-size: ${percent}%]`;
+  return `[Context-size: ${k(tokens)} of ${k(mostContext(party, marks, tokens))}]`;
 }
 
 export type Notice = {
@@ -191,5 +265,22 @@ export function noticeFor(parties: Parties, key: string, tokens: number | undefi
   const withheld = !parties.compacts(key, tokens, start) ? 'below-start' : ignored ? 'ignored-model' : !parties.nudgeDue(key, tokens, marks.every) ? 'not-due' : undefined;
   if (withheld !== undefined) return { level, withheld };
   const { nudges: notice, files, held } = parties.get(key), last = lastNudge(tokens, marks.every, marks.ceiling);
-  return { level, sent: { row: { event: 'nudge', party: key, level, notice, last, tokens, start, every: marks.every }, ...(key === 'main' && holds(held) && !rewrite ? { prompts: true as const } : {}), text: nudgeText({ tokens, tool, party: key === 'main' ? 'main' : 'subagent', notice, last, held: holds(held), ceiling: marks.ceiling, ...(rewrite ? { rewrite } : {}), ...(files !== undefined ? { storage: storageDir(files) } : {}) }) } };
+  return { level, sent: { row: { event: 'nudge', party: key, level, notice, last, tokens, start, every: marks.every }, ...(key === 'main' && holds(held) && !rewrite ? { prompts: true as const } : {}), text: nudgeText({ tokens, tool, party: key === 'main' ? 'main' : 'subagent', notice, last, held: holds(held), ceiling: marks.ceiling, most: mostContext(parties.get(key), marks, tokens), ...(rewrite ? { rewrite } : {}), ...(files !== undefined ? { storage: storageDir(files) } : {}) }) } };
+}
+
+/** A reading settles what the last wake's size says (`first` two readings after its install): mechanical, or above the context it replaced, it is `inflated`; a lean one's settled size is the floor later ones are judged by (`leanFloor`, the smallest). */
+export function settleWake(state: PartyState, size: number, second: boolean): void {
+  const woke = state.woke;
+  if (woke === undefined) return;
+  woke.above ||= woke.before !== undefined && size > woke.before;
+  state.inflated = woke.above || (second && woke.mechanical);
+  if (!second) return;
+  if (!woke.above) state.leanFloor = Math.min(state.leanFloor ?? size, size);
+  state.woke = undefined;
+}
+
+/** A state saved before wakes were judged: the party's last compaction left more than it replaced, by its card, so its size is not added to. */
+export function judgeSavedWake(state: PartyState, cards: Iterable<{ before?: number; after?: number }>): void {
+  const size = state.compactedAt;
+  if (state.inflated === undefined && typeof size === 'number' && [...cards].some((c) => c.after === size && c.before !== undefined && c.before < size)) state.inflated = true;
 }

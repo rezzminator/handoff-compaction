@@ -140,7 +140,7 @@ describe('the compaction window warning (R33)', () => {
     fakes.push(f);
     await f.dispatch('session.start', { reason: 'startup' }, async () => ({}));
     expect(f.texts().filter((t) => t.includes('CLAUDE_CODE_AUTO_COMPACT_WINDOW'))).toEqual([]);
-    expect(await logged(f, 'warnings', 'compact-window')).toEqual(['Claude Code compacts against a 1M window (model-default) and asks to compact from about 967k, so a frontier installs no earlier. Set CLAUDE_CODE_AUTO_COMPACT_WINDOW to 100000 in your settings env.']);
+    expect(await logged(f, 'warnings', 'compact-window')).toEqual(['Claude Code compacts against a 1M window (model-default) and asks to compact from about 967k, so a sub-agent\'s frontier installs no earlier. To have sub-agents compact sooner, set CLAUDE_CODE_AUTO_COMPACT_WINDOW to 100000 in your settings env.']);
   });
 
   it("names a breakdown or threshold Claude Code did not report, and the ask point taken instead", async () => {
@@ -206,6 +206,7 @@ describe('session.compact', () => {
   it.each([[false, 'had no frontier'], [true, 'had not compacted its frontier']])('installs a mechanical wake at the ceiling with no compacted frontier (C10), one held %s: main %s', async (held, says) => {
     const f = await begin();
     if (held) expect((await step(f, 5_000), await store(f)).result).not.toContain('It installs');
+    await step(f, 40_000);
     await step(f, 125_000);
     const r = await f.dispatch('session.compact', { trigger: 'auto', messages: transcript() }, async () => ({ skip: 'native ran' }));
     expect(r.messages[1].text).toMatch(/^\[handoff-compaction: no frontier written by the model\]/);
@@ -248,6 +249,7 @@ describe('session.compact', () => {
 
   it("returns next(e)'s result when the mechanical wake throws too (R35)", async () => {
     const f = await begin();
+    await step(f, 40_000);
     await step(f, 125_000); // past the ceiling: the mechanical wake reads the poisoned messages
     const poisoned = [{ role: 'user', get text(): string { throw new Error('unreadable message'); }, toolUses: [] }];
     const r = await f.dispatch('session.compact', { trigger: 'auto', messages: poisoned }, async () => ({ skip: 'native ran' }));
@@ -261,37 +263,37 @@ describe('nudges (R37)', () => {
     const f = await begin();
     await step(f, 51_000);
     const first = await f.dispatch('tool.call', { tool: 'Read', tool_use_id: 'tu-1', file_path: '/x' }, async () => ({ result: 'file', context: ['other'] }));
-    expect(first.context.at(-1)).toMatch(/^handoff-compaction: context 51k and increasing\. Once the step in hand has its result saved and checked, and before you read for the next step, call /);
+    expect(first.context.at(-1)).toMatch(/^handoff-compaction: context 51k\. A context here stays under 80k\. Compact at the end of the step in hand, /);
     expect(first.context[0]).toBe('other');
     await step(f, 52_000);
     const second = await f.dispatch('tool.call', { tool: 'Read', tool_use_id: 'tu-2', file_path: '/x' }, async () => ({ result: 'file' }));
     expect(second.context ?? []).toEqual([]);
   });
 
-  it('starts at 15% of the window and steps every 5%: 60k, then 80k on a 400k window, the second notice in its own words', async () => {
+  it('starts at 125k and steps every 25k by default, the second notice in its own words', async () => {
     const f = await begin({ window: 400_000, env: { HANDOFF_COMPACTION_MAIN_CEILING: '', HANDOFF_COMPACTION_MAIN_NUDGE_START: '', HANDOFF_COMPACTION_MAIN_NUDGE_EVERY: '' } });
     const read = (id: string) => f.dispatch('tool.call', { tool: 'Read', tool_use_id: id, file_path: '/x' }, async () => ({ result: 'file' }));
-    await step(f, 59_999);
+    await step(f, 124_999);
     expect((await read('tu-1')).context ?? []).toEqual([]);
-    await step(f, 60_000);
-    expect((await read('tu-2')).context?.at(-1)).toContain('context 60k and increasing.');
-    await step(f, 79_999);
-    expect((await read('tu-3')).context).toEqual(['[Context-size: 19%]']);
-    await step(f, 80_000);
-    expect((await read('tu-4')).context?.at(-1)).toBe('handoff-compaction: context 80k, and every request re-sends all of it. As soon as the step in hand has its result saved and checked, and before any reading for the next step, call mcp__handoff-compaction__handoff_compaction ' + nudgeArgs(f) + '. If the whole work finishes first, call it with the final report passed as reply. Only if mcp__handoff-compaction__handoff_compaction is missing from your tools, carry on without it.');
+    await step(f, 125_000);
+    expect((await read('tu-2')).context?.at(-1)).toBe('handoff-compaction: context 125k. A context here stays under 240k. Compact at the end of the step in hand, which is the one edit or check you are in the middle of, never the whole piece of work: then, before you read or start anything else, call mcp__handoff-compaction__handoff_compaction ' + nudgeArgs(f) + '. The work need not be finished: what is unfinished goes in remaining, and you go on from it right after. If your very next message is the final reply, pass it in the call as reply. Only if mcp__handoff-compaction__handoff_compaction is missing from your tools, carry on without it.');
+    await step(f, 149_999);
+    expect((await read('tu-3')).context).toEqual(['[Context-size: 150k of 240k]']);
+    await step(f, 150_000);
+    expect((await read('tu-4')).context?.at(-1)).toBe('handoff-compaction: context 150k, of 240k at most, and one notice unanswered. Your next call is mcp__handoff-compaction__handoff_compaction ' + nudgeArgs(f) + '. Finish nothing first: what is unfinished goes in remaining, and you go on from it right after. If your very next message is the final reply, pass it in the call as reply. Only if mcp__handoff-compaction__handoff_compaction is missing from your tools, carry on without it.');
   });
 
   it('a held ask adds no nudge of its own: the level already delivered is not repeated', async () => {
     const f = await begin();
     const read = (id: string) => f.dispatch('tool.call', { tool: 'Read', tool_use_id: id, file_path: '/x' }, async () => ({ result: 'file' }));
     await step(f, 64_000);
-    expect((await read('tu-1')).context?.at(-1)).toContain('context 64k and increasing.');
+    expect((await read('tu-1')).context?.at(-1)).toContain('context 64k. A context here stays under 80k.');
     await f.dispatch('session.compact', { trigger: 'auto', messages: transcript('tu-none') }, async () => ({ skip: 'native ran' }));
     await step(f, 65_000);
     expect((await read('tu-2')).context ?? []).toEqual([]);
   });
 
-  it('settles the floor over the first two readings after an install: an agent installed, read at 61k then 66k, is nudged next once it grew by its working room (the 30k start) past the larger, at 96k', async () => {
+  it('settles the floor over the first two readings after an install: an agent installed, read at 61k then 66k, is nudged next one step past the larger, at 76k', async () => {
     const f = await begin();
     const read = (id: string) => f.dispatch('tool.call', { tool: 'Read', tool_use_id: id, agentId: A1, file_path: '/x' }, async () => ({ result: 'file' }));
     await spawn(f);
@@ -303,10 +305,10 @@ describe('nudges (R37)', () => {
     expect((await read('tu-1')).context ?? []).toEqual([]);
     await step(f, 66_000, A1);
     expect((await read('tu-2')).context ?? []).toEqual([]);
-    await step(f, 95_999, A1);
+    await step(f, 75_999, A1);
     expect((await read('tu-3')).context ?? []).toEqual([]);
-    await step(f, 96_000, A1);
-    expect((await read('tu-4')).context?.at(-1)).toContain('context 96k and increasing.');
+    await step(f, 76_000, A1);
+    expect((await read('tu-4')).context?.at(-1)).toContain('context 76k. A context here stays under 80k.');
   });
 });
 
@@ -364,6 +366,7 @@ describe('the log rows the hook writes reach their folds and levels', () => {
     await spawn(f);
     await step(f, 120_000, A1);
     await step(f, 30_000, A1);
+    await step(f, 40_000);
     await step(f, 125_000); // past the ceiling: the mechanical wake reads the poisoned messages
     const poisoned = [{ role: 'user', get text(): string { throw new Error('unreadable message'); }, toolUses: [] }];
     await f.dispatch('session.compact', { trigger: 'auto', messages: poisoned }, async () => ({ skip: 'native ran' }));
@@ -403,7 +406,7 @@ describe('ignored models: HANDOFF_COMPACTION_IGNORE_MODELS, Haiku by default', (
       expect(r.deny).toBeUndefined();
       shown.push([tokens, (r.context ?? []).filter((line: string) => !line.startsWith('handoff-compaction:'))]);
     }
-    expect(shown).toEqual([[79_000, []], [100_000, []], [129_999, []], [130_000, ['[Context-size: 65%]']], [144_999, ['[Context-size: 72%]']], [145_000, []]]);
+    expect(shown).toEqual([[79_000, []], [100_000, []], [129_999, []], [130_000, ['[Context-size: 130k of 160k]']], [144_999, ['[Context-size: 145k of 160k]']], [145_000, []]]);
     await step(f, 160_000, A1);
     expect(fromFacts(await f.dispatch('session.compact', { trigger: 'auto', agentId: A1, messages: transcript() }, async () => ({ skip: 'native ran' })))[1]!.text).toMatch(/past the 160k ceiling/);
     for (const tokens of [40_000, 41_000, 100_999, 101_000]) (await step(f, tokens, A1), await read(f, `tw-${tokens}`, A1));
@@ -450,7 +453,7 @@ describe('ignored models: HANDOFF_COMPACTION_IGNORE_MODELS, Haiku by default', (
     expect(await unread.dispatch('session.compact', { trigger: 'auto', messages: transcript() }, async () => ({ skip: 'native ran' }))).toMatchObject({ skip: expect.stringContaining('holding') });
     const set = await begin({ window: () => { throw new Error('usage unavailable'); }, env: { HANDOFF_COMPACTION_MAIN_MAX_CONTEXT: '400k' } });
     await step(set, 51_000);
-    expect((await read(set, 'tu-1')).context?.at(-1)).toContain('context 51k and increasing.');
+    expect((await read(set, 'tu-1')).context?.at(-1)).toContain('context 51k. A context here stays under 80k.');
   });
 });
 
@@ -462,7 +465,7 @@ describe('a resumed sub-agent with no reading yet', () => {
     expect(await f.dispatch('session.compact', { trigger: 'auto', agentId: A1, messages: big }, async () => ({ skip: 'native ran' }))).toEqual({ skip: "handoff-compaction: holding Claude Code's compaction for code-builder a1b2c3: it has no reading yet, and its next reading decides" });
     expect((await read('tu-1')).context ?? []).toEqual([]);
     await f.dispatch('turn.step', { turnId: 't1', index: 0, model: 'claude-sonnet-5-5', messageCount: 4, agentId: A1 }, async () => ({ turnId: 't1', index: 0, answer: '', toolUses: [], stopReason: 'tool_use', ...usage(189_000) }));
-    expect((await read('tu-2')).context?.at(-1)).toContain('context 189k and increasing.');
+    expect((await read('tu-2')).context?.at(-1)).toContain('context 189k. A context here stays under 400k.');
     expect((await read('tu-2')).context ?? []).toEqual([]);
     expect(await f.dispatch('session.compact', { trigger: 'auto', agentId: A1, messages: big }, async () => ({ skip: 'native ran' }))).toMatchObject({ skip: expect.stringContaining('until its frontier is stored') });
     const compacts = (await rows(f)).filter((row) => row.event === 'compact');
@@ -476,7 +479,7 @@ describe("a reading includes the response's own output (H1)", () => {
     const f = await begin({ env: { HANDOFF_COMPACTION_MAIN_NUDGE_START: '150000', HANDOFF_COMPACTION_MAIN_NUDGE_EVERY: '50000', HANDOFF_COMPACTION_MAIN_CEILING: '600000' } });
     await step(f, 147_000, undefined, 12_878);
     const nudged = await f.dispatch('tool.call', { tool: 'Read', tool_use_id: 'tu-1', file_path: '/x' }, async () => ({ result: 'ok' }));
-    expect(nudged.context?.at(-1)).toContain('context 160k and increasing.');
+    expect(nudged.context?.at(-1)).toContain('context 160k. A context here stays under 400k.');
     await store(f);
     await f.dispatch('session.compact', { trigger: 'auto', messages: transcript('tu-none') }, async () => ({ skip: 'native ran' }));
     const logged = await rows(f);
@@ -571,10 +574,10 @@ describe('audit r4: readings only, measured landed lines, the milestone nudge, l
     await step(f, 126_799);
     expect((await read(f, 'tu-below')).context ?? []).toEqual([]);
     await step(f, 126_800);
-    expect((await read(f, 'tu-1', 70_000)).context).toEqual(['[Context-size: 12%]', expect.stringMatching(/^handoff-compaction: context 127k and increasing\./)]);
+    expect((await read(f, 'tu-1', 70_000)).context).toEqual(['[Context-size: 127k of 400k]', expect.stringMatching(/^handoff-compaction: context 127k\. A context here stays under 400k\./)]);
     expect((await read(f, 'tu-2', 77_000)).context ?? []).toEqual([]);
     await step(f, 153_100);
-    expect((await read(f, 'tu-3')).context).toEqual(['[Context-size: 15%]']);
+    expect((await read(f, 'tu-3')).context).toEqual(['[Context-size: 153k of 400k]']);
     expect((await rows(f)).filter((r) => r.event === 'nudge')).toEqual([expect.objectContaining({ level: 1, notice: 1, last: false, tokens: 126_800, start: 126_800 })]);
   });
 
@@ -633,6 +636,7 @@ describe('audit r4: readings only, measured landed lines, the milestone nudge, l
 
   it('M2 holds the mechanical line for the measured reading too, and says so at session end when none came', async () => {
     const f = await begin();
+    await step(f, 40_000);
     await step(f, 125_000);
     expect(await ask(f, transcript())).toHaveProperty('messages');
     await step(f, 30_000);
@@ -647,7 +651,7 @@ describe('audit r4: readings only, measured landed lines, the milestone nudge, l
   it('M3 nudges with the milestone wording, asking a party that holds nothing for a first frontier, verbatim', async () => {
     const f = await begin();
     await step(f, 51_000);
-    expect((await read(f, 'tu-1')).context?.at(-1)).toBe('handoff-compaction: context 51k and increasing. Once the step in hand has its result saved and checked, and before you read for the next step, call mcp__handoff-compaction__handoff_compaction ' + nudgeArgs(f) + '. If the whole work finishes first, call it with the final report passed as reply. Only if mcp__handoff-compaction__handoff_compaction is missing from your tools, carry on without it.');
+    expect((await read(f, 'tu-1')).context?.at(-1)).toBe('handoff-compaction: context 51k. A context here stays under 80k. Compact at the end of the step in hand, which is the one edit or check you are in the middle of, never the whole piece of work: then, before you read or start anything else, call mcp__handoff-compaction__handoff_compaction ' + nudgeArgs(f) + '. The work need not be finished: what is unfinished goes in remaining, and you go on from it right after. If your very next message is the final reply, pass it in the call as reply. Only if mcp__handoff-compaction__handoff_compaction is missing from your tools, carry on without it.');
   });
 
   it("L6 stores and carries every load file, with no room and no count cap, each up to 250 lines with where to Read the rest", async () => {
@@ -680,6 +684,7 @@ describe('audit r4: readings only, measured landed lines, the milestone nudge, l
     const sub = fromFacts(await installAgent(f))[0]!.text;
     expect(sub).toContain(`## Agents, listed at install\n- ${C} collector running: child`);
     expect(sub).not.toContain(B);
+    await step(f, 40_000);
     await step(f, 125_000);
     expect((await ask(f, transcript())).messages[0].text).toContain(`## Agents, listed at install\n- ${A1} general-purpose running: one\n- ${B} code-builder running: sibling\n- ${C} collector running: child`);
   });

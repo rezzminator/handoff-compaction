@@ -139,7 +139,7 @@ for k in $(seq 1 "$n"); do
   deadline=$((SECONDS + limit_s))
   until [ "$(wc -l < "$dir/stops.txt")" -gt "$stops_before" ] && [ "$(quiet_s)" -ge 8 ]; do
     if limit_hit; then pane > "$dir/pane-fail.txt"; log "usage or rate limit on screen at $id"; touch "$out/STOP"; exit 3; fi
-    if pane | grep -q 'Do you want to'; then pane > "$dir/pane-fail.txt"; log "a permission prompt holds $id"; exit 1; fi
+    if pane | grep -qE '❯ *1\. Yes'; then pane > "$dir/pane-fail.txt"; log "a permission prompt holds $id"; exit 1; fi
     [ $SECONDS -lt $deadline ] || { pane > "$dir/pane-fail.txt"; log "$id did not end within ${limit_s}s"; exit 1; }
     sleep 4
   done

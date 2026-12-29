@@ -184,7 +184,7 @@ describe('decision log', () => {
   const sleepUntilFree = (parent: string, lock: string): { env: NodeJS.ProcessEnv; slept: string } => {
     const bin = join(parent, 'bin'), slept = join(parent, 'slept');
     mkdirSync(bin);
-    writeFileSync(join(bin, 'sleep'), `#!/bin/sh\n: > '${slept}'\nwhile [ -e '${lock}' ]; do /bin/sleep 0.05; done\n`);
+    writeFileSync(join(bin, 'sleep'), `#!/bin/sh\n: > '${slept}'\n# It also ends once the test worker or its runner is gone, however they died.\nwhile [ -e '${lock}' ] && kill -0 ${process.pid} 2>/dev/null && kill -0 ${process.ppid} 2>/dev/null; do /bin/sleep 0.05; done\n`);
     chmodSync(join(bin, 'sleep'), 0o755);
     return { env: { ...process.env, PATH: `${bin}:${process.env.PATH}` }, slept };
   };

@@ -204,7 +204,7 @@ describe('a /compact whose fork Claude Code refuses', () => {
     expect(f.completeCalls.length).toBe(1);
     const head = out.messages.at(-1).text as string;
     expect(head).toContain('=== frontier ===\n## Goals\n[1] Ship U5.\n\n## Remaining\n[1] The adapter.\n\n## Done\n[1] The fake.\n\n## Next\nWire session.compact.\n=== end of frontier ===');
-    expect(head).toContain(', at a /compact whose fork Claude Code refused and whose own frontier request failed, before a handoff_compaction call compacted it, so the plugin compacted it mechanically');
+    expect(head).toContain('The user asked for this compaction with /compact at 51k tokens, whose fork Claude Code refused and whose own frontier request failed, before a handoff_compaction call compacted it, so the plugin compacted it mechanically');
     const all = await rows(f);
     expect(picked(all, 'compact', ['decision', 'why', 'fork', 'route'])).toEqual([{ decision: 'mechanical', why: 'fork-failed', fork: outcome, route: 'complete' }]);
     expect(picked(all, 'fork', ['route', 'refused', 'outcome'])).toEqual([{ route: 'complete', refused: 'nothing-to-fork', outcome }]);
@@ -257,7 +257,7 @@ describe('with the option on, the model writes its own frontier everywhere else'
     const f = await begin({ fork: () => ANSWER });
     await step(f, 51_000);
     const nudge = await read(f, 'tu-1');
-    expect([nudge.length, nudge[0], nudge[1]!.startsWith('handoff-compaction: context 51k and increasing.')]).toEqual([2, '[Context-size: 5%]', true]);
+    expect([nudge.length, nudge[0], nudge[1]!.startsWith('handoff-compaction: context 51k. A context here stays under 80k.')]).toEqual([2, '[Context-size: 51k of 80k]', true]);
     expect(await f.dispatch('session.compact', { trigger: 'auto', messages: MID }, async () => ({ skip: 'native ran' }))).toHaveProperty('skip');
     expect(f.forkCalls).toEqual([]);
     const all = await rows(f);
@@ -297,7 +297,7 @@ describe("a held main's notice ends with the user's prompts since its last front
     for (const text of after) await say(f, text);
     await step(f, 51_000);
     const notice = (await read(f, 'tu-1')).at(-1);
-    expect(notice!.startsWith('handoff-compaction: context 51k and increasing.')).toBe(true);
+    expect(notice!.startsWith('handoff-compaction: context 51k. A context here stays under 80k.')).toBe(true);
     expect(notice!.endsWith(listed.length === 0 ? 'carry on without it.' : BLOCK(...listed))).toBe(true);
     expect(notice!.includes("The user's messages since")).toBe(listed.length > 0);
   });

@@ -373,16 +373,17 @@ describe('factsFor', () => {
 
   it("gives a sub-agent the tasks tied to it (a shell whose command it ran, an agent it spawned), counts every other task and cron, and leaves it out of both; main's are the whole snapshot", () => {
     const task = (id: string, type: string, command?: string) => ({ id, type, status: 'running', description: `d-${id}`, ...(command !== undefined ? { command } : {}) });
-    const ran = (party: PartyKey, command: string, at: number, background = false): EntryInput => ({ kind: 'work', party, at, fact: { kind: 'command', command, ...(background ? { background: true as const } : {}) } });
+    const ran = (party: PartyKey, command: string, at: number): EntryInput => ({ kind: 'work', party, at, fact: { kind: 'command', command } });
     const ledger = build(
-      ran('agent:a1', 'npm test', 1), ran('main', 'sleep 900', 2, true),
+      ran('agent:a1', 'npm test', 1), ran('main', 'sleep 900', 2),
       { kind: 'brief', party: 'agent:c1', text: 'child', spawnedBy: 'agent:a1', at: 3 },
-      { kind: 'shells', at: 10, tasks: [task('a1', 'subagent'), task('s1', 'shell', 'npm test'), task('s2', 'shell', 'sleep 900'), task('c1', 'subagent'), task('x9', 'subagent')], crons: [{ id: 'k1', schedule: '* * * * *', recurring: true, prompt: 'p' }] },
-      ran('agent:a1', 'npm run watch', 20, true), ran('main', 'sleep 5', 21, true),
+      { kind: 'shells', at: 10, tasks: [task('a1', 'subagent'), task('s1', 'shell', 'npm test'), task('s2', 'shell', 'sleep 900'), task('c1', 'subagent'), task('x9', 'subagent'), task('s3', 'shell', 'npm test'), task('s4', 'shell', 'another text'), task('s5', 'shell', 'npm test')], crons: [{ id: 'k1', schedule: '* * * * *', recurring: true, prompt: 'p' }] },
     );
+    const started = (party: PartyKey, id: string, at: number) => ({ id, type: 'shell' as const, party, at, command: `run ${id}` });
+    ledger.tasks = { open: [started('main', 'b0', 2), started('agent:a1', 'b1', 20), started('main', 'b2', 21), { ...started('main', 's3', 2), command: 'npm test' }, started('agent:a1', 's4', 2)], ended: ['s5'] };
     const own = factsFor(ledger, 'agent:a1', none), main = factsFor(ledger, 'main', none);
-    expect([own.shells?.tasks.map((t) => t.id), own.shells?.crons, own.otherTasks, own.backgroundSince]).toEqual([['s1', 'c1'], [], 3, 1]);
-    expect([main.shells?.tasks.map((t) => t.id), main.shells?.crons.map((c) => c.id), main.otherTasks, main.backgroundSince]).toEqual([['a1', 's1', 's2', 'c1', 'x9'], ['k1'], undefined, 2]);
+    expect([own.shells?.tasks.map((t) => t.id), own.shells?.crons, own.otherTasks, own.started]).toEqual([['s1', 'c1', 's4'], [], 5, [started('agent:a1', 'b1', 20)]]);
+    expect([main.shells?.tasks.map((t) => t.id), main.shells?.crons.map((c) => c.id), main.otherTasks, main.started]).toEqual([['a1', 's1', 's2', 'c1', 'x9', 's3', 's4'], ['k1'], undefined, [started('agent:a1', 'b1', 20), started('main', 'b2', 21)]]);
   });
 });
 

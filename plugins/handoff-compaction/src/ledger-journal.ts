@@ -5,7 +5,7 @@
 // are the process's own (a new process's are gone); a plugin reload reads them back from `$.state` (restart.ts `restartShells`). A fact the ledger takes back out
 // (ledger.ts `dropRunStart`) is retracted by a line `{"drop": line}`, which removes the newest earlier line equal to it.
 
-import { absent, writeWhole, type FileProblem, type Fs } from './disk';
+import { absent, readLines, writeWhole, type FileProblem, type Fs } from './disk';
 import type { EntryInput, Ledger, LedgerEntry, PartyKey } from './ledger';
 
 /**
@@ -73,7 +73,9 @@ export class FactsJournal {
     for (let n = 1; ; n++) {
       let text: string;
       try {
-        text = await fs.read(`${this.root}/${factsFile(n)}`);
+        const read = await readLines(fs, `${this.root}/${factsFile(n)}`);
+        text = read.text;
+        if (read.cut) problems.push({ file: factsFile(n), error: 'it was cut short', copy: true });
       } catch (error) {
         if (absent(error)) break;
         problems.push({ file: factsFile(n), error: message(error) });

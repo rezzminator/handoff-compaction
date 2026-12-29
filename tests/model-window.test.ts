@@ -79,6 +79,17 @@ describe('ModelWindows', () => {
     expect(windows.settled(undefined)).toBeUndefined();
   });
 
+  it('keeps nothing of a lookup an abort ended: the next step asks at once', async () => {
+    const windows = new ModelWindows();
+    let cut = true;
+    const { made, calls } = io(() => (cut ? Promise.reject(new Error('$.http.fetch: aborted')) : { status: 200, text: listed('claude-sonnet-5-5', 1_000_000) }));
+    await windows.look('claude-sonnet-5-5', made, never);
+    expect(windows.get('claude-sonnet-5-5')).toBeUndefined();
+    cut = false;
+    expect(await windows.look('claude-sonnet-5-5', made, never)).toEqual({ window: 1_000_000 });
+    expect(calls).toHaveLength(2);
+  });
+
   it('never asks again for a model the API does not list', async () => {
     const windows = new ModelWindows();
     const { made, calls } = io(() => ({ status: 404, text: NOT_LISTED }));

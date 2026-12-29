@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { bounded, chainsSettled, HookAborted, hookAborted, unlessAborted, untilAborted } from '../plugins/handoff-compaction/src/bounded.ts';
+import { bounded, callAborted, chainsSettled, HookAborted, hookAborted, OneRun, unlessAborted, untilAborted } from '../plugins/handoff-compaction/src/bounded.ts';
 
 // The hooks' environment has no setTimeout: the wait is `$.clock.after`, passed in.
 function clock() {
@@ -93,6 +93,12 @@ describe('untilAborted', () => {
     const error = await untilAborted(() => void started.push('aborted'), AbortSignal.abort(), 'tool.call work').then(() => undefined, (e: unknown) => e);
     expect(hookAborted(error)).toBe(true);
     await expect(untilAborted(() => (started.push('standing'), 'noted'), new AbortController().signal, 'tool.call work')).resolves.toBe('noted');
+    // Aborted after the wait was asked for, before the work's turn came.
+    const controller = new AbortController();
+    const late = untilAborted(() => void started.push('aborted before its turn'), controller.signal, 'tool.call work').then(() => undefined, (e: unknown) => e);
+    controller.abort();
+    expect(hookAborted(await late)).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 0));
     expect(started).toEqual(['standing']);
   });
 
@@ -121,6 +127,35 @@ describe('bounded with no finite bound', () => {
     controller.abort();
     await expect(waiting).resolves.toEqual({ timedOut: true, aborted: true });
     expect(timers).toEqual([]);
+  });
+});
+
+describe('OneRun', () => {
+  it('has one run out at a time, the newest asked for meanwhile the only one after it, and none lost once idle', async () => {
+    const runs = new OneRun(), ran: string[] = [], hold: (() => void)[] = [];
+    const work = (name: string) => () => (ran.push(name), new Promise<void>((resolve) => void hold.push(resolve)));
+    for (const name of ['first', 'second', 'third']) runs.run(work(name));
+    runs.again(work('spare')); // one waits already
+    expect(ran).toEqual(['first']);
+    hold.shift()!();
+    await Promise.resolve().then(() => undefined);
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(ran).toEqual(['first', 'third']);
+    runs.again(work('spare'));
+    hold.shift()!();
+    await new Promise((resolve) => setImmediate(resolve));
+    hold.shift()!();
+    await runs.done;
+    expect(ran).toEqual(['first', 'third', 'spare']);
+    runs.run(async () => void ran.push('later'));
+    await runs.done;
+    expect(ran).toEqual(['first', 'third', 'spare', 'later']);
+  });
+});
+
+describe('callAborted', () => {
+  it.each([['$.session.id: aborted', true], ['handoff-compaction: $.fs.rename: aborted', true], ['$.session.id: aborted by the server', false], ['no session is bound', false], ['$.process.run(/bin/sh -c echo $(date)) aborted', true]])('%s: %s', (cause, want) => {
+    expect(callAborted(cause)).toBe(want);
   });
 });
 

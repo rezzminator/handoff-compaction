@@ -41,6 +41,7 @@ describe("plan mode and the plan file, from Claude Code's plan-mode attachments"
   it('passes the attachment on untouched, and carries plan mode and the plan file into the party wake, the file read at install', async () => {
     const f = await begin({ files: { '/plans/p.md': { content: '# Plan\n1. ship' } } });
     expect(await attach(f, 'plan_mode', { reminder: 'full', planFilePath: '/plans/p.md', hasPlan: true })).toEqual({ text: 'plan-mode reminder' });
+    await step(f, 40_000);
     await step(f, 125_000);
     const wake = (await f.dispatch('session.compact', { trigger: 'auto', messages: transcript() }, async () => ({ skip: 'native ran' }))).messages[0].text;
     expect(wake).toContain('## Plan mode\nThe session is in plan mode');
@@ -55,6 +56,7 @@ describe("plan mode and the plan file, from Claude Code's plan-mode attachments"
     await step(f, 125_000, A1);
     const agentWake = (await f.dispatch('session.compact', { trigger: 'auto', agentId: A1, messages: transcript() }, async () => ({ skip: 'native ran' }))).messages[0].text;
     expect(agentWake).not.toMatch(/## Plan/);
+    await step(f, 40_000);
     await step(f, 125_000);
     const wake = (await f.dispatch('session.compact', { trigger: 'auto', messages: transcript() }, async () => ({ skip: 'native ran' }))).messages[0].text;
     expect(wake).toContain('## Plan file\n/plans/p.md\n# Plan');

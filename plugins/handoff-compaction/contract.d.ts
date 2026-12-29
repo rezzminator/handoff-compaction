@@ -7,8 +7,8 @@ export type HandoffCompactionSkill = { at: number; skill: string; text: string; 
 /** One standing order the previous build kept for a party, read once to seed its numbered orders (orders.ts `keptOrders`); nothing writes it any more. */
 export type HandoffCompactionOrder = { order: string };
 
-/** What Claude Code measured of one handoff_compaction call's request, and the skills its coming wake drops and carries (call-row.ts `CallMeasure`). */
-export type HandoffCompactionCall = { output?: number; context?: number; skills?: { drops: string[]; carries: string[]; kept?: string[] } };
+/** What Claude Code measured of one handoff_compaction call's request, the skills its coming wake drops and carries, where its context number turns colour, and its places and storage files (call-row.ts `CallMeasure`). */
+export type HandoffCompactionCall = { output?: number; context?: number; skills?: { drops: string[]; carries: string[]; kept?: string[] }; limit?: { warn: number; alarm: number; most: number }; places?: { key: string; place?: string; mark?: '+' | '~' | '-' }[]; storage?: { name: string; description?: string }[] };
 
 /** One install's card (wake-row.ts `WakeCard`). */
 export type HandoffCompactionCard = { before?: number; after?: number; window?: number; items?: number; chars?: number; facts: number; storage: number; skills: string[] };
@@ -19,6 +19,9 @@ export type HandoffCompactionCopies = { kept: [string, string[]][]; waiting: str
 /** The newest Stop event's background shells and crons (ledger.ts `ShellsEntry`), kept for a plugin reload alone (restart.ts `restartShells`). */
 export type HandoffCompactionShells = { at: number; tasks: { id: string; type: string; status: string; description: string; command?: string }[]; crons: { id: string; schedule: string; recurring: boolean; prompt: string }[] };
 
+/** The background commands of this process (tasks.ts `TaskLog`, less `unsaved`), kept for a plugin reload alone: each open one with its id when its call was answered with one, its party (`unknown`: the caller could not be named) and whether it dies with its caller; the ids known ended; `unread` when earlier ones may be missing. */
+export type HandoffCompactionTasks = { open: { id?: string; type: 'shell' | 'monitor'; at: number; party: 'main' | 'unknown' | `agent:${string}` | `spawn:${string}`; command: string; endsWithOwner?: true }[]; ended: string[]; unread?: true };
+
 declare module 'claude-code' {
   interface PluginState {
     /** Each party's newest prompts the build before the facts journal kept, by `{session id}/{party}`. */
@@ -28,6 +31,7 @@ declare module 'claude-code' {
     /** Each install's card, by its wake row's key (wake-row.ts `rowKey`), the session's newest installs. */
     /** The messages the session's installs kept by handle, so a kept copy draws nothing after a plugin reload too. */
     /** The newest background shells snapshot, set with no `lasts`: a plugin reload reads it back, a new process does not. */
-    'handoff-compaction': { prompts: StateFamily<HandoffCompactionPrompt[]>; skills: StateFamily<HandoffCompactionSkill[]>; orders: StateFamily<HandoffCompactionOrder[]>; calls: Record<string, HandoffCompactionCall>; cards: Record<string, HandoffCompactionCard>; copies: HandoffCompactionCopies; shells: HandoffCompactionShells; /** By session id: the renamed variables were said. */ renamedSaid: StateFamily<boolean> };
+    /** The background commands' record, set as the snapshot is. */
+    'handoff-compaction': { prompts: StateFamily<HandoffCompactionPrompt[]>; skills: StateFamily<HandoffCompactionSkill[]>; orders: StateFamily<HandoffCompactionOrder[]>; calls: Record<string, HandoffCompactionCall>; cards: Record<string, HandoffCompactionCard>; copies: HandoffCompactionCopies; shells: HandoffCompactionShells; tasks: HandoffCompactionTasks; /** By session id: the renamed variables were said. */ renamedSaid: StateFamily<boolean> };
   }
 }

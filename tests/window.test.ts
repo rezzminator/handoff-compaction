@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { afterEstimate, ESTIMATE_RATIO, askPointOf, ceilingTokens, charsPerToken, ignoredBy, ignoredMarks, partyMarks, RATIO_MIN_GROWTH, RATIO_RANGE, startWarnings, apiChars } from '../plugins/handoff-compaction/src/window.ts';
+import { afterEstimate, ESTIMATE_RATIO, askPointOf, ceilingTokens, charsPerToken, ignoredBy, ignoredMarks, partyMarks, RATIO_MIN_GROWTH, RATIO_RANGE, startWarnings, apiChars, trimmedBelow } from '../plugins/handoff-compaction/src/window.ts';
 
 describe('askPointOf: the ask point from $.session.usage', () => {
   it("is the breakdown's autoCompactThreshold when Claude Code reports one", () => {
@@ -151,7 +151,7 @@ describe('startWarnings: what session.start names once, from the API numbers', (
     const warnings = startWarnings({ rawMaxTokens: 1_000_000, autocompactSource: 'model-default', autoCompactThreshold: 967_000 }, { tokens: 967_000, source: 'autoCompactThreshold' }, main, { ...sub, askPoint: 200_000 });
     expect(warnings[0]).toEqual({
       key: 'compact-window',
-      line: 'handoff-compaction: Claude Code compacts against a 1M window (model-default) and asks to compact from about 967k, so a frontier installs no earlier. Set CLAUDE_CODE_AUTO_COMPACT_WINDOW to 100000 in your settings env.',
+      line: 'handoff-compaction: Claude Code compacts against a 1M window (model-default) and asks to compact from about 967k, so a sub-agent\'s frontier installs no earlier. To have sub-agents compact sooner, set CLAUDE_CODE_AUTO_COMPACT_WINDOW to 100000 in your settings env.',
       row: { event: 'compact-window', key: 'compact-window', rawMaxTokens: 1_000_000, autocompactSource: 'model-default', askPoint: 967_000 },
     });
   });
@@ -166,11 +166,11 @@ describe('startWarnings: what session.start names once, from the API numbers', (
   });
 
   const fixedRows = (fixed: number) => [{ id: 'system_prompt', kind: 'used', tokens: 30_000 }, { id: 'system_tools', kind: 'used', tokens: fixed - 50_000 }, { id: 'skills', kind: 'used', tokens: 20_000 }, { id: 'messages', kind: 'used', tokens: 9_000 }, { id: 'autocompact_buffer', kind: 'buffer', tokens: 33_000 }, { id: 'free_space', kind: 'free', tokens: 50_000 }];
-  const floorLine = (fixed: string, point: string) => `handoff-compaction: main's fixed context is ${fixed} (its system prompt, tools, memory files and listings), at or above ${point}, where main is compacted with no frontier: no compaction goes below it, so main is compacted again and again. Load fewer tools, skills and MCP servers (a gateway without tool search is sent every tool whole), or raise main's ceiling.`;
+  const floorLine = (fixed: string, point: string, room: string) => `handoff-compaction: main's fixed context is ${fixed} (its system prompt, tools, memory files and listings), at or above ${point}, where main with no frontier is compacted: no compaction goes below it, so after each compaction main is held until it has grown ${room} past the size it woke at. Load fewer tools, skills and MCP servers (a gateway without tool search is sent every tool whole).`;
   it.each<[string, number, Partial<typeof main>, number, string | undefined]>([
-    ['at a 120k ceiling', 120_000, { maxContext: 200_000, ceiling: 120_000 }, 120_000, floorLine('120k', '120k')],
+    ['at a 120k ceiling', 120_000, { maxContext: 200_000, ceiling: 120_000 }, 120_000, floorLine('120k', '120k', '30k')],
     ['one token under a 120k ceiling', 119_999, { maxContext: 200_000, ceiling: 120_000 }, 120_000, undefined],
-    ['at an ask point above the ceiling', 63_000, { ceiling: 60_000 }, 63_000, floorLine('63k', '63k')],
+    ['at an ask point above the ceiling', 63_000, { ceiling: 60_000 }, 63_000, floorLine('63k', '63k', '15k')],
     ['between the ceiling and the ask point above it', 62_999, { ceiling: 60_000 }, 63_000, undefined],
     ["past Claude Code's 100k window on a 1M model, whose ceiling holds every ask to 600k", 111_000, {}, 600_000, undefined],
   ])("names main's fixed context where no compaction gets below the point main is compacted at: %s", (_name, fixed, marks, point, want) => {
@@ -180,5 +180,18 @@ describe('startWarnings: what session.start names once, from the API numbers', (
 
   it("names nothing it cannot read: no breakdown, no ask point, or main's marks not known", () => {
     expect(startWarnings(undefined, undefined, undefined, sub)).toEqual([]);
+  });
+});
+
+describe('trimmedBelow, at the edge of the context a wake replaces', () => {
+  it.each<[string, number, number, number]>([
+    ['a small wake under its context stays whole', 100_000, 80_000, 0],
+    ['a small wake ending at the old size stays whole', 100_000, 91_000, 0],
+    ['a small wake one token past it is trimmed', 100_000, 91_001, 1],
+    ['with no room beside the fixed context a small wake stays whole', 100_000, 100_000, 0],
+  ])('%s', (_name, tokens, fixed, trimmed) => {
+    const sizes = [9_000, 1_000]; // tokens, at one character each
+    const built = trimmedBelow((trim) => ({ trim, messages: [{ role: 'user' as const, text: 'x'.repeat(sizes[trim]!), toolUses: [] }] }), 1, { tokens, fixed, ratio: 1 });
+    expect(built.trim).toBe(trimmed);
   });
 });

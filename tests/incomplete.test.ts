@@ -161,7 +161,7 @@ describe("a call with reply ends the turn: the plugin answers the party's next r
   it('delivers a reply call that compacts nothing, with no install', async () => {
     const f = await begin();
     await step(f, 20_000);
-    expect((await replying(f)).result.split('\n').slice(6, 8)).toEqual(['Frontier updated. Nothing compacts: your context is still too small for a compaction to pay, and stays as it is.', MAIN_LINE]);
+    expect((await replying(f)).result.split('\n').slice(6, 8)).toEqual(['Frontier updated. Nothing compacts: a call compacts from 30k and your context is at 20k.', MAIN_LINE]);
     expect(await request(f)).toEqual(delivered());
     await ended(f);
     expect(f.compactCalls).toEqual([]);
@@ -190,6 +190,22 @@ describe("a call with reply ends the turn: the plugin answers the party's next r
     const folded = { type: 'Box', props: { marginTop: 1 }, children: [{ type: 'Text', props: { dimColor: true }, children: ['handoff-compaction raised a message that arrived while the reply was being written: answered next'] }] };
     expect([await drawn('plugin'), await drawn('plugin', true), await drawn('composer')]).toEqual([folded, folded, ENGINE]);
     expect(await replyRows(f)).toEqual([{ event: 'reply-delivered', party: 'main', chars: FINAL.length, joined: 1, raise: true }, { event: 'raised', party: 'main' }]);
+  });
+
+  it('submits the raise again at the next turn end when its first submit failed', async () => {
+    const f = await begin();
+    await step(f, 64_000);
+    await replying(f);
+    await notify(f);
+    await ask(f);
+    await request(f);
+    const submit = f.$.prompt.submit;
+    let failed = false;
+    f.$.prompt.submit = (asked: { text: string }) => (failed ? submit(asked) : ((failed = true), Promise.reject(new Error('$.prompt.submit: aborted'))));
+    await ended(f).catch(() => {});
+    expect([failed, f.submitCalls]).toEqual([true, []]);
+    await ended(f);
+    expect(f.submitCalls).toEqual([{ text: RAISE }]);
   });
 
   it("answers a sub-agent's next request with its message, which ends its run", async () => {

@@ -4,6 +4,23 @@ import { contextTokens, readingTokens, decide, knownTrigger, replyStep, turnEndD
 const base: DecideInput = { trigger: 'auto', party: 'main', stored: false, tokens: 80_000, ceiling: 100_000, reactive: false, ceilingNative: false, label: 'main' };
 const ask = (patch: Partial<DecideInput>) => decide({ ...base, ...patch });
 
+const FLOOR_HELD = { action: 'skip', decision: 'skip', why: 'floor', reason: "handoff-compaction: holding Claude Code's compaction for main past its ceiling: compacted now it would wake at about the size it has, so it is held until it has grown its nudge room past its size after its last compaction, or its request is too long" };
+describe('decide: main past its ceiling, under the point a compaction frees its nudge room from', () => {
+  it.each<[string, Partial<DecideInput>, unknown]>([
+    ['at the ceiling', { tokens: 100_000 }, FLOOR_HELD],
+    ['one token under the point', { tokens: 129_999 }, FLOOR_HELD],
+    ['at the point', { tokens: 130_000 }, { action: 'mechanical', decision: 'mechanical', why: 'ceiling' }],
+    ['a request too long', { tokens: 110_000, reactive: true }, { action: 'mechanical', decision: 'mechanical', why: 'reactive' }],
+    ['a frontier stored', { tokens: 110_000, stored: true }, { action: 'install', decision: 'install', why: 'stored' }],
+    ['a stored call that waits', { tokens: 110_000, stored: true, waits: true, reactive: true }, { action: 'install', decision: 'install', why: 'stored' }],
+    ['an ignored model', { tokens: 110_000, ignored: true }, FLOOR_HELD],
+    ['an ignored model at the point', { tokens: 130_000, ignored: true }, { action: 'next', decision: 'native', why: 'ceiling' }],
+    ["Claude Code's own summary at the ceiling, asked under the point", { tokens: 110_000, ceilingNative: true }, FLOOR_HELD],
+  ])('%s', (_name, patch, want) => {
+    expect(ask({ point: 130_000, ...patch })).toEqual(want);
+  });
+});
+
 describe('decide: manual and precompute (C1, C2, R25)', () => {
   it('C1 leaves a manual /compact to Claude Code and drops the stored frontier, for every party and state', () => {
     for (const party of ['main', 'subagent', 'foreign'] as const) {

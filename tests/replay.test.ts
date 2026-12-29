@@ -181,7 +181,7 @@ export const INVARIANTS: Record<Name, (view: View, recorded: boolean) => Verdict
     }
     return { subjects, failures };
   },
-  I8(view) {
+  I8(view, recorded) {
     const failures: string[] = [];
     let subjects = 0;
     for (const c of view.filter((i) => wakeOf(i) !== undefined)) {
@@ -198,8 +198,13 @@ export const INVARIANTS: Record<Name, (view: View, recorded: boolean) => Verdict
         if (tied(t) && (!wake.includes(String(t.id)) || (typeof t.command === 'string' && !wake.includes(t.command)))) failures.push(`I8 ${at(c)}: shell ${t.id} of ${stop.hook} #${stop.id} is not in the wake`);
         if (!tied(t) && wake.includes(`- ${t.type} ${t.id} `)) failures.push(`I8 ${at(c)}: shell ${t.id} of ${stop.hook} #${stop.id}, another party's, is listed in the wake`);
       }
+      // another party's command started since the snapshot is counted too; a wake the live build recorded predates that
+      const since = view.filter((i) => i.seq > stop.seq && i.seq < c.seq && i.hook === 'tool.call' && i.input?.agentId !== agent && typeof i.end?.result?.result?.backgroundTaskId === 'string' && !tasks.some((t: any) => t.id === i.end!.result.result.backgroundTaskId)).length;
       const others = agent === undefined ? 0 : tasks.filter((t: any) => !tied(t)).length + (stop.input?.session_crons ?? []).length;
-      if (others > 0 && !wake.includes(`(not listed: ${others} other background task${others === 1 ? '' : 's'} or cron${others === 1 ? '' : 's'} of this session, not recorded as yours)`)) failures.push(`I8 ${at(c)}: the ${others} other tasks and crons of ${stop.hook} #${stop.id} are not counted in the wake`);
+      const counted = (n: number): boolean => wake.includes(`(not listed: ${n} other background task${n === 1 ? '' : 's'} or cron${n === 1 ? '' : 's'} of this session, not recorded as yours)`);
+      const expected = agent === undefined ? 0 : others + since;
+      if (expected === 0 && wake.includes('(not listed: ')) failures.push(`I8 ${at(c)}: a count of other tasks with none to count`);
+      if (expected > 0 && !counted(expected) && !(recorded && counted(others))) failures.push(`I8 ${at(c)}: the ${others} other tasks and crons of ${stop.hook} #${stop.id} are not counted in the wake`);
     }
     return { subjects, failures };
   },
@@ -594,18 +599,19 @@ describe('the recorder', () => {
     const registered: { pattern: string; matcher?: unknown; hook: (...args: any[]) => any }[] = [];
     recorder(((pattern: string, ...rest: any[]) => void registered.push({ pattern, ...(rest.length === 2 ? { matcher: rest[0] } : {}), hook: rest.at(-1) })) as any, {} as any);
     expect(registered.map((r) => r.pattern)).toEqual([...RECORDED, 'ui.render', 'ui.render', 'ui.render', 'ui.render']);
-    expect(registered.filter((r) => r.matcher !== undefined).map((r) => [r.pattern, r.matcher])).toEqual([['session.append', { door: ['delivery', 'prompt', 'command', 'note'] }], ['ui.render', { component: 'UserMessage' }], ['ui.render', { component: 'ToolUse' }], ['ui.render', { component: 'ToolResult' }], ['ui.render', { component: 'AssistantMessage' }]]);
+    expect(registered.filter((r) => r.matcher !== undefined).map((r) => [r.pattern, r.matcher])).toEqual([['session.compact', { messages: { role: ['user', 'assistant'] } }], ['session.append', { door: ['delivery', 'prompt', 'command', 'note'] }], ['ui.render', { component: 'UserMessage' }], ['ui.render', { component: 'ToolUse' }], ['ui.render', { component: 'ToolResult' }], ['ui.render', { component: 'AssistantMessage' }]]);
+    const engine = Object.assign(async () => 'engine', { signal: new AbortController().signal });
     const draw = registered.at(-4)!, result = registered.at(-2)!, reply = registered.at(-1)!;
-    expect(await result.hook({}, { surface: 'terminal', component: 'ToolResult', requestId: 't1', props: { tool: 'mcp__handoff-compaction__handoff_compaction', output: 'Frontier updated. Nothing compacts', isErrored: false } }, async () => 'engine')).toEqual({ type: 'Box', props: { display: 'none' } });
+    expect(await result.hook({}, { surface: 'terminal', component: 'ToolResult', requestId: 't1', props: { tool: 'mcp__handoff-compaction__handoff_compaction', output: 'Frontier updated. Nothing compacts', isErrored: false } }, engine)).toEqual({ type: 'Box', props: { display: 'none' } });
     const row = (isExpanded: boolean) => ({ surface: 'terminal', component: 'UserMessage', requestId: 'm1', props: { text: '[handoff-compaction: facts] Your context was compacted', origin: { kind: 'unclassified' }, isExpanded } });
     const written: string[] = [], $ = { fs: { write: async (_path: string, text: string) => void written.push(text) } };
-    expect([await draw.hook($, row(false), async () => 'engine'), await draw.hook($, row(false), async () => 'engine'), await draw.hook($, row(true), async () => 'engine')]).toEqual([{ type: 'Box', props: { display: 'none' } }, { type: 'Box', props: { display: 'none' } }, 'engine']);
+    expect([await draw.hook($, row(false), engine), await draw.hook($, row(false), engine), await draw.hook($, row(true), engine)]).toEqual([{ type: 'Box', props: { display: 'none' } }, { type: 'Box', props: { display: 'none' } }, 'engine']);
     const input = (isExpanded: boolean) => ({ component: 'UserMessage', requestId: 'm1', text: '[handoff-compaction: facts] Your context was compacted', chars: 54, origin: { kind: 'unclassified' }, isExpanded });
     expect(written.map((t) => JSON.parse(t)).map(({ seq: _seq, ...r }) => r)).toEqual([{ id: 0, phase: 'draw', hook: 'ui.render', input: input(false), result: { type: 'Box', props: { display: 'none' } } }, { id: 0, phase: 'draw', hook: 'ui.render', input: input(true), result: 'engine' }]);
-    expect(await reply.hook({}, { surface: 'terminal', component: 'AssistantMessage', requestId: 'a1', props: { text: 'The report.', isFirstOfReply: true } }, async () => 'engine')).toBe('engine');
+    expect(await reply.hook({}, { surface: 'terminal', component: 'AssistantMessage', requestId: 'a1', props: { text: 'The report.', isFirstOfReply: true } }, engine)).toBe('engine');
     written.length = 0;
     const use = registered.at(-3)!, called = (tool: string) => ({ surface: 'terminal', component: 'ToolUse', requestId: 'tu-1', props: { tool, input: { next: 'go' }, isErrored: false, isExpanded: false } });
-    expect([await use.hook($, called('mcp__handoff-compaction__handoff_compaction'), async () => 'engine'), await use.hook($, called('mcp__handoff-compaction__handoff_compaction'), async () => 'engine'), await use.hook($, called('Read'), async () => 'engine')]).toEqual([expect.objectContaining({ type: 'Box' }), expect.objectContaining({ type: 'Box' }), 'engine']);
+    expect([await use.hook($, called('mcp__handoff-compaction__handoff_compaction'), engine), await use.hook($, called('mcp__handoff-compaction__handoff_compaction'), engine), await use.hook($, called('Read'), engine)]).toEqual([expect.objectContaining({ type: 'Box' }), expect.objectContaining({ type: 'Box' }), 'engine']);
     expect(written.map((t) => JSON.parse(t)).map(({ seq: _seq, ...r }) => r)).toEqual([{ id: 0, phase: 'draw', hook: 'ui.render', input: { component: 'ToolUse', requestId: 'tu-1', tool: 'mcp__handoff-compaction__handoff_compaction', isExpanded: false }, result: '● handoff_compaction  writing the frontier' }]);
   });
 

@@ -41,9 +41,6 @@ export function rewriteLines(total: { before: RewriteSize; after: RewriteSize },
   ];
 }
 
-/** The result's line for a `rewrite: true` no notice asked for. */
-export const REWRITE_IGNORED = 'rewrite ignored: no notice has said your frontier is over-sized, so this call was applied as an ordinary one and what it left out stays.';
-
 /** The notes on a list a rewrite could not take as sent. */
 export const rewriteNotes = {
   nothingToActOn: (at: string): string => `${at} has nothing to act on in a rewrite: ignored.`,

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { fakeEngine, typePrompt, usage, type Script } from './fakes/engine.ts';
 import { PROMPT_WORDS_KEPT } from '../plugins/handoff-compaction/src/ledger.ts';
-import { fromFacts, store, transcript } from './fakes/session.ts';
+import { A1, begin as session, cleanup, fromFacts, rows, spawn, step as read, store, transcript } from './fakes/session.ts';
 import { until } from './fakes/until.ts';
 
 // The adapter's wiring of session-lifetime facts: a new turn ends the request-too-long inference (D8), the user's
@@ -14,6 +14,7 @@ import { until } from './fakes/until.ts';
 type Fake = ReturnType<typeof fakeEngine>;
 const fakes: Fake[] = [];
 afterEach(() => {
+  cleanup();
   for (const f of fakes.splice(0)) {
     expect(f.unscripted, 'every $ call the plugin made was scripted').toEqual([]);
     f.cleanup();
@@ -37,6 +38,31 @@ const messages = [
 const ask = (f: Fake) => f.dispatch('session.compact', { trigger: 'auto', messages }, async () => ({ skip: 'native ran' }));
 const WAITING = { skip: "handoff-compaction: holding Claude Code's compaction for main until its frontier is stored or the ceiling is reached" };
 
+describe('a compaction ask with nothing to compact, and one the user typed', () => {
+  const A = 'a1b2c3d4e5';
+  it.each([['manual', undefined], ['auto', undefined], ['auto', A]])('leaves a %s ask over no messages to Claude Code untouched: no wake, no line, no row (agent %s)', async (trigger, agentId) => {
+    const f = await begin();
+    if (agentId !== undefined) await spawn(f);
+    const before = f.texts(), passed: unknown[] = [], e = { trigger, ...(agentId ? { agentId } : {}), messages: [] };
+    const out = await f.dispatch('session.compact', e, async (x: unknown) => (passed.push(x), { skip: 'native ran' }));
+    expect([out, passed.length, passed[0] === e, f.texts()]).toEqual([{ skip: 'native ran' }, 1, true, before]);
+    expect((await rows(f)).filter((row) => row.event === 'compact')).toEqual([]);
+  });
+
+  it('still decides an ask over a single message', async () => {
+    const f = await begin();
+    await step(f, 64_000);
+    expect(await f.dispatch('session.compact', { trigger: 'auto', messages: messages.slice(0, 1) }, async () => ({ skip: 'native ran' }))).toEqual(WAITING);
+  });
+
+  it('a mechanical wake after a failed typed /compact says the user asked for it and names no ceiling', async () => {
+    const f = await begin();
+    await step(f, 64_000);
+    const r = await f.dispatch('session.compact', { trigger: 'manual', messages: transcript() }, async () => { throw new Error('the summarizer failed'); });
+    expect(fromFacts(r)[1]!.text.split(', and you had not called')[0]).toBe('[handoff-compaction: no frontier written by the model] The user asked for this compaction with /compact at 64k tokens');
+  });
+});
+
 describe('a request too long (D8)', () => {
   it('reads a second held ask with no step between as too long inside a turn, but not across a new turn', async () => {
     const f = await begin();
@@ -46,6 +72,35 @@ describe('a request too long (D8)', () => {
     expect(await ask(f)).toEqual(WAITING);
     const r = await ask(f); // the same turn, no step between: too long, so the mechanical wake
     expect(r.messages[1].text).toMatch(/^\[handoff-compaction: no frontier written by the model\].*Claude Code reported your request too long/);
+  });
+});
+
+/** One automatic ask: held, or answered with a wake. */
+const answered = async (f: Fake, agentId?: string): Promise<'hold' | 'wake'> =>
+  (await f.dispatch('session.compact', { trigger: 'auto', messages: transcript(), ...(agentId ? { agentId } : {}) }, async () => ({ skip: 'native ran' }))).skip !== undefined ? 'hold' : 'wake';
+
+describe('a held ask that ended with its turn is never the base of a too-long judgement', () => {
+  const ends = ['answer', 'aborted', 'error'].flatMap((reason): [string, string | undefined][] => [[reason, undefined], [reason, A1]]);
+  it.each(ends)('holds the ask Claude Code sends after a %s turn and before the next turn.start (agent %s)', async (reason, agentId) => {
+    const f = await session({ window: 200_000 });
+    if (agentId) await spawn(f);
+    await read(f, 110_000, agentId);
+    expect(await answered(f, agentId)).toBe('hold');
+    await f.dispatch('turn.complete', { reason, answer: '', durationMs: 1, isAborted: reason === 'aborted', turnId: 't1', ...(agentId ? { agentId } : {}) }, async () => ({}));
+    expect(await answered(f, agentId)).toBe('hold');
+    expect(await answered(f, agentId)).toBe('wake'); // a second ask inside one turn, no step between: too long
+  });
+
+  it.each([undefined, A1])('holds the first ask after a plugin reload that came between a held ask and its request completing (agent %s)', async (agentId) => {
+    const state = new Map<string, { value: unknown; version: number }>(), files = {};
+    const first = await session({ window: 200_000, state, files });
+    if (agentId) await spawn(first);
+    await read(first, 110_000, agentId);
+    expect(await answered(first, agentId)).toBe('hold');
+    await first.dispatch('tool.call', { tool: 'Read', tool_use_id: 'tu-r', file_path: '/w/a.ts', ...(agentId ? { agentId } : {}) }, async () => ({ result: 'ok' })); // a hook after the ask writes what a restart keeps
+    const after = await session({ window: 200_000, state, files, home: first.home });
+    if (agentId) await spawn(after); // Claude Code still lists the agent
+    expect([await answered(after, agentId), await answered(after, agentId)]).toEqual(['hold', 'wake']);
   });
 });
 
@@ -102,6 +157,7 @@ describe('a session across a restart', () => {
     const first = await begin({ state, files });
     await first.dispatch('classic.Stop', { background_tasks: [{ id: 'b7', type: 'shell', status: 'running', description: 'Sleep', command: 'sleep 1800' }], session_crons: [] }, async () => ({}));
     const f = await begin({ state: kept(state), files, home: first.home }, reason);
+    await step(f, 40_000);
     await step(f, 125_000);
     expect((await ask(f)).messages[0].text).toContain(shells);
   });
@@ -178,6 +234,7 @@ describe('the skills across a restart', () => {
       await after.dispatch('skill.prompt', { skill: 'ponytail', text: 'NEW PONYTAIL', frontmatter: {} }, async () => ({ text: 'NEW PONYTAIL' }));
       return { result: 'loaded' };
     });
+    await step(after, 40_000);
     await step(after, 125_000);
     const facts = (await ask(after)).messages[0].text;
     expect(facts).toContain('## Skills in force, as loaded\n### ponytail (unknown source, pinned)\nNEW PONYTAIL\n### god-speed (unknown source, pinned)\nGOD SPEED BODY');
@@ -192,6 +249,7 @@ describe("the party's work, from its finished tool calls", () => {
     await f.dispatch('tool.call', { tool: 'Edit', tool_use_id: 'e1', file_path: '/w/edited.ts' }, async () => ({ result: {}, text: 'ok' }));
     await f.dispatch('tool.call', { tool: 'Write', tool_use_id: 'w1', file_path: '/w/denied.ts' }, async () => ({ deny: 'not allowed' }));
     await f.dispatch('tool.call', { tool: 'TodoWrite', tool_use_id: 't1', todos: [{ content: 'ship', status: 'in_progress' }] }, async () => ({ result: {}, text: 'ok' }));
+    await step(f, 40_000);
     await step(f, 125_000);
     const facts = (await ask(f)).messages[0].text;
     expect(facts).toContain('## Files touched, newest first (R read, E edited, W written)\nE /w/edited.ts\nR /w/read.ts');
@@ -236,6 +294,7 @@ describe("the user's answers to AskUserQuestion", () => {
     await read;
     await typePrompt(f, `typed 0. ${'w '.repeat(PROMPT_WORDS_KEPT)}`);
     await typePrompt(f, 'typed 1.');
+    await step(f, 40_000);
     await step(f, 125_000);
     const text = (await ask(f)).messages[0].text;
     expect(text).toContain("## The user's messages, oldest first (2 of 3 recorded, 1 of them answering your questions; the 1 oldest recorded are not carried: look_back finds them)");

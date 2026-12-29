@@ -1,3 +1,4 @@
+import { callAborted } from './bounded';
 import { absent } from './disk';
 import { pluginLogDir } from './plugin-log';
 
@@ -6,12 +7,12 @@ export type Size = { tokens: number } | { percent: number };
 
 /** Each party's sizes: the ceiling (with no frontier stored, the context at which a mechanical wake is installed), where the first nudge goes out, the room after each wake as large, and the growth between nudges, each a token count or a percentage of the party's max context; `nudgeRoom`, only when its variable is set, the working room: the growth above the party's floor (its first reading ever, or its first after a compaction) at which its first nudge goes out instead of at the nudge start. */
 export type PartySizes = { ceiling: Size; nudgeStart: Size; nudgeEvery: Size; nudgeRoom?: Size };
-export const DEFAULT_MAIN: PartySizes = { ceiling: { percent: 60 }, nudgeStart: { percent: 15 }, nudgeEvery: { percent: 5 } };
+export const DEFAULT_MAIN: PartySizes = { ceiling: { percent: 60 }, nudgeStart: { tokens: 125_000 }, nudgeEvery: { tokens: 25_000 } };
 /** The ceiling is a share of the sub-agent's max context (160k on 200k, 800k on 1m); the nudges are token counts, the same on every max context, and late: every compaction re-writes Claude Code's own blocks at the cache-write price (28k to 33k tokens on a measured sub-agent) and the party reads its way back in, which on measured sub-agent runs cost what a smaller context saved. */
-export const DEFAULT_SUBAGENT: PartySizes = { ceiling: { percent: 80 }, nudgeStart: { tokens: 165_000 }, nudgeEvery: { tokens: 65_000 } };
+export const DEFAULT_SUBAGENT: PartySizes = { ceiling: { percent: 80 }, nudgeStart: { tokens: 125_000 }, nudgeEvery: { tokens: 25_000 } };
 /** The fallback: a sub-agent's max context while its model's window is not known. The smallest window the Models API lists, and the one Claude Code itself takes for a model it does not know: a ceiling reached early costs a mechanical wake, one set too high a request too long. Main's max context defaults to the window `$.session.usage()` reports. */
 /** Main's finish start: the context from which main is told to compact at the end of its whole work, before the final report. A token count: what a compaction leaves behind does not grow with the max context. */
-export const DEFAULT_MAIN_FINISH_START: Size = { tokens: 100_000 };
+export const DEFAULT_MAIN_FINISH_START: Size = { tokens: 125_000 };
 export const DEFAULT_SUBAGENT_MAX_CONTEXT = 200_000;
 /** A sub-agent's max context when its model id carries the API's own `[1m]` context marker. */
 export const MARKED_SUBAGENT_MAX_CONTEXT = 1_000_000;
@@ -217,7 +218,7 @@ export async function sayRenamedOnce(names: readonly string[], seam: RenamedSeam
  * One option variable, read through the adapter's own getter into `env`: its value when set, and for a read that failed the line naming it, the option then at its default.
  * Unset, the old name's getter (`getRenamedFrom`, reading `renamedFromVar(name)`) supplies it, honoured, and `env.renamed` gets the old name, which `sayRenamedOnce` says.
  */
-export async function readOptionVarInto(env: { vars: Record<string, string>; readErrors: string[]; renamed?: string[] }, name: string, get: () => Promise<string | undefined>, getRenamedFrom?: () => Promise<string | undefined>): Promise<void> {
+export async function readOptionVarInto(env: { vars: Record<string, string>; readErrors: string[]; renamed?: string[]; aborted?: unknown }, name: string, get: () => Promise<string | undefined>, getRenamedFrom?: () => Promise<string | undefined>): Promise<void> {
   let reading = name;
   try {
     let value = await get();
@@ -228,16 +229,17 @@ export async function readOptionVarInto(env: { vars: Record<string, string>; rea
     }
     if (value !== undefined) env.vars[name] = value;
   } catch (error) {
+    if (callAborted(error instanceof Error ? error.message : String(error))) env.aborted = error;
     env.readErrors.push(`handoff-compaction: reading ${reading} failed: ${error instanceof Error ? error.message : String(error)}; using the default`);
   }
 }
 
-/** A nudge start at or past the ceiling in the same unit: both are kept, the user is told. Across units only the max context decides, and with a working room set the nudge start decides nothing. */
+/** A nudge start at or past the ceiling in the same unit: both are kept, the user is told where the nudges start instead (nudge.ts `heldStart`). Across units only the max context decides, and with a working room set the nudge start decides nothing. */
 function nudgeAfterCeiling(party: 'main' | 'subagent', { nudgeStart: start, ceiling, nudgeRoom }: PartySizes): string | undefined {
   if (nudgeRoom !== undefined) return undefined;
   const past = 'tokens' in start && 'tokens' in ceiling ? start.tokens >= ceiling.tokens : 'percent' in start && 'percent' in ceiling ? start.percent >= ceiling.percent : false;
   if (!past) return undefined;
-  return `handoff-compaction: env ${OPTION_ENV[`${party}NudgeStart`]} ${formatSize(start)} is not below ${OPTION_ENV[`${party}Ceiling`]} ${formatSize(ceiling)}; no nudge goes out before the ceiling`;
+  return `handoff-compaction: env ${OPTION_ENV[`${party}NudgeStart`]} ${formatSize(start)} is not below ${OPTION_ENV[`${party}Ceiling`]} ${formatSize(ceiling)}; the nudges start two ${OPTION_ENV[`${party}NudgeEvery`]} below the ceiling`;
 }
 
 /**

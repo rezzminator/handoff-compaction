@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { FRONTIER_FILE, LEGACY_DIR, loadParty, notSaved, PartyFiles, partyRoot, projectName, STATE_FILE, writeWhole } from '../plugins/handoff-compaction/src/disk.ts';
+import { FRONTIER_FILE, LEGACY_DIR, loadParty, notSaved, PartyFiles, partyRoot, projectName, readLines, STATE_FILE, WHOLE_COPY, writeWhole } from '../plugins/handoff-compaction/src/disk.ts';
+import type { FileProblem, Fs } from '../plugins/handoff-compaction/src/disk.ts';
 import { memFs } from './fakes/fs.ts';
 import { emptyHeld, listApply, type Held } from '../plugins/handoff-compaction/src/lists.ts';
 import { until } from './fakes/until.ts';
@@ -293,6 +294,17 @@ describe('the old layout, moved to frontier.json and state.json at the first loa
     expect(Object.keys(ok.files).sort()).toEqual(NEW);
   });
 
+  it('leaves the old files where they are on a Claude Code without rename, no failure named, and moves them once it has one', async () => {
+    const fs = oldFs(), lacking = { ...fs, rename: undefined, remove: undefined };
+    for (let load = 0; load < 2; load += 1) {
+      const out = await loadParty(lacking, R, async () => []);
+      expect([got(out.held), out.problems, out.migrated, out.unsaved]).toEqual([WANT, [], [], []]);
+      expect(Object.fromEntries(Object.keys(OLD).map((file) => [file, fs.files[`${R}/${file}`]]))).toEqual(OLD);
+    }
+    expect((await loadParty(fs, R, async () => [])).unsaved).toEqual([]);
+    expect(Object.keys(fs.files).sort()).toEqual([...NEW, `${R}/${FRONTIER_FILE}${WHOLE_COPY}`, `${R}/${STATE_FILE}${WHOLE_COPY}`].sort());
+  });
+
   it('takes an old file newer than frontier.json over it, names it, and moves it like the rest', async () => {
     const newer = json({ orders: { next_id: 1, items: [] }, decisions: { next_id: 1, items: [] }, done: OLD_DONE, remaining: { next_id: 1, items: [] }, blocked: { next_id: 1, items: [] }, findings: { next_id: 1, items: [] }, objective: 'ship it', next: 'wire it' });
     const state = json({ floor: 42_000, settled: true, rounds: 1, modelSwitch: WANT.modelSwitch, kept: {} });
@@ -317,6 +329,82 @@ describe('the old layout, moved to frontier.json and state.json at the first loa
     const fs = { ...disk, write: async (path: string, text: string) => { temps.push(path); refuse('write'); await disk.write(path, text); }, rename: async (from: string, to: string) => { refuse('rename'); await disk.rename(from, to); } };
     const caught = await writeWhole(fs, `${R}/a`, 'new').then(() => undefined, (error: Error) => error.message);
     expect([caught, temps.length, new Set(temps).size, disk.files]).toEqual([thrown, tries, tries, { [`${R}/a`]: thrown === undefined ? 'new' : 'as it was' }]);
+  });
+
+  // `$.fs.rename` and `$.fs.remove` came to Claude Code after its function hooks did: an older one has neither.
+  it.each<[string, (disk: ReturnType<typeof memFs>) => Partial<Fs>]>([
+    ['no remove, its rename refused once with EBUSY', (disk) => { let left = 1; return { remove: undefined, rename: async (from, to) => { if (left-- > 0) throw new Error(busy('rename')); await disk.rename(from, to); } }; }],
+    ['a remove that throws instead of rejecting, its rename refused once', (disk) => { let left = 1; return { remove: () => { throw new TypeError('$.fs.remove is not a function'); }, rename: async (from, to) => { if (left-- > 0) throw new Error(busy('rename')); await disk.rename(from, to); } }; }],
+    ['neither rename nor remove', () => ({ rename: undefined, remove: undefined })],
+    ['neither, its write refused twice with EBUSY', (disk) => { let left = 2; return { rename: undefined, remove: undefined, write: async (path, text) => { if (left-- > 0) throw new Error(busy('write')); await disk.write(path, text); } }; }],
+  ])('writes the frontier and state.json on a Claude Code with %s', async (_name, lacking) => {
+    const disk = memFs(), files = new PartyFiles(R), held = Object.assign(emptyHeld(), { next: 'wire it', floor: 42_000 });
+    files.changed('next'), files.changed('floor');
+    expect(await files.flush({ ...disk, ...lacking(disk) }, held)).toEqual([]);
+    expect([frontierOf(disk).next, stateOf(disk).floor, files.due]).toEqual(['wire it', 42_000, false]);
+  });
+
+  it.each<[string, string, number, string, FileProblem[]]>([
+    ['the frontier emptied', FRONTIER_FILE, 0, 'new', [{ file: FRONTIER_FILE, error: 'Unexpected end of JSON input', copy: true }]],
+    ['the frontier cut after its first brace', FRONTIER_FILE, 1, 'new', [{ file: FRONTIER_FILE, error: "Expected property name or '}' in JSON at position 1 (line 1 column 2)", copy: true }]],
+    ['its copy emptied, the frontier not reached', `${FRONTIER_FILE}${WHOLE_COPY}`, 0, 'old', []],
+  ])('reads a whole frontier back after a write in place was cut short, naming the torn file: %s', async (_name, torn, left, next, named) => {
+    const disk = memFs(), inPlace: Fs = { ...disk, rename: undefined, remove: undefined }, files = new PartyFiles(R), held = Object.assign(emptyHeld(), { next: 'old' });
+    files.changed('next');
+    expect(await files.flush(inPlace, held)).toEqual([]);
+    held.next = 'new', files.changed('next');
+    const cut: Fs = { ...inPlace, write: async (path, text) => { if (path !== `${R}/${torn}`) return disk.write(path, text); disk.files[path] = text.slice(0, left); throw new Error('cut'); } };
+    expect(await files.flush(cut, held)).toEqual([{ file: FRONTIER_FILE, error: 'cut' }]);
+    const back = await new PartyFiles(R).load(inPlace), again = await new PartyFiles(R).load(inPlace);
+    expect([back.held.next, back.problems, again.held.next, again.problems]).toEqual([next, named, next, []]);
+  });
+
+  /** A disk with no `$.fs.rename` whose next write of `cut()` stores `left` characters and rejects. */
+  const older = (cut: () => string | undefined, left = 3) => {
+    const disk = memFs(), inPlace: Fs = { ...disk, rename: undefined, remove: undefined };
+    const fs: Fs = { ...inPlace, write: async (path, text) => { if (path !== cut()) return disk.write(path, text); disk.files[path] = text.slice(0, left); throw new Error('cut'); } };
+    return { disk, inPlace, fs };
+  };
+
+  it('says a first save cut in its copy, never reading it as a party with nothing', async () => {
+    const root = `${R}-first`, { inPlace, fs } = older(() => `${root}/${FRONTIER_FILE}${WHOLE_COPY}`);
+    const files = new PartyFiles(root), held = Object.assign(emptyHeld(), { next: 'new' });
+    files.changed('next');
+    await files.flush(fs, held);
+    expect((await new PartyFiles(root).load(inPlace)).problems).toEqual([{ file: FRONTIER_FILE, error: 'it is missing and the whole copy beside it was cut short' }]);
+  });
+
+  it.each([['the frontier again', FRONTIER_FILE, 'new'], ['its copy', `${FRONTIER_FILE}${WHOLE_COPY}`, 'newer']])('keeps one whole frontier when the save after a cut one cuts %s', async (name, second, want) => {
+    const root = `${R}-twice-${want}`;
+    let torn = `${root}/${FRONTIER_FILE}`;
+    const { inPlace, fs } = older(() => torn), files = new PartyFiles(root), held = Object.assign(emptyHeld(), { next: 'old' });
+    files.changed('next');
+    await files.flush(inPlace, held);
+    held.next = 'new', files.changed('next');
+    await files.flush(fs, held);
+    torn = `${root}/${second}`, held.next = 'newer', files.changed('next');
+    await files.flush(fs, held);
+    expect((await new PartyFiles(root).load(inPlace)).held.next, name).toBe(want);
+  });
+
+  it('keeps every history line when a write in place is cut short, each once', async () => {
+    const root = `${R}-history`, path = `${root}/history/next.jsonl`;
+    let torn: string | undefined;
+    const { disk, inPlace, fs } = older(() => torn), files = new PartyFiles(root), held = emptyHeld();
+    const values = () => disk.files[path]!.trimEnd().split('\n').map((line) => (JSON.parse(line) as { text: string }).text);
+    const set = (next: string) => { const before = held.next; held.next = next; files.changed('next', before === undefined ? undefined : [{ text: before, left: 'edited' } as never]); };
+    set('one'), await files.flush(inPlace, held);
+    set('two'), await files.flush(inPlace, held);
+    torn = path, set('three');
+    expect(await files.flush(fs, held)).toEqual([{ file: 'history/next.jsonl', error: 'cut' }]);
+    torn = undefined;
+    expect(await files.flush(fs, held)).toEqual([]);
+    expect(values()).toEqual(['one', 'two']);
+  });
+
+  it('reads a JSON Lines file as it is where the API can rename, its copy left by an older Claude Code unread', async () => {
+    const disk = memFs({ [`${R}/a.jsonl`]: 'x\n', [`${R}/a.jsonl${WHOLE_COPY}`]: 'x\ny\n' });
+    expect(await readLines(disk, `${R}/a.jsonl`)).toEqual({ text: 'x\n', cut: false });
   });
 
   it.each([

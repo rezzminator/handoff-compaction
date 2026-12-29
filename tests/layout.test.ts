@@ -133,8 +133,8 @@ describe('layout gates (D22)', () => {
   it('(4) names a reference option row missing, extra or with a default the code does not have', () => {
     const row = (name: string, def: string): string => `| \`${name}\` | size | \`${def}\` | x |`;
     const cells: [string, string][] = [
-      ['MAIN_MAX_CONTEXT', 'window'], ['MAIN_CEILING', '70%'], ['MAIN_NUDGE_ROOM', 'unset'], ['MAIN_NUDGE_START', '15%'], ['MAIN_FINISH_START', '100k'],
-      ['SUBAGENT_MAX_CONTEXT', 'model'], ['SUBAGENT_CEILING', '80%'], ['SUBAGENT_NUDGE_ROOM', '60k'], ['SUBAGENT_NUDGE_START', '165k'], ['SUBAGENT_NUDGE_EVERY', '20%'],
+      ['MAIN_MAX_CONTEXT', 'window'], ['MAIN_CEILING', '70%'], ['MAIN_NUDGE_ROOM', 'unset'], ['MAIN_NUDGE_START', '125k'], ['MAIN_FINISH_START', '125k'],
+      ['SUBAGENT_MAX_CONTEXT', 'model'], ['SUBAGENT_CEILING', '80%'], ['SUBAGENT_NUDGE_ROOM', '60k'], ['SUBAGENT_NUDGE_START', '125k'], ['SUBAGENT_NUDGE_EVERY', '20%'],
       ['CEILING_NATIVE', '0'], ['IGNORE_MODELS', 'haiku'], ['IGNORE_CEILING', '250k'], ['KEEP_SKILLS', 'none'], ['SUBAGENT_CALL_COMPACTS', 'none'], ['FRONTIER_WARN_CHARS', '12000'], ['FRONTIER_MAX_TOKENS', '25000'], ['DEBUG', '1'], ['MAIN_FORK', '0'], ['MAIN_FORK_EFFORT', 'unset'], ['EXTRA', '1'],
     ];
     const table = cells.map(([name, def]) => row(`HANDOFF_COMPACTION_${name}`, def)).join('\n');

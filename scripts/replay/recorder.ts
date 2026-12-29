@@ -127,7 +127,7 @@ function envSet($: EngineInterface, name: string, value: string | undefined): un
 }
 
 /** The plugin's state keys: Claude Code requires each ref's plugin and key as string literals, so each is spelled out; `tests/replay.test.ts` holds this list to the adapter's. */
-export const STATE_KEYS = ['calls', 'cards', 'copies', 'orders', 'prompts', 'shells', 'skills'] as const;
+export const STATE_KEYS = ['calls', 'cards', 'copies', 'orders', 'prompts', 'shells', 'skills', 'tasks'] as const;
 
 function stateGet($: EngineInterface, ref: { key: string; id?: string }): unknown {
   switch (ref.key) {
@@ -138,6 +138,7 @@ function stateGet($: EngineInterface, ref: { key: string; id?: string }): unknow
     case 'prompts': return $.state.get({ plugin: 'handoff-compaction', key: 'prompts', id: ref.id } as never);
     case 'shells': return $.state.get({ plugin: 'handoff-compaction', key: 'shells' } as never);
     case 'skills': return $.state.get({ plugin: 'handoff-compaction', key: 'skills', id: ref.id } as never);
+    case 'tasks': return $.state.get({ plugin: 'handoff-compaction', key: 'tasks' } as never);
     default: throw new Error(`recorder: state key ${ref.key} is not in STATE_KEYS (scripts/replay/recorder.ts)`);
   }
 }
@@ -151,6 +152,7 @@ function stateSet($: EngineInterface, ref: { key: string; id?: string }, value: 
     case 'prompts': return $.state.set({ plugin: 'handoff-compaction', key: 'prompts', id: ref.id } as never, value as never);
     case 'shells': return $.state.set({ plugin: 'handoff-compaction', key: 'shells' } as never, value as never);
     case 'skills': return $.state.set({ plugin: 'handoff-compaction', key: 'skills', id: ref.id } as never, value as never);
+    case 'tasks': return $.state.set({ plugin: 'handoff-compaction', key: 'tasks' } as never, value as never);
     default: throw new Error(`recorder: state key ${ref.key} is not in STATE_KEYS (scripts/replay/recorder.ts)`);
   }
 }
@@ -313,15 +315,15 @@ async function* invokeSteps(hook: string, $: EngineInterface, e: unknown, next: 
 export const RECORDED = ['session.start', 'tool.call', 'session.compact', 'turn.step', 'turn.start', 'turn.complete', 'prompt.submit', 'prompt.attachment', 'prompt.section', 'session.append', 'skill.prompt', 'tool.offer', 'agent.spawn', 'classic.SessionStart', 'classic.Stop', 'classic.SubagentStop', 'session.end'] as const;
 let unrecorded: string[] = [];
 /** The recorded events the plugin registers under a matcher, each recorded under that same matcher: what the engine narrows to is what the recording holds. */
-export const MATCHED: Partial<Record<(typeof RECORDED)[number], Record<string, string | readonly string[]>>> = { 'session.append': { door: ['delivery', 'prompt', 'command', 'note'] } };
+export const MATCHED: Partial<Record<(typeof RECORDED)[number], Record<string, unknown>>> = { 'session.append': { door: ['delivery', 'prompt', 'command', 'note'] }, 'session.compact': { messages: { role: ['user', 'assistant'] } } };
 /** The plugin's draw hooks reach the engine as registered, with the engine's own `$`, and are never replayed: a draw decides nothing a replay holds, and tests/wake-row.test.ts and tests/call-row.test.ts hold what they draw. A `UserMessage` draw is written as a `draw` row (`userDraw`), so the recording holds the id Claude Code draws each user row under, and so is a handoff_compaction call's `ToolUse` draw (`callDraw`), so it holds what the call's row drew. */
 export const DRAWN = { event: 'ui.render', matchers: [{ component: 'UserMessage' }, { component: 'ToolUse' }, { component: 'ToolResult' }, { component: 'AssistantMessage' }] } as const;
 const draws = new Map<string, (...args: any[]) => any>();
 const drawn = new Set<string>();
 /** A `UserMessage` draw: the plugin's answer, written once per id, text and answer (`engine` when it passed the row on), with the head of the text. */
-function userDraw($: EngineInterface, e: any, next: (e: any) => unknown): unknown {
+function userDraw($: EngineInterface, e: any, next: ((e: any) => unknown) & { signal: AbortSignal }): unknown {
   let passed: unknown, called = false;
-  const answer = (draws.get('UserMessage') ?? passOn)($, e, (x: unknown) => ((called = true), (passed = next(x))));
+  const answer = (draws.get('UserMessage') ?? passOn)($, e, Object.assign((x: unknown) => ((called = true), (passed = next(x))), { signal: next.signal }));
   const write = (result: unknown): unknown => {
     const text = String(e?.props?.text ?? ''), drew = called && result === passed ? 'engine' : result, key = json([e?.requestId, text, e?.props?.isExpanded, drew]);
     if (!drawn.has(key)) (drawn.add(key), writeRow($, { id: 0, phase: 'draw', hook: 'ui.render', input: { component: 'UserMessage', requestId: e?.requestId, text: text.slice(0, 200), chars: text.length, origin: e?.props?.origin, isExpanded: e?.props?.isExpanded }, result: drew }));
@@ -332,9 +334,9 @@ function userDraw($: EngineInterface, e: any, next: (e: any) => unknown): unknow
 /** A drawn tree's text: a column's children one line each, a row's run together. */
 const flat = (node: unknown): string => (typeof node === 'string' ? node : typeof node === 'object' && node !== null ? ((node as any).children ?? []).map(flat).join((node as any).props?.flexDirection === 'column' ? '\n' : '') : '');
 /** A handoff_compaction call's `ToolUse` draw: the plugin's answer as its text (`engine` when it passed the row on), written once per id, expansion and text; every other tool's row passes unrecorded. */
-function callDraw($: EngineInterface, e: any, next: (e: any) => unknown): unknown {
+function callDraw($: EngineInterface, e: any, next: ((e: any) => unknown) & { signal: AbortSignal }): unknown {
   let passed: unknown, called = false;
-  const answer = (draws.get('ToolUse') ?? passOn)($, e, (x: unknown) => ((called = true), (passed = next(x))));
+  const answer = (draws.get('ToolUse') ?? passOn)($, e, Object.assign((x: unknown) => ((called = true), (passed = next(x))), { signal: next.signal }));
   if (typeof e?.props?.tool !== 'string' || !e.props.tool.endsWith('__handoff_compaction')) return answer;
   const write = (result: unknown): unknown => {
     const drew = called && result === passed ? 'engine' : flat(result), key = json(['ToolUse', e?.requestId, e?.props?.isExpanded, drew]);
@@ -361,7 +363,7 @@ export const register: Register = (on: On, options) => {
   unrecorded = unrecorded.concat([...hooks.keys()].filter((name) => !(RECORDED as readonly string[]).includes(name)));
   on('session.start', async ($, e, next) => invoke('session.start', $, e, next) as any);
   on('tool.call', async ($, e, next) => invoke('tool.call', $, e, next) as any);
-  on('session.compact', async ($, e, next) => invoke('session.compact', $, e, next) as any);
+  on('session.compact', MATCHED['session.compact'] as any, async ($, e, next) => invoke('session.compact', $, e, next) as any);
   on('turn.step', async function* ($, e, next) { return (yield* invokeSteps('turn.step', $, e, next) as AsyncGenerator<any, any, any>) as any; });
   on('turn.start', async ($, e, next) => invoke('turn.start', $, e, next) as any);
   on('turn.complete', async ($, e, next) => invoke('turn.complete', $, e, next) as any);

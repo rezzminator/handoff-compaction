@@ -107,15 +107,51 @@ const topLevelBoundary = String.raw`checked 0 awk '
 export function boundaryArgv(file: string): string[] {
   return ['sh', '-c', `${checked}checked 1 grep -a -n '"subtype":"compact_boundary"' "$1" | ${topLevelBoundary} | checked 0 tail -n 1${finish}`, 'sh', file];
 }
+/** Where a page of the transcript starts: its line number, the bytes before it, and the ids of the AskUserQuestion calls read so far (space-joined), whose results may lie on a later page. */
+export type PageStart = { line: number; offset: number; asked: string };
 /**
- * One page of the transcript's conversation rows from line `from` on (`{"parentUuid"…` rows: messages, attachments and
- * compaction boundaries, never Claude Code's request copies), numbered, images emptied, while the page fits 3,000,000 bytes;
- * a row over that alone is printed as an `oversized` record. A page that stops early ends `@next:{line}`, the line the next
- * page starts at. Every line is read, so no stage upstream is cut off mid-write (ledger-rebuild.ts `transcriptEntries`).
+ * The page's one pass, in awk. `wanted` keeps the rows the reply lookup can use (ledger-rebuild.ts `promptReplies`,
+ * `withdrawnPrompts`): typed prompts, answered questions, assistant text, queued commands, compaction boundaries and
+ * enqueued or pulled-back queue rows. It errs towards keeping and never leans on key order. `strip` is STRIP_IMAGES
+ * without awk intervals, which older BSD awk lacks. A pass that ends short of the file's size, or starts past it, failed,
+ * never "no more rows". A page hands the next one the newest 2000 ids alone: one argument of a command holds 128 KiB.
  */
-export function pageArgv(file: string, from: number): string[] {
-  const page = `checked 0 env LC_ALL=C awk '{ if (more) next; n += length($0) + 1; if (n > 3000000 && printed) { more = $0; sub(/:.*/, "", more); next } if (length($0) > 3000000) { s = $0; sub(/:.*/, "", s); print s ":{\"type\":\"oversized\"}" } else print; printed = 1 } END { if (more) print "@next:" more }'`;
-  return ['sh', '-c', `${checked}checked 0 env LC_ALL=C awk -v from="$2" 'NR >= from && /^\{"parentUuid"/ { print NR ":" $0 }' "$1" | ${STRIP_IMAGES} | ${page}${finish}`, 'sh', file, String(from)];
+const PAGE = String.raw`
+function note(id) { if (!(id in asked)) { asked[id] = 1; order[++count] = id } }
+function ids(s,   p, q) { while ((p = index(s, "\"id\":\"")) > 0) { s = substr(s, p + 6); q = index(s, "\""); if (q > 1) note(substr(s, 1, q - 1)) } }
+function answered(   s, p, q) { s = $0; while ((p = index(s, "\"tool_use_id\":\"")) > 0) { s = substr(s, p + 15); q = index(s, "\""); if (q > 1 && (substr(s, 1, q - 1) in asked)) return 1 } return 0 }
+function queued() { return index($0, "\"type\":\"queue-operation\"") && (index($0, "\"operation\":\"enqueue\"") || index($0, "\"operation\":\"popAll\"")) }
+function wanted() {
+  if ($0 ~ /"subtype":"compact_boundary"|"type":"(assistant|attachment|queue-operation)"/) {
+    if (queued() || index($0, "\"subtype\":\"compact_boundary\"")) return 1
+    if (index($0, "\"type\":\"assistant\"")) { if (index($0, "\"name\":\"AskUserQuestion\"")) { ids($0); return 1 } if (index($0, "\"type\":\"text\"")) return 1 }
+    if (index($0, "\"type\":\"attachment\"") && index($0, "queued_command")) return 1
+  }
+  if (index($0, "\"type\":\"user\"")) return !index($0, "\"type\":\"tool_result\"") || !index($0, "\"tool_use_id\":\"") || answered()
+  return 0
+}
+function strip(s,   out, p) { out = ""; while ((p = index(s, "\"data\":\"")) > 0) { out = out substr(s, 1, p + 7); s = substr(s, p + 8); if (match(s, /^[A-Za-z0-9+\/=]*"/) && RLENGTH > 200) s = substr(s, RLENGTH) } return out s }
+BEGIN { line = from - 1; off = start + 0; n = split(before, b, " "); for (i = 1; i <= n; i++) note(b[i]); used = 0 }
+{ line++; bytes = length($0) + 1 }
+!/^\{"parentUuid"/ { if (!(replies && /^\{"/ && queued())) { off += bytes; next } }
+/^\{"parentUuid"/ { if (replies && !wanted()) { off += bytes; next } }
+{ row = line ":" strip($0); used += length(row) + 1
+  if (used > 3000000 && printed) { full = 1; list = ""; for (i = (count > 2000 ? count - 1999 : 1); i <= count; i++) list = list " " order[i]; printf "@next:%d %.0f%s\n", line, off, list; exit }
+  off += bytes
+  if (length(row) > 3000000) print line ":{\"type\":\"oversized\"}"; else print row
+  printed = 1 }
+END { if (!full) { if (off < size + 0 || start + 0 > size + 0) { print "the read stopped at byte " off " of " size > "/dev/stderr"; exit 1 } printf "@end:%.0f\n", off } }`;
+/**
+ * One page of the transcript's conversation rows (`{"parentUuid"…` rows: messages, attachments and compaction boundaries,
+ * never Claude Code's request copies) from `at` on, numbered, images emptied, while the page fits 3,000,000 bytes; a row
+ * over that alone is printed as an `oversized` record. `replies` keeps only the rows the reply lookup can use. `tail`
+ * seeks to the page's first byte, so no page reads what an earlier one did. It ends `@next:{line} {offset} {asked ids}`
+ * when more follows, else `@end:{bytes}` (ledger-rebuild.ts `transcriptEntries`). NUL bytes, which a crash can leave and
+ * which cut a line short in BSD awk, become spaces: the same count of bytes.
+ */
+export function pageArgv(file: string, at: PageStart, replies: boolean): string[] {
+  // awk leaves early once a page is full, so `tail` and `tr` may die of a broken pipe: their status and messages are dropped, and the byte count awk checks catches a short read.
+  return ['sh', '-c', `${checked}size=$(wc -c < "$1") || exit 1; tail -c +$(($3 + 1)) "$1" 2>/dev/null | LC_ALL=C tr '\\000' ' ' 2>/dev/null | checked 0 env LC_ALL=C awk -v from="$2" -v start="$3" -v size="$((size))" -v replies="$4" -v before="$5" '${PAGE}'${finish}`, 'sh', file, String(at.line), String(at.offset), replies ? '1' : '0', at.asked];
 }
 export function entryArgv(file: string, entry: number): string[] {
   return ['sh', '-c', `${checked}checked 0 sed -n "\${2}{s/^/\${2}:/;p;q;}" "$1"${finish}`, 'sh', file, String(entry)];

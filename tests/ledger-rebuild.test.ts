@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { execFile } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
-import { ledgerRestore, replyFinder, seqAfter, transcriptFacts } from '../plugins/handoff-compaction/src/ledger-rebuild.ts';
+import { ledgerRestore, replyFinder, seqAfter, transcriptEntries, transcriptFacts, withdrawnPrompts } from '../plugins/handoff-compaction/src/ledger-rebuild.ts';
 import { restartReplies, restartReplyOf } from '../plugins/handoff-compaction/src/restart.ts';
 import { entryArgv, parseEntries, processOutput } from '../plugins/handoff-compaction/src/look-back.ts';
 import { addEntry, factsFor, newLedger } from '../plugins/handoff-compaction/src/ledger.ts';
@@ -132,5 +132,119 @@ describe("the reply entry of each prompt, read through look_back's own reader", 
   it('matches a repeated prompt to the transcript prompt nearest in time, and names none when two are as near', () => {
     const find = replyFinder([{ at: 1000, text: 'yes', line: 4, reply: 'a' }, { at: 5000, text: 'yes', line: 9, reply: 'b' }]);
     expect([find({ at: 1200, text: 'yes' })?.line, find({ at: 4000, text: 'yes' })?.line, find({ at: 3000, text: 'yes' })]).toEqual([4, 9, undefined]);
+  });
+});
+
+describe('a transcript read page by page', () => {
+  const run = async (argv: string[], cwd: string) => {
+    try { return { exitCode: 0, ...(await promisify(execFile)(argv[0]!, argv.slice(1), { cwd, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })) }; }
+    catch (error) { const e = error as { code?: number; stdout?: string; stderr?: string }; return { exitCode: e.code ?? 1, stdout: e.stdout ?? '', stderr: e.stderr ?? '' }; }
+  };
+  const inFile = async <T>(text: string, body: (file: string) => Promise<T>): Promise<T> => {
+    const dir = mkdtempSync(join(tmpdir(), 'fc-pages-'));
+    try {
+      const file = join(dir, 't.jsonl');
+      writeFileSync(file, text);
+      return await body(file);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  };
+  const line = (record: Record<string, unknown>) => JSON.stringify({ parentUuid: null, ...record });
+  const prompt = (content: unknown, more: Record<string, unknown> = {}) => line({ type: 'user', message: { role: 'user', content }, ...more });
+  const big = (tag: string, size: number) => prompt(`${tag} ${'w'.repeat(size)}`);
+  const seen = (entries: LookBackEntry[]) => entries.map((e) => [e.line, e.text.split(' ')[0]]);
+
+  it('reads each page from where the last one ended, never from the top again, and counts the bytes of the file once', async () => {
+    const rows = ['a', 'b', 'c', 'd', 'e', 'f'].map((tag) => big(tag, 1_200_000));
+    const text = `${rows.slice(0, 2).join('\n')}\n{"type":"mode"}\n\0\0\0\n${rows.slice(2).join('\n')}\n`;
+    await inFile(text, async (file) => {
+      let pages = 0;
+      const read = { bytes: 0, rows: 0 };
+      // Once a page is answered, everything before the line the next one starts at is blanked, newlines included: a reader that goes back over it finds its line numbers gone.
+      const spoiling = async (argv: string[], cwd: string) => {
+        const out = await run(argv, cwd), next = /\n@next:(\d+)/.exec(out.stdout)?.[1];
+        pages += 1;
+        if (next !== undefined) {
+          const now = readFileSync(file);
+          let at = 0;
+          for (let n = 1; n < Number(next); n++) at = now.indexOf('\n', at) + 1;
+          writeFileSync(file, now.fill('x', 0, at));
+        }
+        return out;
+      };
+      expect(seen(await transcriptEntries(spoiling, file, false, read))).toEqual([[1, 'a'], [2, 'b'], [5, 'c'], [6, 'd'], [7, 'e'], [8, 'f']]);
+      expect([pages, read]).toEqual([3, { bytes: Buffer.byteLength(text), rows: 6 }]);
+    });
+  });
+
+  it('notes an oversized row, hands over a last line still being written, and empties an image from 200 base64 characters on', async () => {
+    const image = (tag: string, n: number) => prompt([{ type: 'text', text: tag }, { type: 'image', source: { type: 'base64', data: 'A'.repeat(n) } }, { type: 'image', source: { type: 'base64', data: 'B+/='.repeat(60) } }]);
+    const half = prompt('half written').slice(0, 30);
+    await inFile([image('short', 199), big('huge', 3_000_001), image('long', 200), half].join('\n'), async (file) => {
+      const entries = await transcriptEntries(run, file);
+      expect(entries.map((e) => [e.line, e.record === undefined ? e.text : (e.record.type ?? null)])).toEqual([[1, 'user'], [2, 'oversized'], [3, 'user'], [4, half]]);
+      const data = (i: number) => (entries[i]!.record!.message as { content: { source?: { data: string } }[] }).content.slice(1).map((b) => b.source!.data.length);
+      expect([data(0), data(2)]).toEqual([[199, 0], [0, 0]]);
+    });
+  });
+
+  it("hands the reply lookup only the rows it can use, in any key order, an asked question's answer on a later page included", async () => {
+    const at = (n: number) => new Date(Date.UTC(2026, 11, 1, 10, n)).toISOString();
+    const assistant = (content: unknown) => line({ type: 'assistant', message: { role: 'assistant', content } });
+    const use = (id: string, name: string) => assistant([{ type: 'tool_use', id, name, input: {} }]);
+    const result = (id: string, content = 'ok') => prompt([{ tool_use_id: id, type: 'tool_result', content }]);
+    const queue = (operation: string) => JSON.stringify({ operation, type: 'queue-operation', timestamp: at(1), content: 'words' });
+    const rows: [string, boolean][] = [
+      [prompt('typed'), true],
+      [JSON.stringify({ parentUuid: null, message: { content: 'typed, keys turned', role: 'user' }, type: 'user' }), true],
+      [assistant([{ text: 'said', type: 'text' }]), true],
+      [assistant([{ type: 'thinking', thinking: 'quoted {"type":"text"}' }]), false],
+      [use('toolu_read', 'Read'), false],
+      [result('toolu_read', 'subtype compact_boundary AskUserQuestion queued_command'), false],
+      [use('toolu_ask', 'AskUserQuestion'), true],
+      ...[1, 2, 3].map((n): [string, boolean] => [big(`filler${n}`, 1_200_000), true]),
+      [result('toolu_other'), false],
+      [result('toolu_ask'), true],
+      [line({ type: 'attachment', attachment: { type: 'queued_command', prompt: 'mid turn' } }), true],
+      [line({ type: 'attachment', attachment: { type: 'file', content: 'x' } }), false],
+      [line({ type: 'system', subtype: 'compact_boundary' }), true],
+      [line({ type: 'system', content: 'note' }), false],
+      [queue('enqueue'), true],
+      [queue('popAll'), true],
+      [queue('remove'), false],
+      [queue('dequeue'), false],
+      ['{"type":"api-request","type2":"assistant"}', false],
+    ];
+    await inFile(`${rows.map(([text]) => text).join('\n')}\n`, async (file) => {
+      expect((await transcriptEntries(run, file, true)).map((e) => e.line)).toEqual(rows.flatMap(([, kept], i) => (kept ? [i + 1] : [])));
+    });
+  });
+
+  it('finds a pulled-back prompt in the queue rows as Claude Code writes them, outside the conversation rows', async () => {
+    const q = (second: number, operation: string) => JSON.stringify({ type: 'queue-operation', operation, timestamp: new Date(Date.UTC(2026, 11, 1, 10, 0, second)).toISOString(), content: 'pulled' });
+    await inFile(`${q(10, 'enqueue')}\n${q(20, 'popAll')}\n`, async (file) => {
+      expect(withdrawnPrompts(await transcriptEntries(run, file, true))).toEqual([{ text: 'pulled', from: Date.UTC(2026, 11, 1, 10, 0, 5), to: Date.UTC(2026, 11, 1, 10, 0, 20) }]);
+    });
+  });
+
+  it('fails a read that stops short of the file or cannot open it, never answering with fewer rows', async () => {
+    await inFile(`${prompt('one')}\n`, async (file) => {
+      const short = async (argv: string[], cwd: string) => run(argv.map((a, i) => (i === 2 ? `tail() { command tail "$@" | head -c 5; }; ${a}` : a)), cwd);
+      await expect(transcriptEntries(short, file)).rejects.toThrow('transcript read');
+      await expect(transcriptEntries(run, `${file}.gone`)).rejects.toThrow('transcript read');
+    });
+    // A transcript cut shorter between two pages: the next page would start past its end.
+    await inFile(`${[1, 2, 3].map((n) => big(`row${n}`, 1_200_000)).join('\n')}\n`, async (file) => {
+      const cut = async (argv: string[], cwd: string) => { const out = await run(argv, cwd); writeFileSync(file, `${prompt('rewritten')}\n`); return out; };
+      await expect(transcriptEntries(cut, file)).rejects.toThrow('the read stopped');
+    });
+  });
+
+  it('reads on past any number of asked questions: the ids a page hands the next one stay under the size of one argument', async () => {
+    const ask = (n: number) => line({ type: 'assistant', message: { role: 'assistant', id: `msg_${String(n).padStart(24, '0')}`, content: [{ type: 'tool_use', id: `toolu_${String(n).padStart(24, '0')}`, name: 'AskUserQuestion', input: { q: 'q'.repeat(500) } }] } });
+    const rows = Array.from({ length: 5_000 }, (_, n) => ask(n));
+    const last = prompt([{ tool_use_id: `toolu_${String(4_999).padStart(24, '0')}`, type: 'tool_result', content: 'yes' }]);
+    await inFile(`${[...rows, last].join('\n')}\n`, async (file) => {
+      expect((await transcriptEntries(run, file, true)).map((e) => e.line)).toEqual(Array.from({ length: 5_001 }, (_, n) => n + 1));
+    });
   });
 });
