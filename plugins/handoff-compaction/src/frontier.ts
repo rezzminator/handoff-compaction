@@ -1,7 +1,7 @@
 // The handoff_compaction call as read: what the model sent (its schema in frontier-schema.ts), how a call changes the
 // frontier the plugin holds (lists.ts), and what the result says. A call is never refused: whatever cannot be read is one note.
 
-import { parseLineRanges } from '../core/ranges';
+import { joinRanges, parseLineRanges, sliceLines, type Range } from '../core/ranges';
 import { k, andList } from './nudge';
 import { goalNotes } from './goals-text';
 import type { WakeFile } from './wake';
@@ -369,71 +369,33 @@ export function experimental(text: string, logDir: string | undefined): string {
   return `${text}\n${EXPERIMENTAL_OPENING} If it gave you any trouble, append a short note of what happened to ${where}`;
 }
 
-const span = (r: { from: number; to: number }): string => (r.from === r.to ? `${r.from}` : `${r.from}-${r.to}`);
+const span = (r: Range): string => (r.from === r.to ? `${r.from}` : `${r.from}-${r.to}`);
 
 /**
- * A file's text as `load_files` asked for it, at most LOAD_FILE_MAX_LINES lines: from line 1 without ranges, else its ranges
- * in file order, overlapping or touching ones merged, the lines between two of them named by one `[lines a-b not loaded]`
- * line. Lines asked for past the cap are counted, and the body ends with one line naming where to Read them. `shown` is
- * the ranges that loaded, clipped to the file and the cap ('' for a whole file). A range past the file's end, or clipped
- * by it, is a `problem`, and an empty load is one too: a slice of nothing never reaches the wake as a Load block that says nothing.
- * A file holding a NUL character is binary and is a `problem`, never a body; with `maxChars`, a body past it is cut there and says so.
- * `maxLines` is the cap in place of LOAD_FILE_MAX_LINES, for a caller with a budget of its own (brief-files.ts).
+ * A file's text as `load_files` asked for it (core/ranges.ts `sliceLines`), in Claude Code's words: what lies between two
+ * ranges and what the cap left out are named in the body. `shown` is the ranges that loaded, clipped to the file and the
+ * cap ('' for a whole file, given as it is). A range past the file's end, or clipped by it, is a `problem`, and so is a
+ * slice of blank lines only: a slice of nothing never reaches the wake as a Load block that says nothing. With
+ * `maxChars`, a body past it is cut there and says so. `maxLines` is the cap in place of LOAD_FILE_MAX_LINES, for a
+ * caller with a budget of its own (brief-files.ts).
  */
-export function sliceFile(path: string, text: string, ranges: readonly { from: number; to: number }[] | undefined, maxChars?: number, maxLines: number = LOAD_FILE_MAX_LINES): { body: string; shown: string; problem?: string } | { problem: string } {
-  if (text.includes('\u0000')) return { problem: 'not a text file' };
+export function sliceFile(path: string, text: string, ranges: readonly Range[] | undefined, maxChars?: number, maxLines: number = LOAD_FILE_MAX_LINES): { body: string; shown: string; problem?: string } | { problem: string } {
+  const slice = sliceLines(text, ranges, maxLines);
+  if ('problem' in slice) return slice;
+  const { lines, shown, past, short, left, next } = slice;
   const capped = (body: string): string => (maxChars === undefined || body.length <= maxChars ? body : `${body.slice(0, maxChars)}\n[cut at ${maxChars} characters: Read ${path} for the rest]`);
-  const lines = text.split('\n');
-  if (lines.length > 0 && lines[lines.length - 1] === '') lines.pop();
-  const count = lines.length;
-  const more = (left: number, from: number): string => `[${left} more lines not carried: Read ${path} from line ${from}]`;
-  if (ranges === undefined) {
-    if (text.trim() === '') return { problem: 'the file is empty' };
-    if (count <= maxLines) return { body: capped(text), shown: '' };
-    return { body: capped([...lines.slice(0, maxLines), more(count - maxLines, maxLines + 1)].join('\n')), shown: `1-${maxLines}` };
+  if (ranges === undefined && left === 0) return { body: capped(text), shown: '' };
+  const problems = [
+    ...short.map((r) => `lines ${span(r)}: the file ends at line ${lines.length}`),
+    ...past.map((r) => `lines ${span(r)}: past the end of the file, which has ${lines.length} ${lines.length === 1 ? 'line' : 'lines'}`),
+  ];
+  const loaded = shown.map(span).join(',');
+  if (shown.length > 0 && !shown.some((r) => lines.slice(r.from - 1, r.to).some((line) => line.trim() !== ''))) problems.push(`lines ${loaded}: only blank lines`);
+  else if (shown.length > 0) {
+    const body = joinRanges(slice, (between) => `[lines ${span(between)} not loaded]`);
+    return { body: capped(left > 0 ? `${body}\n[${left} more lines not carried: Read ${path} from line ${next}]` : body), shown: loaded, ...(problems.length > 0 ? { problem: problems.join('; ') } : {}) };
   }
-  const parts: string[] = [];
-  const shown: { from: number; to: number }[] = [];
-  const problems: string[] = [];
-  // In file order and merged: an overlap never loads a line twice, and a reversed list never reads as one stretch.
-  const ordered: { from: number; to: number }[] = [];
-  for (const r of [...ranges].sort((a, b) => a.from - b.from || a.to - b.to)) {
-    const prev = ordered[ordered.length - 1];
-    if (prev !== undefined && r.from <= prev.to + 1) prev.to = Math.max(prev.to, r.to);
-    else ordered.push({ ...r });
-  }
-  let held = false;
-  let room = maxLines;
-  // The lines asked for past the cap, and the first of them.
-  let left = 0;
-  let next: number | undefined;
-  for (const r of ordered) {
-    if (r.from > count) {
-      problems.push(`lines ${span(r)}: past the end of the file, which has ${count} ${count === 1 ? 'line' : 'lines'}`);
-      continue;
-    }
-    const to = Math.min(r.to, count);
-    if (to < r.to) problems.push(`lines ${span(r)}: the file ends at line ${count}`);
-    if (room === 0) {
-      left += to - r.from + 1;
-      next ??= r.from;
-      continue;
-    }
-    const end = Math.min(to, r.from + room - 1);
-    if (end < to) (left += to - end), (next = end + 1);
-    const last = shown[shown.length - 1];
-    if (last !== undefined && r.from > last.to + 1) parts.push(`[lines ${span({ from: last.to + 1, to: r.from - 1 })} not loaded]`);
-    const taken = lines.slice(r.from - 1, end);
-    if (taken.some((line) => line.trim() !== '')) held = true;
-    parts.push(...taken);
-    room -= taken.length;
-    shown.push({ from: r.from, to: end });
-  }
-  const problem = problems.length > 0 ? problems.join('; ') : undefined;
-  if (shown.length === 0) return { problem: problem ?? 'no lines asked for' };
-  if (!held) return { problem: [problem, `lines ${shown.map(span).join(',')}: only blank lines`].filter((p) => p !== undefined).join('; ') };
-  if (left > 0) parts.push(more(left, next!));
-  return { body: capped(parts.join('\n')), shown: shown.map(span).join(','), ...(problem !== undefined ? { problem } : {}) };
+  return { problem: problems.join('; ') };
 }
 
 

@@ -116,8 +116,6 @@ export const TEXT = {
 	notRegular: "not a regular file",
 	asksFirst: "omp asks the user before this file is opened: read it yourself if the work needs it",
 	denied: "omp's settings forbid reading it",
-	noText: "not a text file",
-	emptyFile: "the file is empty",
 	skillsHead: SKILLS_HEADING,
 	skillsGoneHead: "## Skills not carried\nTheir text is not in your context: load one again before doing work it governs.",
 	skillGone: (name: string) => `- ${name}: read \`skill://${name}\``,

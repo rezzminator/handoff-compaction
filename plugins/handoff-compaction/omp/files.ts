@@ -4,39 +4,20 @@ import { readdir, stat } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { LOAD_FILE_MAX_CHARS, LOAD_FILE_MAX_LINES } from "../core/limits.ts";
-import { parseLineRanges } from "../core/ranges.ts";
+import { joinRanges, parseLineRanges, sliceLines } from "../core/ranges.ts";
 import type { LoadFile } from "./apply.ts";
 import type { Ctx } from "./index.ts";
 import { codeOf, cutAt, FILE_READ, TEXT } from "./text.ts";
 import type { Carried } from "./types.ts";
 
-/** The lines of a file a call asked for, at most LOAD_FILE_MAX_LINES of them; what lies between two ranges is named. `part`: `text` is only the file's start. */
+/** The lines of a file a call asked for (core/ranges.ts `sliceLines`), in omp's words. `part`: `text` is only the file's start. */
 export function sliceFile(text: string, ranges?: string, part = false): { text: string } | { problem: string } {
-	if (text.includes("\0")) return { problem: TEXT.noText };
-	const lines = text.replace(/\n$/, "").split("\n");
-	if (!text.trim()) return { problem: TEXT.emptyFile };
-	const wanted = (ranges ? parseLineRanges(ranges)?.sort((a, b) => a.from - b.from) : undefined) ?? [{ from: 1, to: lines.length }];
-	const past = wanted.filter(({ from }) => from > lines.length).map(({ from }) => (part ? TEXT.pastRead(from) : TEXT.pastEnd(from, lines.length)));
-	const out: string[] = [];
-	let last = 0;
-	let shown = 0;
-	let left = 0;
-	let rest = 0;
-	for (const { from, to } of wanted)
-		for (let n = Math.max(from, last + 1); n <= Math.min(to, lines.length); n++) {
-			if (shown === LOAD_FILE_MAX_LINES) {
-				left++;
-				rest ||= n;
-			} else {
-				if (shown > 0 && n > last + 1) out.push(TEXT.gap(last + 1, n - 1));
-				out.push(lines[n - 1] ?? "");
-				shown++;
-			}
-			last = n;
-		}
-	if (shown === 0) return { problem: past.join("; ") };
-	if (left > 0) out.push(TEXT.more(left, rest));
-	return { text: [cutAt(out.join("\n"), LOAD_FILE_MAX_CHARS), ...past.map((p) => `[${p}]`), ...(part ? [TEXT.readPart] : [])].join("\n") };
+	const slice = sliceLines(text, ranges ? parseLineRanges(ranges) : undefined, LOAD_FILE_MAX_LINES);
+	if ("problem" in slice) return slice;
+	const past = slice.past.map(({ from }) => (part ? TEXT.pastRead(from) : TEXT.pastEnd(from, slice.lines.length)));
+	if (slice.shown.length === 0) return { problem: past.join("; ") };
+	const body = joinRanges(slice, ({ from, to }) => TEXT.gap(from, to)) + (slice.next === undefined ? "" : `\n${TEXT.more(slice.left, slice.next)}`);
+	return { text: [cutAt(body, LOAD_FILE_MAX_CHARS), ...past.map((p) => `[${p}]`), ...(part ? [TEXT.readPart] : [])].join("\n") };
 }
 
 /** Where `path` points: under the chat's `local://` folder when `local` gives it, the home folder, or `cwd`. */
