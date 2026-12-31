@@ -3,7 +3,8 @@
 // lists and unlists entries, and copies every value that leaves (overwritten or removed) to `history/storage/`. The
 // file API has no move or delete, so a removed entry's file stays in `storage/`, unlisted.
 import { absent, STORAGE_DIR, type Fs, type PartyFiles } from './disk';
-import { kind, num, type StorageEntry } from './lists';
+import { kind } from '../core/frontier';
+import { num, type StorageEntry } from './lists';
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 

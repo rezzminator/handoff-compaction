@@ -3,7 +3,8 @@
 // call, and the rows and lines that record it. Pure: the adapter awaits the fork and hands its reply in.
 import { FORWARD_INPUT_SCHEMA } from './frontier-schema';
 import { repairJson } from './repair';
-import { itemLines, LISTS, num, TEXTS, type Held, type StorageEntry, placeLines } from './lists';
+import { LISTS, placeLines } from '../core/frontier';
+import { itemLines, num, TEXTS, type Held, type StorageEntry } from './lists';
 import type { WakeMessage } from './kept';
 
 /**

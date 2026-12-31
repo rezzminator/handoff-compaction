@@ -2,7 +2,8 @@ import type { AgentRow, Landing } from './wake';
 import { ignoredBy, type RatioBase } from './window';
 import type { PlanSeen } from './plan';
 import type { LoadFile } from './frontier';
-import { emptyHeld, holdsTask, roundPassed, type Held, type Item, type StorageEntry } from './lists';
+import type { Item } from '../core/frontier';
+import { emptyHeld, holdsTask, roundPassed, type Held, type StorageEntry } from './lists';
 import { renderFrontier } from './goals';
 import { waitsShown, WAITS_GONE, WAITS_UNKNOWN } from './goals-text';
 import type { PartyFiles } from './disk';
@@ -183,8 +184,7 @@ export class Parties {
 
   /**
    * What a restart kept of the party put back: each field that passes its check (`KEPT`), only where the party still holds
-   * its fresh value, so what this process set since wins; a stored frontier's `since` from its store time (`sinceAt`), and
-   * the store order past it. Anything else is left out.
+   * its fresh value, so what this process set since wins; a stored frontier's `since` from its store time (`sinceAt`), and the store order past it. Anything else is left out.
    */
   restoreKept(key: string, kept: Partial<Record<keyof PartyKept, unknown>>, sinceAt: (at: number) => number): void {
     const state = this.get(key) as unknown as Record<string, unknown>, fresh = freshParty(key) as unknown as Record<string, unknown>;

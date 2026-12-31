@@ -9,7 +9,9 @@ import type { SkillNames } from './carry';
 import { FORWARD_TOOL } from './frontier-schema';
 import { labelOf, pageOf, type Para } from './item-page';
 import { titleOf } from '../core/items';
-import { LEFT_SHOWN_CHARS, LISTS, num, TEXTS, type Held, type ListName, type TextName } from './lists';
+import { LISTS, type ListName } from '../core/frontier';
+import { LEFT_SHOWN_CHARS } from '../core/words';
+import { num, TEXTS, type Held, type TextName } from './lists';
 import { k, type ContextLimit } from './nudge';
 import { rowKey, type RowNode } from './wake-row';
 

@@ -11,7 +11,8 @@ import { skillSplit, SKILLS_LISTED_NOTE, SKILLS_MAX_CHARS } from './carry';
 import { DENSE_RATIO, trimmedBelow } from './window';
 import { briefMessages, fitTail, keptTexts, messageTokens, splitAtCall, tokensOf, type BuiltMessage, type Sibling, type WakeMessage } from './kept';
 import { ordersSection } from './orders';
-import { num, unchangedNote, type Item, type StorageEntry } from './lists';
+import type { Item } from '../core/frontier';
+import { num, unchangedNote, type StorageEntry } from './lists';
 import { notificationText } from './notification';
 import { storageSection } from './storage';
 import type { WakePlan } from './plan';
@@ -24,9 +25,8 @@ const iso = (at: number): string => new Date(at).toISOString();
 
 /**
  * Per-section shares of the budget B (D18), design budgets and never measured sizes: what arrived after the frontier a quarter,
- * sibling results a tenth, coordinator notices and the shell commands run a twentieth each; the rest of B goes to the messages
- * kept after the call. The user's newest messages or the brief, the task list, the skills in force (within their own
- * character limits below), the load files (each within LOAD_FILE_MAX_LINES) and the documents a brief names (together
+ * sibling results a tenth, coordinator notices and the shell commands run a twentieth each; the rest of B goes to the messages kept after the call.
+ * The user's newest messages or the brief, the task list, the skills in force (within their own character limits below), the load files (each within LOAD_FILE_MAX_LINES) and the documents a brief names (together
  * within brief-files.ts `BRIEF_FILES_MAX_CHARS`) are what a woken model most needs, so they are carried outside any share.
  */
 const SHARE = { arrived: 0.25, notices: 0.05, siblings: 0.1, commands: 0.05 } as const;

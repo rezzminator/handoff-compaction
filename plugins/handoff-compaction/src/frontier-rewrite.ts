@@ -7,7 +7,8 @@ import { freeName, writeWhole, type Fs } from './disk';
 import { applyCall, type Applied, type ParsedCall } from './frontier';
 import { REPLACED_EMPTY, rewriteLines, rewriteNotes, type RewriteSize } from './frontier-rewrite-text';
 import { tokensOf } from './kept';
-import { frontierSize, itemLines, LISTS, num, placesApply, TEXTS, type Held, type Left, type ListName } from './lists';
+import { LISTS, type ListName } from '../core/frontier';
+import { frontierSize, itemLines, num, placesApply, TEXTS, type Held, type Left } from './lists';
 import { renderFrontier } from './goals';
 import { goalNotes, OBJECTIVE_TAKEN, waitsShown } from './goals-text';
 

@@ -1,34 +1,23 @@
 // The goals frontier: what a goal's close does to the lists (`closeGoals`), how a call's legacy `objective` is taken
 // (`objectiveChange`), and the frontier rendered for the wake and the card (`renderFrontier`). The goals list
-// itself is a list like the others (lists.ts); every word a model reads here is goals-text.ts's.
+// itself is a list like the others (lists.ts); every word a model reads here is goals-text.ts's or core/words.ts's.
+import { closeGoals as coreCloseGoals, kind, placeLines, type Close, type Item, type ListName } from '../core/frontier';
 import { titled } from '../core/items';
-import { closedDone, closedLine, goalHeading, GOALS_HEADING, goalNotes, NO_RESULT, OBJECTIVE_TAKEN } from './goals-text';
-import { itemLines, kind, placeLines, type Close, type Held, type Item, type Left, type ListName } from './lists';
+import { closedLine, GOALS_HEADING } from '../core/words';
+import { goalHeading, goalNotes, OBJECTIVE_TAKEN } from './goals-text';
+import { itemLines, leaving, WORDS, type Held, type Left } from './lists';
 
 export type Closed = { held: Held; lines: string[]; notes: string[]; left: Partial<Record<ListName, Left[]>> };
 
-/**
- * Closes each goal of `closes` in `held`: the goal leaves goals and one done item keeps its result. A goal that is not open,
- * or closed twice, is one note. `round` and `addedAt` stamp the done item as listApply stamps an add.
- */
+/** `closes` applied to what a party holds (core `closeGoals`), with a result line each; a goal closed leaves goals with its value. `round` and `addedAt` stamp the done item as listApply stamps an add. */
 export function closeGoals(held: Held, closes: readonly Close[], round = 0, addedAt?: string): Closed {
-  const out: Closed = { held: { ...held, lists: { ...held.lists } }, lines: [], notes: [], left: {} };
-  const leave = (name: ListName, item: Item): void => void (out.left[name] ??= []).push({ id: item.id, text: item.text, left: 'closed', ...(item.added !== undefined ? { added: item.added } : {}) });
-  for (const close of closes) {
-    const lists = out.held.lists, goal = lists.goals.items.find((g) => g.id === close.id);
-    if (goal === undefined) {
-      out.notes.push(goalNotes.notOpen(close.at, close.id));
-      continue;
-    }
-    if (close.result === undefined) out.notes.push(goalNotes.noResult(close.at));
-    const result = close.result ?? NO_RESULT;
-    leave('goals', goal);
-    lists.goals = { ...lists.goals, items: lists.goals.items.filter((g) => g.id !== goal.id) };
-    const done: Item = { id: lists.done.next_id, text: closedDone(goal.id, goal.text, result), ...(round > 0 ? { round } : {}), ...(addedAt !== undefined ? { added: addedAt } : {}), ...(goal.title !== undefined ? { title: goal.title } : {}) };
-    lists.done = { next_id: lists.done.next_id + 1, items: [...lists.done.items, done] };
-    out.lines.push(closedLine(goal.id, goal.text, result));
-  }
-  return out;
+  const { lists, changes, notes } = coreCloseGoals(held.lists, closes, { round, addedAt, words: WORDS });
+  return {
+    held: { ...held, lists },
+    lines: changes.map((c) => closedLine(c.id, c.old!.text, c.result!)),
+    notes,
+    left: changes.length === 0 ? {} : { goals: changes.map((c) => leaving(c.old!, 'closed')) },
+  };
 }
 
 /** A call's legacy `objective` as a goals change: with no open goal a new goal, with one an edit of it, with several a new goal; anything but a text is ignored. One note says which. */

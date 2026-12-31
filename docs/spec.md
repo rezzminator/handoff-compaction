@@ -358,7 +358,7 @@ stays.
   sends back a held item's text, with or without that title before it, is
   skipped as already held. A result line carries no title. A plain text is
   still read as an item with no title. A closed goal's done item takes the
-  goal's title.
+  goal's title, or one cut from the goal's text.
 - A call that still sends `objective`, a text no schema names now, is taken
   and never refused: with no open goal it adds one, with one it edits that
   goal, with several it adds one; one note says which.
@@ -372,6 +372,12 @@ stays.
   `{id, text}`. In `remaining` alone an `add` entry may be `{before, text}`:
   the new step is shown before the live step with that number, or last, with
   a note, when that number is not live.
+- The list rules are `core/frontier.ts` and `core/items.ts`, shared with the
+  omp extension; each engine words its own notes. An `add` entry with a title
+  and no text takes the title as its text. A step's text that ends in
+  `(waits on X)`, copied back from a wake, loses it and waits on X. An item's
+  `waits` sent `null` is cleared, and `remove` sent as one text of numbers
+  (`"1, 3"`) removes each.
 - An item's number is per list, starts at 1, never shifts and is never
   reused, across restarts too. In one call a list's removes and edits apply to
   the numbers the model saw, then its adds; a number both removed and edited
@@ -387,7 +393,7 @@ stays.
   that goal, and the `orders` field's description leaves every other order to
   the user. An order carries no goal, and the plugin removes none itself.
 - A managed party's call is never refused ([Ignored models](#ignored-models)). A plain text sent to a list is one added item (a text that is only an
-  operation's name excepted, below), and an array sent straight to a list its adds; a single number or `{id,
+  operation's name excepted, below), one item sent straight to a list is one added item and an array its adds; a single number or `{id,
   text}` where an array was due is read as one; a number that is not live, a
   blank text or a malformed entry is skipped. Each is answered by one note
   naming its place (`done.remove[1]: [9] is not a live item: skipped.`).

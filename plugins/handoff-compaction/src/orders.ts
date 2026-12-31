@@ -1,8 +1,9 @@
 // Standing orders: the user's orders that bind the rest of the work, held as the numbered list `orders` (lists.ts),
 // shown above everything else in every wake until the model removes one by its number. The plugin never guesses an
 // order from the user's wording: the model names it, the plugin holds it.
-import { itemLines, type Item } from './lists';
-import { ORDERS_HEADING } from './goals-text';
+import type { Item } from '../core/frontier';
+import { ORDERS_HEADING } from '../core/words';
+import { itemLines } from './lists';
 
 export { ORDERS_HEADING };
 

@@ -2,22 +2,14 @@
 // state, the orders heading and the notice's words on a first frontier. Wording only, no logic: a lab tunes the goals
 // frontier by swapping this one file whole (scripts/bench/wording.mjs).
 
-/** A goal's wake line, and the goals' heading. */
+/** A goal's wake line. */
 export const goalHeading = (id: number, text: string): string => `[${id}] ${text}`;
-export const GOALS_HEADING = '## Goals';
 /** A step's waits as the wake prints it: the state of the agent it names, or the user. */
 export const waitsShown = (waits: string, state?: string): string =>
   waits.trim().toLowerCase() === 'user' ? ' (waiting on the user)' : ` (waits on ${waits}${state === undefined ? '' : `: ${state}`})`;
 /** The state of an agent the agent list no longer holds, and of one when the list could not be read. */
 export const WAITS_GONE = 'gone, not in the agent list';
 export const WAITS_UNKNOWN = 'state unknown, the agent list could not be read';
-
-/** The result's line for one goal closed. */
-export const closedLine = (id: number, text: string, result: string): string =>
-  `Closed goal [${id}]: ${text} — ${result}. Remove or edit every item only it needed, and each order given only for it.`;
-/** The done item a closed goal leaves. */
-export const closedDone = (id: number, text: string, result: string): string => `Goal ${id} closed: ${text} — ${result}`;
-export const NO_RESULT = '(no result given)';
 
 /** The notes a call's goals can give; none refuses the call. */
 export const goalNotes = {
@@ -35,9 +27,6 @@ export const goalNotes = {
 };
 /** How an objective a call still sent was taken. */
 export const OBJECTIVE_TAKEN = { edited: (id: number): string => `taken as an edit of goal [${id}]`, added: 'taken as a new goal' } as const;
-
-/** The orders' wake heading. */
-export const ORDERS_HEADING = '## Standing orders — each binds until the user lifts it or the goal it was given for is closed';
 
 /** The notice's words on a first frontier. */
 export const FIRST_FRONTIER_ARGS = 'with goals, next and what the rest of the work needs added to orders, decisions, done, remaining and findings';

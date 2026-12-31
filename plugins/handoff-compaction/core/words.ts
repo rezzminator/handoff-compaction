@@ -1,0 +1,26 @@
+// The sentences a model reads that are the same in both engines: a call's result lines, the wake's headings and the
+// note on unchanged items. A sentence only one engine says stays in that engine's adapter.
+
+/** The most characters of an item that left a result line shows: enough to recognise it. */
+export const LEFT_SHOWN_CHARS = 80;
+
+/** An item that left, as a result line shows it: on one line, cut at LEFT_SHOWN_CHARS with `…`. */
+export const leftShown = (text: string): string => (text.length <= LEFT_SHOWN_CHARS ? text : `${text.slice(0, LEFT_SHOWN_CHARS).trimEnd()}…`).replace(/\s+/g, ' ');
+
+export const addedLine = (list: string, ids: readonly number[]): string => `Added to ${list}: ${ids.map((id) => `[${id}]`).join(', ')}`;
+export const removedLine = (list: string, id: number, text: string): string => `Removed from ${list}: [${id}] ${text}`;
+export const editedLine = (list: string, id: number, was?: string): string => `Edited in ${list}: [${id}]${was === undefined ? '' : `, was: ${was}`}`;
+export const skippedLine = (list: string, id: number): string => `Skipped in ${list}: already [${id}]`;
+export const closedLine = (id: number, text: string, result: string): string =>
+  `Closed goal [${id}]: ${text} — ${result}. Remove or edit every item only it needed, and each order given only for it.`;
+/** The done item a closed goal leaves. */
+export const closedItem = (id: number, text: string, result: string): string => `Goal ${id} closed: ${text} — ${result}`;
+export const NO_RESULT = '(no result given)';
+export const placedLine = (set: number, removed: number): string => `Places: ${[...(set > 0 ? [`${set} set`] : []), ...(removed > 0 ? [`${removed} removed`] : [])].join(', ')}`;
+export const nextKeptLine = (next: string): string => `next kept: ${next}`;
+
+/** The orders' wake heading. */
+export const ORDERS_HEADING = '## Standing orders — each binds until the user lifts it or the goal it was given for is closed';
+export const GOALS_HEADING = '## Goals';
+/** What a wake says once, after lists that show a tag. */
+export const UNCHANGED_NOTE = 'An item tagged [N rounds unchanged] has passed N compactions with no change: keep it only while it is still true and still needed, and a standing order while it binds.';

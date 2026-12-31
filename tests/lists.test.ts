@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { emptyHeld, emptyList, frontierSize, holdsTask, listApply, missingOf, roundPassed, sizeLines, textApply, type Item, type List, type ListName } from '../plugins/handoff-compaction/src/lists.ts';
+import { emptyList, type Item, type List, type ListName } from '../plugins/handoff-compaction/core/frontier.ts';
+import { emptyHeld, frontierSize, holdsTask, listApply, missingOf, roundPassed, sizeLines, textApply } from '../plugins/handoff-compaction/src/lists.ts';
 
 const list = (...texts: string[]): List => ({ next_id: texts.length + 1, items: texts.map((text, i) => ({ id: i + 1, text })) });
 const shown = (l: List): string[] => l.items.map((item) => `[${item.id}] ${item.text}`);

@@ -12,7 +12,8 @@ import {
   toolInput,
   type ParsedCall,
 } from '../plugins/handoff-compaction/src/frontier.ts';
-import { emptyHeld, LISTS } from '../plugins/handoff-compaction/src/lists.ts';
+import { LISTS } from '../plugins/handoff-compaction/core/frontier.ts';
+import { emptyHeld } from '../plugins/handoff-compaction/src/lists.ts';
 
 // The call contract: the model sends changes, never a whole frontier; nothing is refused, whatever cannot be read is one note.
 

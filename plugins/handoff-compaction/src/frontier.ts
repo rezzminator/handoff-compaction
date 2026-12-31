@@ -4,7 +4,8 @@
 import { k, andList } from './nudge';
 import { goalNotes } from './goals-text';
 import type { WakeFile } from './wake';
-import { kind, LISTS, listApply, missingOf, placesApply, textApply, TEXTS, type Close, type Held, type Left, type ListCount, type ListName, type TextName } from './lists';
+import { kind, LISTS, type Close, type ListName } from '../core/frontier';
+import { listApply, missingOf, placesApply, textApply, TEXTS, type Held, type Left, type ListCount, type TextName } from './lists';
 import { closeGoals, objectiveChange } from './goals';
 import { repairJson, unparsedCall } from './repair';
 import { callWaits } from './decide';

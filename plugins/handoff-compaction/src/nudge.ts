@@ -2,7 +2,8 @@ import { FIRST_FRONTIER_ARGS, FIRST_FRONTIER_BRIEF, PROMPTS_CLOSING, PROMPTS_RES
 import type { Parties, PartyState } from './parties';
 import { DEFAULTS, grownBy, mostFor, tokensIn } from '../core/sizes';
 import { storageDir } from './storage';
-import { type Held, LISTS } from './lists';
+import { LISTS } from '../core/frontier';
+import type { Held } from './lists';
 import { REWRITE_NOTICE_ARGS } from './frontier-rewrite-text';
 
 /** The tool's name as the installed copy registered it; a `-dev` copy's differs. */

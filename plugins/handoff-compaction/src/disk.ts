@@ -8,7 +8,8 @@
 // The plugin alone writes them; a session's whole folder goes only by state-retention.ts, 30 days after its last change. A file that cannot be written loses no change: it stays dirty
 // in memory and the next call writes it again. Pure but for the file calls, which arrive as `Fs`.
 import { titleOf } from '../core/items';
-import { emptyHeld, listApply, LISTS, TEXTS, type Held, type Item, type Left, type List, type ListName, type StorageEntry, type TextName } from './lists';
+import { LISTS, type Item, type List, type ListName } from '../core/frontier';
+import { emptyHeld, listApply, TEXTS, type Held, type Left, type StorageEntry, type TextName } from './lists';
 import { switchRead } from './model-switch';
 
 /** The file calls the adapter hands in: `$.fs.read`, `$.fs.write` (which creates directories), `$.fs.exists`, `$.fs.rename` (one step, over a file at its target), `$.fs.remove` and `mtime`, `$.fs.stat`'s `mtimeMs` (rejecting for a missing path). `rename` and `remove` are absent on a Claude Code whose API lacks them (lacked-calls.ts). The API has no append: a file that grows is written whole. */

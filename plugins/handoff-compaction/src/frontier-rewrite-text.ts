@@ -1,7 +1,7 @@
 // Every model-facing word of the over-sized frontier flow (frontier-rewrite.ts): the wake's ATTENTION block and its
 // saved-file line, the lines a call's result adds, and the notice's wording. Wording only, no logic: a bench tunes the flow by editing this one file.
 
-import type { ListName } from './lists';
+import type { ListName } from '../core/frontier';
 
 /** The wake's block directly before the frontier while it is over the limit; `limit` is the limit as `25k`. */
 export const attentionBlock = (limit: string): string =>

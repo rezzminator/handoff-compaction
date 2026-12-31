@@ -28,7 +28,7 @@ describe('goals: a flat frontier, a goal closed into one done line', () => {
     expect(out.lines).toEqual(['Closed goal [1]: ship the parser — merged, 41 tests pass. Remove or edit every item only it needed, and each order given only for it.', 'next kept: run tests']);
     expect(out.storage).toBeUndefined();
     expect(out.held.lists.goals.items).toEqual([{ id: 2, text: 'write the docs' }]);
-    expect(out.held.lists.done.items).toEqual([{ id: 1, text: 'Goal 1 closed: ship the parser — merged, 41 tests pass' }]);
+    expect(out.held.lists.done.items).toEqual([{ id: 1, text: 'Goal 1 closed: ship the parser — merged, 41 tests pass', title: 'ship the parser' }]);
     expect(out.held.lists.decisions.items).toEqual(before.lists.decisions.items);
     expect(out.held.lists.remaining.items).toEqual(before.lists.remaining.items);
     expect(out.held.lists.findings.items).toEqual(before.lists.findings.items);

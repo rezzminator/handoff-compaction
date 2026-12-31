@@ -5,7 +5,7 @@
 // wake and the call's row alike.
 
 import { andList } from './nudge';
-import { kind } from './lists';
+import { kind } from '../core/frontier';
 
 /** The frontmatter key that pins a skill or command whole in every wake: `handoff-compaction-keep: true`. */
 export const FRONTMATTER_KEEP = 'handoff-compaction-keep';

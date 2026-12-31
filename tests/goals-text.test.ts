@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { closedLine, waitsShown } from '../plugins/handoff-compaction/src/goals-text.ts';
+import { closedLine } from '../plugins/handoff-compaction/core/words.ts';
+import { waitsShown } from '../plugins/handoff-compaction/src/goals-text.ts';
 
 describe('the goals wording', () => {
   it('the close line names the goal, its result and what to clean up', () => {
