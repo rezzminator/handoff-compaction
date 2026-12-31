@@ -155,8 +155,11 @@ and no ceiling, and an automatic ask from it with nothing stored is held as
    and call, and names how many notices went unanswered. The last nudge before
    the ceiling, the one that one more `NUDGE_EVERY` of growth would carry to
    it, says instead that the plugin compacts next, with no frontier from the
-   model. A nudge prints no list. A party holding a frontier is asked for only
-   what changed since its last one; a party holding none is asked for a first
+   model. A party holding a frontier is asked for only what changed since its
+   last one, and that frontier stands last in the nudge, each sentence of an
+   item with its letter (`heldText`, `src/nudge.ts`), behind main's prompts
+   since its last call; an over-sized one, asked for a rewrite, is not shown.
+   A party holding none is asked for a first
    frontier (goals, next, and what the rest of the work needs in orders,
    decisions, done, remaining and findings), a sub-agent with the rules of its
    brief that still bind in orders, in its words. Every line names the party's
@@ -319,11 +322,11 @@ and no ceiling, and an automatic ask from it with nothing stored is held as
 
 ### The tool
 
-`handoff_compaction({reply, next, orders, goals, decisions, done, remaining, blocked, findings, places, storage, load_files, keep_skills, model, cache_1h, now, rewrite})`,
+`handoff_compaction({reply, changes, storage, load_files, keep_skills, model, cache_1h, now, rewrite})`,
 with its schema in the prompt's tool list (not deferred), its description
 the base prompt (`BASE_PROMPT`: what handoff-compaction is, when to call, that
-a call sends only changes and holds every message's outcome, one example;
-what each list, `places`, `storage` and `load_files` take is said in the
+a call sends only changes and holds every message's outcome; what
+`changes`, `storage` and `load_files` take is said in the
 schema), ahead of the system prompt and every message; a sub-agent reads
 one note besides in its first request (`SUBAGENT_SUFFIX`, sent when its tool
 list is first offered the tool): what becomes of its brief. So a nudged model
@@ -331,6 +334,25 @@ needs no ToolSearch. The plugin holds each party's frontier as one text and
 seven numbered lists, and a call sends only changes: whatever it leaves out
 stays.
 
+- `changes`: one text, the changes to the frontier as plain lines
+  (`readPatch`, `core/patch.ts`, the same in both engines). A line with a
+  list's name (`## remaining`) says which list the lines under it change:
+  `+ text` adds an item, `+ before 2: text` puts a step before step 2,
+  `[2] text` gives item 2 a new text, `[2b] text` its sentence b alone,
+  `[4] += text` adds to its end, `- 1, 2b` removes item 1 and sentence b of
+  item 2. Under `goals`, `[2] closed: result` closes one. Under `places`,
+  `key: place` sets one and `- key` removes it. `next: text` sets the next
+  step. A value that is no text is a note and changes nothing.
+  The bullets below say what these changes do, in the terms of the fields a
+  call sent before `changes`: `next`, `places` and one object per list. No
+  schema names those fields now, and a call that sends them is still read. In
+  a call with both, a list takes the changes of both, and `next` and `places`
+  come from `changes` where it has them.
+- `changes` that ended inside its text (a call that arrived cut off) loses the
+  change it ended inside of where half of it would do harm (`beforeCut`,
+  `src/frontier.ts`): a numbered item, a removal, a heading, a place. A new
+  item and `next` keep what arrived, and so does a numbered item of a
+  `rewrite`.
 - `next`: a text — the first concrete action after the wake. A text sent
   replaces the stored one, which goes to its history; one left out keeps it.
   The result says `next set`, `next replaced` or `next unchanged`, and
@@ -347,10 +369,12 @@ stays.
   the plugin lifts none. A `remove`, a close of a goal not
   open or a close with no result is a note, never a refusal (a close with no
   result closes with `(no result given)`).
-- In `remaining`, an `add` or `edit` entry may carry `"waits"`: an agent's id or
-  name, or `user` ([The wake](#the-wake) prints its live state).
+- In `remaining`, a step whose text ends in `(waits on X)` waits on X, an
+  agent's id or name, or `user` ([The wake](#the-wake) prints its live state);
+  an `add` or `edit` entry may carry it as `"waits"`.
 - An `add` or `edit` entry of any list may carry `"title"`, two or three words
-  naming the item; it is kept with the item on disk, on one line, without a
+  naming the item, as may the opening words of an item in `changes`
+  (`+ Parser merge: 41 tests pass`); it is kept with the item on disk, on one line, without a
   closing colon or period, cut at 32 characters (`titleOf`, `TITLE_MAX_CHARS`,
   `core/items.ts`). An edit that sends none keeps it, one that sends it blank
   clears it, and an edit of the title alone leaves the item's round as it was;
@@ -388,11 +412,11 @@ stays.
   waits it already holds is a note.
   An added text equal to a live item of the same list, compared with its
   spacing collapsed and in lower case, is skipped as `already [n]`.
-- An order is removed by its number in `orders.remove`, with no proof asked.
+- An order is removed by its number under `orders`, with no proof asked.
   The live orders open every wake ([The wake](#the-wake)). The model removes
   one the user lifted and, by itself, one given only for a goal now closed:
   the result of a close asks the model to review the orders given only for
-  that goal, and the `orders` field's description leaves every other order to
+  that goal, and what `changes` says of orders leaves every other order to
   the user. An order carries no goal, and the plugin removes none itself.
 - A managed party's call is never refused ([Ignored models](#ignored-models)). A plain text sent to a list is one added item (a text that is only an
   operation's name excepted, below), one item sent straight to a list is one added item and an array its adds; a single number or `{id,
@@ -400,7 +424,7 @@ stays.
   blank text or a malformed entry is skipped. Each is answered by one note
   naming its place (`done.remove[1]: [9] is not a live item: skipped.`).
   `standing_orders` entries are taken as `orders.add`; `lifted` is answered
-  with a note naming `orders.remove`; `drop_files`, `drop_skills` and a load
+  with a note naming the line that lifts an order; `drop_files`, `drop_skills` and a load
   file's `later` are ignored with a note. A field
   the tool does not take joins `findings` as one item,
   `[{name}, an argument handoff_compaction does not take]` then its value,
@@ -461,8 +485,8 @@ stays.
   it is over-sized (`HANDOFF_COMPACTION_FRONTIER_MAX_TOKENS`) or the user asks
   for it, and the call compacts at any context size (`frontierApply`, `core/frontier.ts`,
   the same in both engines). A rewrite replaces the whole frontier:
-  each list by its `add` items (or an array sent straight to it), a list left
-  out emptied, `next` as sent (left out: cleared), `places` replaced when sent
+  each list by its items in `changes`, numbered or with `+` (or its `add` items,
+  or an array sent straight to it), a list left out emptied, `next` as sent (left out: cleared), `places` replaced when sent
   with a place in it or empty and kept when not; a map of `null`s alone removes
   those keys. A list sent as `edit`s or `remove`s alone keeps its items and takes
   those changes, one sent as nothing that can be read is kept, and a `close`
@@ -1132,9 +1156,9 @@ the option off, and sub-agents and ignored models never fork.
 - The ask (`decide`, decision `fork`, why `manual`) awaits `$.model.fork`
   with a fixed prompt (`forkPrompt`): the turn-end stand, the text typed
   after `/compact` when the ask carries it (`The user typed this with
-  /compact: …`), the stored frontier, every list numbered as a wake shows it;
-  the storage entries; the fields of the
-  tool's own schema; and how to write the changes. The stored frontier is not
+  /compact: …`); the storage entries; the fields of the
+  tool's own schema; how to write the changes; and last the stored frontier,
+  each sentence with its letter as a nudge shows it. The stored frontier is not
   dropped: the fork brings it up to date. The fork names
   `HANDOFF_COMPACTION_MAIN_FORK_EFFORT` when it is set.
 - The reply's first top-level JSON object (`forkReply`; a code fence or prose

@@ -2,6 +2,7 @@
 // compaction ask, stores the reply through the handoff_compaction door and installs it; every failure ends in Claude
 // Code's own summary; every other point is the model-written path (fork.ts).
 import { afterEach, describe, expect, it } from 'vitest';
+import { heldBlock } from '../plugins/handoff-compaction/core/notice.ts';
 import { fakeEngine, type Script } from './fakes/engine.ts';
 import { A1, logged, rows, spawn, store } from './fakes/session.ts';
 
@@ -66,10 +67,9 @@ describe('a /compact typed in an idle main chat', () => {
     await call(f, { ...SECTIONS, done: { add: ['The fake.', longer!, longest!] } });
     const out = await compact(f, END, 'keep the parser');
     expect(f.forkCalls.map((c) => c.effort)).toEqual(['low']);
-    const prompt = f.forkCalls[0]!.prompt.split('\n\n');
-    expect(prompt[2]).toBe('The user typed this with /compact: keep the parser');
-    expect(prompt).toContain('### remaining\n[1] The adapter.');
-    expect(prompt).toContain(`### done\n[1] The fake.\n[2] ${longer}\n[3] ${longest}`);
+    const { prompt } = f.forkCalls[0]!;
+    expect(prompt.split('\n\n')[2]).toBe('The user typed this with /compact: keep the parser');
+    expect(prompt.endsWith(`## done\n[1] The fake.\n[2] ${longer}\n[3] ${longest}\n## remaining\n[1] The adapter.\n## blocked: none\n## findings: none\n## places`)).toBe(true);
     expect(out.messages.at(-1)).toEqual(END[1]);
     const head = out.messages.at(-2).text as string;
     expect(head.startsWith(`[handoff-compaction: frontier] Below is your frontier, brought up to date by handoff-compaction from the conversation at this compaction: continue from its ## Next.\n\n=== frontier ===`)).toBe(true);
@@ -291,16 +291,17 @@ describe('with the option on, the model writes its own frontier everywhere else'
   });
 });
 
-describe("a held main's notice ends with the user's prompts since its last frontier call", () => {
+describe("a held main's notice ends with the user's prompts since its last frontier call, then its frontier", () => {
   const say = async (f: Fake, text: string) => {
     f.advance(1_000);
     await f.dispatch('prompt.submit', { text, origin: { kind: 'composer' } }, async () => ({}));
     await f.dispatch('session.append', { door: 'delivery', origin: { kind: 'composer' }, uuid: `u-${text}`, message: { type: 'user', role: 'user', content: [{ type: 'text', text }] } }, async (e) => e);
   };
+  const SHOWN = 'next: Wire session.compact.\n## goals\n[1] Ship U5.\n## orders: none\n## decisions: none\n## done\n[1] The fake.\n## remaining\n[1] The adapter.\n## blocked: none\n## findings: none\n## places';
   const BLOCK = (...lines: string[]) => `\n\nThe user's messages since your last frontier call (${lines.length}):\n${lines.map((l) => `- "${l}"`).join('\n')}\nEach one's outcome goes in this call.`;
 
   it.each<[string, string[], string[], string[]]>([
-    ['a notice with no prompt since the call is unchanged, with no block', ['before the call'], [], []],
+    ['a notice with no prompt since the call has no block of them', ['before the call'], [], []],
     ['a notice lists each prompt received after the call, and none from before it', ['before the call'], ['also bump the version', 'and the changelog'], ['also bump the version', 'and the changelog']],
   ])('%s', async (_name, before, after, listed) => {
     const f = await begin({ fork: () => ANSWER });
@@ -312,7 +313,7 @@ describe("a held main's notice ends with the user's prompts since its last front
     await step(f, 51_000);
     const notice = (await read(f, 'tu-1')).at(-1);
     expect(notice!.startsWith('handoff-compaction: context 51k. A context here stays under 80k.')).toBe(true);
-    expect(notice!.endsWith(listed.length === 0 ? 'carry on without it.' : BLOCK(...listed))).toBe(true);
+    expect(notice!.endsWith(`carry on without it.${listed.length === 0 ? '' : BLOCK(...listed)}\n\n${heldBlock(SHOWN)}`)).toBe(true);
     expect(notice!.includes("The user's messages since")).toBe(listed.length > 0);
   });
 

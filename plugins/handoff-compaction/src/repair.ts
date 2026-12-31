@@ -10,16 +10,22 @@ const BARE_OP = /^(add|remove|edit)\s*:/;
 const TAG_OP = /^<(?:\w+:)?parameter name="(add|remove|edit)">/;
 const TAG_END = /^<\/(?:\w+:)?parameter>/;
 
-/** `text` with its brackets balanced: a closer that skips open brackets gets theirs first, one with nothing open is dropped, and the end closes an open string and every open bracket, `open` counting them. Strings pass whole. */
-function balanced(text: string): { text: string; open: number } {
+/** An escape the text ends inside of: no character yet. */
+const HALF_ESCAPE = /^\\(?:u[\da-f]{0,3})?$/i;
+/** A control character as JSON writes it inside a string: a model that writes a text of many lines may break the lines themselves. */
+const escaped = (ch: string): string => (ch < ' ' ? JSON.stringify(ch).slice(1, -1) : ch);
+
+/** `text` with its brackets balanced: a closer that skips open brackets gets theirs first, one with nothing open is dropped, and the end closes an open string (`inText`) and every open bracket, `open` counting them. Strings pass whole, a raw line break in one as its escape. */
+function balanced(text: string): { text: string; open: number; inText: boolean } {
   const open: string[] = [];
   let out = '';
   let inString = false;
   for (let i = 0; i < text.length; i++) {
     const ch = text[i]!;
     if (inString) {
-      out += ch;
-      if (ch === '\\') out += text[++i] ?? '';
+      if (ch === '\\' && HALF_ESCAPE.test(text.slice(i, i + 6))) break;
+      out += escaped(ch);
+      if (ch === '\\') out += text[++i]!;
       else if (ch === '"') inString = false;
       continue;
     }
@@ -33,7 +39,7 @@ function balanced(text: string): { text: string; open: number } {
     }
     out += ch;
   }
-  return { text: out + (inString ? '"' : '') + open.reverse().join(''), open: open.length + (inString ? 1 : 0) };
+  return { text: out + (inString ? '"' : '') + open.reverse().join(''), open: open.length + (inString ? 1 : 0), inText: inString };
 }
 
 /** `add: [...], remove: [...]` as an object: each bare operation name at the top level quoted, the whole braced. An operation named by a leaked tag reads the same, its closing tag dropped and the comma the tags stand for put back. */
@@ -98,17 +104,17 @@ export function repairJson(key: string, text: string): { own: unknown; beside: R
 /**
  * A call whose whole input Claude Code could not parse as JSON: it hands the tool `{__unparsedToolInput: {raw, len}}` in
  * place of the arguments, `raw` the text the model wrote. Returns that text and `read`: its arguments, read with the
- * brackets balanced, and `open`, how many strings and brackets the text's end left open (0 when the text closed its own
- * object). `read` is absent when no object comes out. Undefined for every other input.
+ * brackets balanced, `open`, how many strings and brackets the text's end left open (0 when the text closed its own
+ * object), and `inText`, whether a string was. `read` is absent when no object comes out. Undefined for every other input.
  */
-export function unparsedCall(input: unknown): { raw: string; read?: { args: Record<string, unknown>; open: number } } | undefined {
+export function unparsedCall(input: unknown): { raw: string; read?: { args: Record<string, unknown>; open: number; inText: boolean } } | undefined {
   if (!isObject(input) || Object.keys(input).length !== 1) return undefined;
   const held = input.__unparsedToolInput;
   if (!isObject(held) || typeof held.raw !== 'string') return undefined;
-  const raw = held.raw, { text, open } = balanced(raw.trim());
+  const raw = held.raw, { text, open, inText } = balanced(raw.trim());
   try {
     const args: unknown = JSON.parse(text);
-    return isObject(args) ? { raw, read: { args, open } } : { raw };
+    return isObject(args) ? { raw, read: { args, open, inText } } : { raw };
   } catch {
     return { raw }; // no reading
   }

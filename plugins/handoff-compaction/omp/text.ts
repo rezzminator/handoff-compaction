@@ -28,7 +28,6 @@ export const TEXT = {
 		`${WHEN_TO_CALL} With \`now\` or \`rewrite\` it always compacts. A call that compacts is the last thing you write: no text and no other call in that message. It is installed at once, and you go on from the wake.`,
 		`${WHAT_TO_SEND} A long text a later step needs goes into a \`local://\` file, named in \`places\`.`,
 		"A sub-agent's task message is gone once its frontier holds a goal and a next: it puts the rules in orders, in their words, and edits them when its parent changes them.",
-		'Example: {"next": "Run the gate", "done": {"add": [{"title": "Parser merge", "text": "Parser merged, 41 tests pass"}]}, "findings": {"edit": [{"id": 4, "text": "..."}]}, "remaining": {"remove": [3]}, "places": {"parser entry": "src/parse/index.ts:40 parseAll"}}',
 	].join("\n\n"),
 	model: "The model to continue on, as the user names it, only when he asks for it (a sub-agent: when its task message does).",
 

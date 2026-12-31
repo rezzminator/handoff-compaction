@@ -110,7 +110,7 @@ async function rows(f: Fake): Promise<Record<string, unknown>[]> {
 
 // Each case drives several frontier cycles through the hooks: CPU-bound seconds that a loaded host stretches past vitest's 5 s default.
 describe('the standing orders and the other lists, through the hooks and their files', () => {
-  it('keeps an order a later call leaves out, answers a lift with orders.remove, and drops it only on its number', async () => {
+  it('keeps an order a later call leaves out, answers `lifted` with how an order is lifted, and drops it only on its number', async () => {
     const f = await begin();
     await say(f, 'Alright, do not spawn more, let these finish and finilize it');
     expect((await call(f, 'tu-a', { ...FIRST, orders: { add: [ORDER] } })).slice(0, 5)).toEqual(['Added to orders: [1]', 'Added to goals: [1]', 'Added to done: [1]', 'Added to remaining: [1]', 'next set']);
@@ -118,7 +118,7 @@ describe('the standing orders and the other lists, through the hooks and their f
     expect(await ordersIn(f, 'tu-b')).toBe(`${ORDERS_HEADING}\n[1] ${ORDER}`);
 
     await grown(f);
-    expect((await call(f, 'tu-c', { next: 'spawn', lifted: [{ order: ORDER, by: 'spawn as many chats as you need' }] })).slice(0, 2)).toEqual(['next replaced', 'lifted is no field: to lift an order, send its number in orders.remove. Nothing lifted.']);
+    expect((await call(f, 'tu-c', { next: 'spawn', lifted: [{ order: ORDER, by: 'spawn as many chats as you need' }] })).slice(0, 2)).toEqual(['next replaced', 'lifted is no field: to lift an order, send `- ` and its number under orders in changes. Nothing lifted.']);
     expect(await ordersIn(f, 'tu-c')).toBe(`${ORDERS_HEADING}\n[1] ${ORDER} [1 round unchanged]`);
 
     await grown(f);

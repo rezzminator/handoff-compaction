@@ -395,6 +395,25 @@ describe('callRow: what a handoff_compaction call draws in place of its argument
     ]);
   });
 
+  it('draws a call that sent its changes as lines from those lines, for a process that holds none of its items', () => {
+    const sent = { changes: 'next: Run the gate\n## decisions\n+ Batch size: Batch size stays 1,000.\n+ Second\n## done\n[1] Cause fixed\n## remaining\n- 3\n+ Ask about the size (waits on user)\n## places\nparser: src/parser.ts:4\n- old', keep_skills: [] };
+    const output = STORED.replace('next replaced', 'Added to remaining: [4]\nnext replaced\nPlaces: 1 set, 1 removed');
+    const lines = paint(callRow(call({ input: sent, output }), undefined, new Set([foldKey(sent, 'decisions'), foldKey(sent, 'done'), foldKey(sent, 'remaining')])));
+    expect(lines.filter((line) => /▌|\{dim: {2}next|places/.test(line))).toEqual([
+      '{dim:  ⎿  }{dim:  next       }{warning:~ }{max3:Run the gate}',
+      '              <decisions:2>{success:▌}{dim: 2  }{bold:Batch size}</>{1row:  {dim:Batch size stays 1,000.}}',
+      '              <decisions:3>{success:▌}{dim: 3  }Second</>',
+      '              <done:1>{warning:▌}{dim: 1  }Cause fixed</>',
+      '              <remaining:4>{success:▌}{dim: 4  }Ask about the size</>{1row:{warning: ⧖ user  }}',
+      '              <remaining:3>{error:▌}{dim: 3  }{dim:the old step, which named}</>{1row:{dim: [9] and [12]}}',
+      '           <places>{1row:{dim:▸ }{dim:places     }{dim:0  }  {success:+ parser}  {error:- old}}</>',
+    ]);
+  });
+
+  it('draws a running call whose changes are half written as its name alone', () => {
+    expect(paint(callRow(call({ input: { changes: '## decisions\n+ Batch si' }, isRunning: true }), undefined))).toEqual(paint(callRow(call({ isRunning: true }), undefined)));
+  });
+
   it('reads a closed goal\'s text and result, and the next step a call kept, from the result\'s lines', () => {
     expect(callStats(STORED)?.lists.goals).toEqual({ added: [], edited: [], removed: [2], was: { 2: 'the docs — merged' } });
     expect(callStats('next kept: Run the gate\nFrontier updated.')?.next).toBe('Run the gate');

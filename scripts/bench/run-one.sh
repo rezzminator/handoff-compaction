@@ -17,6 +17,9 @@ turns_n=${BENCH_TURNS:-9}
 limit_s=${BENCH_TURN_LIMIT_S:-1500}
 config=${CLAUDE_CONFIG_DIR:-$HOME/.claude}
 dir=$out/$arm/run-$seed
+# A seat never set up opens Claude Code's first-start screens: the driver's keys would answer them and save a theme in the seat's own settings.
+state=${CLAUDE_CONFIG_DIR:-$HOME}/.claude.json
+[ "$(node -p 'JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).hasCompletedOnboarding === true' "$state" 2>/dev/null)" = true ] || { echo "run-one: Claude Code was never set up in the seat $config ($state): set CLAUDE_CONFIG_DIR to one that was" >&2; exit 1; }
 [ ! -e "$dir/meter.json" ] || { echo "run-one: $dir already holds a metered run" >&2; exit 1; }
 mkdir -p "$dir"
 dir=$(cd "$dir" && pwd)

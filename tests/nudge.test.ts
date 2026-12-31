@@ -4,6 +4,8 @@ import { rows } from './fakes/session.ts';
 import { callCompacts, compactsFrom, contextSizeLine, holds, k, noticeFor, nudgeLevel, nudgeStart, nudgeText, resultPrompts, withPrompts } from '../plugins/handoff-compaction/src/nudge.ts';
 import { Parties } from '../plugins/handoff-compaction/src/parties.ts';
 import { emptyHeld } from '../plugins/handoff-compaction/src/lists.ts';
+import { heldBlock } from '../plugins/handoff-compaction/core/notice.ts';
+import { letteredFrontier } from '../plugins/handoff-compaction/core/patch.ts';
 import { resolveOptions } from '../plugins/handoff-compaction/src/options.ts';
 import { partyMarks } from '../plugins/handoff-compaction/src/window.ts';
 
@@ -174,21 +176,22 @@ describe('noticeFor', () => {
     });
   });
 
-  it.each<[string, string, boolean, boolean, boolean]>([
-    ['main holding a frontier', 'main', true, false, true],
-    ['main holding none', 'main', false, false, false],
-    ['main holding an over-sized frontier, asked for a rewrite', 'main', true, true, false],
-    ['a sub-agent holding a frontier', 'agent:a1', true, false, false],
-  ])('marks the nudge to end with the prompts since the last frontier call only for %s', (_name, key, held, rewrite, want) => {
+  it.each<[string, string, boolean, boolean, boolean, boolean]>([
+    ['main holding a frontier: its prompts, then its frontier', 'main', true, false, true, true],
+    ['main holding none: nothing', 'main', false, false, false, false],
+    ['main holding an over-sized frontier, asked for a rewrite: nothing', 'main', true, true, false, false],
+    ['a sub-agent holding a frontier: its frontier alone', 'agent:a1', true, false, false, true],
+    ['a sub-agent asked for a rewrite: nothing', 'agent:a1', true, true, false, false],
+  ])('says what the nudge ends with, for %s', (_name, key, held, rewrite, prompts, shown) => {
     const parties = new Parties();
     if (held) Object.assign(parties.get(key), { held: Object.assign(emptyHeld(), { next: 'carry on' }) });
     if (rewrite) parties.get(key).oversized = true;
     const sent = noticeFor(parties, key, 160_000, MARKS, ['haiku'], DEV_TOOL).sent;
-    expect([sent?.row.event, sent?.prompts === true]).toEqual(['nudge', want]);
+    expect([sent?.row.event, sent?.prompts === true, sent?.held]).toEqual(['nudge', prompts, shown ? heldBlock(letteredFrontier({ lists: emptyHeld().lists, places: {}, next: 'carry on' })) : undefined]);
   });
 
   it('asks for handoff_compaction with rewrite true and the whole frontier while the party is over-sized, in every nudge; a party under its limit is asked for its changes', () => {
-    const parties = new Parties(), whole = `with "rewrite": true and your whole frontier rewritten from scratch: goals, next and every list, each item sent with add, nothing that is still needed left out`;
+    const parties = new Parties(), whole = `with "rewrite": true and your whole frontier rewritten from scratch: goals, next and every list, each item with \`+\`, nothing that is still needed left out`;
     parties.get('agent:a1').oversized = true, parties.get('main').oversized = true;
     expect(noticeFor(parties, 'agent:a1', 160_000, SUB, ['haiku'], DEV_TOOL).sent?.text).toBe(notice('subagent', 1, '160k', '400k').replaceAll(TOOL, DEV_TOOL).replace(SUB_ARGS, whole));
     expect(noticeFor(parties, 'main', 120_000, MARKS, ['haiku'], DEV_TOOL).sent?.text).toBe(nudgeText({ tokens: 120_000, tool: DEV_TOOL, rewrite: true, ceiling: 600_000, most: 400_000 }));
@@ -214,7 +217,7 @@ describe('noticeFor', () => {
     expect(at(90_000).sent?.row).toEqual({ event: 'nudge', party: 'agent:a1', level: 1, notice: 1, last: false, tokens: 90_000, start: 90_000, every: 15_000 });
   });
 
-  it('asks a party holding a frontier for its changes and shows it no list, in every notice of a cycle', () => {
+  it('asks a party holding a frontier for its changes, in every notice of a cycle', () => {
     const parties = new Parties(), held = emptyHeld();
     held.lists.goals.items.push({ id: 1, text: 'Fix the parser' });
     held.lists.orders.items.push({ id: 1, text: 'no new dependencies' });

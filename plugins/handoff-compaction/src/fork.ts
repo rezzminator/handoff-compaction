@@ -3,8 +3,9 @@
 // call, and the rows and lines that record it. Pure: the adapter awaits the fork and hands its reply in.
 import { FORWARD_INPUT_SCHEMA } from './frontier-schema';
 import { repairJson } from './repair';
-import { LISTS, placeLines } from '../core/frontier';
-import { itemLines, num, TEXTS, type Held, type StorageEntry } from './lists';
+import { letteredFrontier } from '../core/patch';
+import { num, type Held, type StorageEntry } from './lists';
+import { heldText, holds } from './nudge';
 import type { WakeMessage } from './kept';
 
 /**
@@ -106,15 +107,6 @@ export function forkFields(schema: SchemaNode = FORWARD_INPUT_SCHEMA as SchemaNo
   return Object.entries(properties).filter(([name]) => depth > 0 || (name !== 'reply' && name !== 'rewrite' && name !== 'now')).flatMap(([name, node]) => [...(node.description === undefined ? [] : [`${'  '.repeat(depth)}- \`${name}\`: ${node.description}`]), ...forkFields(node, depth + 1)]);
 }
 
-/** The frontier as stored, every text and list under its name, items numbered as a wake shows them. */
-function storedFrontier(held: Held): string {
-  const block = (name: string, lines: readonly string[]): string => `### ${name}\n${lines.length === 0 ? '(empty)' : lines.join('\n')}`;
-  const texts = TEXTS.map((name) => block(name, held[name] === undefined ? [] : [held[name]!]));
-  const lists = LISTS.map((name) => block(name, held.lists[name].items.map((item) => `[${item.id}] ${item.text}${item.waits === undefined ? '' : ` (waits on ${item.waits})`}`)));
-  const places = held.places === undefined ? [] : [`## Places\n${placeLines(held.places).join('\n')}`];
-  return [...texts, ...lists, ...places].join('\n\n');
-}
-
 /** Where the turn stands at a typed /compact: main is idle. */
 const FORK_STAND = "The turn has ended: that last message was sent to the user as it stands, and the next thing to arrive is the user's next message.";
 
@@ -123,7 +115,7 @@ export type ForkPromptInput = { held: Held; storage: readonly StorageEntry[]; to
 
 /** The prompt `$.model.fork` is sent, and each section's characters for the debug row. */
 export function forkPrompt({ held, storage, tool, schema, instructions }: ForkPromptInput): { text: string; sizes: Record<string, number> } {
-  const frontier = storedFrontier(held);
+  const frontier = holds(held) ? heldText(held) : letteredFrontier({ lists: held.lists, places: held.places ?? {}, next: held.next });
   const files = storage.length === 0 ? 'none' : storage.map((entry) => `- ${entry.name}: ${entry.description}`).join('\n');
   const typed = instructions?.trim() ?? '';
   const fields = forkFields(schema).join('\n');
@@ -132,13 +124,12 @@ export function forkPrompt({ held, storage, tool, schema, instructions }: ForkPr
     `This conversation is about to be compacted. Everything above this message is dropped except its last assistant message; the work continues from the frontier alone, beside the user's own messages and standing orders, which the plugin carries verbatim. ${FORK_STAND} Bring the frontier below up to this moment, so the work continues with nothing lost.`,
     ...(typed === '' ? [] : [`The user typed this with /compact: ${typed}`]),
     `Reply with one JSON object and nothing else: the arguments of one \`${tool}\` call, as that tool takes them. No tool runs here; the plugin stores your reply as that call.`,
-    `## The frontier as stored now\n\n${frontier}`,
     `## Storage files\n\n${files}`,
     `## The call's fields\n\n${fields}`,
     [
       '## How to write it',
       '',
-      '- Send changes only: `add` new items; `remove` and `edit` by the numbers shown above. What you leave out stays as it is. Each list takes `add` [{"title": "two or three words", "text": "..."}], `edit` [{"id": 4, "text": "..."}] and `remove` [2, 5]; `goals.add` takes plain strings.',
+      '- Send changes only, as the lines `changes` takes. What you leave out stays as it is.',
       '- Clean as you go: remove each `remaining` step that is finished, replaced or listed twice, each `blocked` question the user answered, each `findings` item the rest of the work no longer needs. A finished step becomes one `done` item saying how it was verified.',
       '- `next` every time: the first action after the wake, exact enough to take with nothing else in view. When a step was in progress, name it and what it waits for: a running agent or command by its name or id, a file half edited.',
       '- Keep what cannot be found again: a ruling or number the user gave, a decision of your own with its reason, an error text, a command that worked, an id or path the next steps need. For what a file or a command holds, name the path or the command instead of copying it.',
@@ -146,6 +137,7 @@ export function forkPrompt({ held, storage, tool, schema, instructions }: ForkPr
       '- Write only what the conversation shows: a result not seen is not recorded as done.',
     ].join('\n'),
     "The reply is one JSON object, the call's arguments, and nothing else.",
+    `## The frontier as stored now\n\n${frontier}`,
   ];
   const text = sections.join('\n\n');
   return { text, sizes: { chars: text.length, frontier: frontier.length, storage: files.length, typed: typed.length, fields: fields.length } };

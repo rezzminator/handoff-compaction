@@ -1,9 +1,10 @@
-import { FIRST_ARGS, HELD_ARGS, noticeText, promptLine, PROMPTS_CLOSING, promptsHeading, REWRITE_ARGS, sizeLine } from '../core/notice';
+import { FIRST_ARGS, HELD_ARGS, heldBlock, noticeText, promptLine, PROMPTS_CLOSING, promptsHeading, REWRITE_ARGS, sizeLine } from '../core/notice';
 import { FIRST_FRONTIER_BRIEF, PROMPTS_RESULT_CLOSING, promptsOlder, promptsResultHeading } from './goals-text';
 import type { Parties, PartyState } from './parties';
 import { DEFAULTS, grownBy, lastNotice, mostFor, tokensIn } from '../core/sizes';
 import { storageDir } from './storage';
 import { LISTS } from '../core/frontier';
+import { letteredFrontier } from '../core/patch';
 import { PROMPT_CHARS } from '../core/limits';
 import type { Held } from './lists';
 
@@ -100,7 +101,7 @@ const missingTool = (tool: string): string => `Only if ${tool} is missing from y
  * What the model reads after a tool result once its context passes a nudge point: its size and a call for a frontier,
  * worded by how many notices the party has had since its last compaction, so no two read alike and each is firmer
  * than the one before. The last one before the ceiling says what the plugin does next and alone names the
- * ceiling; none names the window or shows a list: a party holding a frontier still has its wake's numbered lists in its context.
+ * ceiling; none names the window. The frontier a party holds goes behind it (`heldText`).
  */
 export function nudgeText({ tokens, tool = DEFAULT_TOOL, party = 'main', notice = 1, last = false, storage, held = false, ceiling, rewrite = false, most = DEFAULT_MOST }: NudgeInput): string {
   const size = k(tokens), call = `${tool} ${args(party, held, storage, rewrite)}`;
@@ -132,6 +133,9 @@ export const resultPrompts = (prompts: readonly string[]): string[] => (prompts.
 
 /** Whether a party holds a frontier: any live item or a next. */
 export const holds = (held: Held | undefined): boolean => held !== undefined && (held.next !== undefined || LISTS.some((name) => held.lists[name].items.length > 0));
+
+/** The frontier a party holds, every sentence with its letter, as it ends each text that asks the party for its changes (core/notice.ts `heldBlock`); its wake's own lists stand far back by then. */
+export const heldText = ({ lists, places = {}, next }: Held): string => heldBlock(letteredFrontier({ lists, places, next }));
 
 /**
  * The marks a notice is decided by, in tokens (window.ts `Marks`): the context at which the party's nudges start;
@@ -219,7 +223,7 @@ export type Notice = {
   /** Why no nudge goes out; absent when one does. */
   withheld?: 'no-reading' | 'window-unknown' | 'below-start' | 'ignored-model' | 'not-due';
   /** The nudge that goes out: its decision row and the text the tool result carries. Absent when nothing does. */
-  sent?: { row: Record<string, unknown>; text: string; /** The nudge goes to main holding a frontier outside the rewrite case: the caller ends `text` with its prompts since the last frontier call (`withPrompts`). */ prompts?: true };
+  sent?: { row: Record<string, unknown>; text: string; /** The nudge goes to main holding a frontier outside the rewrite case: the caller puts its prompts since the last frontier call behind `text` (`withPrompts`). */ prompts?: true; /** The frontier the party holds, outside the rewrite case (`heldText`): the caller puts it last, behind the prompts. */ held?: string };
 };
 
 /**
@@ -235,7 +239,7 @@ export function noticeFor(parties: Parties, key: string, tokens: number | undefi
   const withheld = !parties.compacts(key, tokens, start) ? 'below-start' : ignored ? 'ignored-model' : !parties.nudgeDue(key, tokens, marks.every) ? 'not-due' : undefined;
   if (withheld !== undefined) return { level, withheld };
   const { nudges: notice, files, held } = parties.get(key), last = lastNotice(tokens, marks.every, marks.ceiling);
-  return { level, sent: { row: { event: 'nudge', party: key, level, notice, last, tokens, start, every: marks.every }, ...(key === 'main' && holds(held) && !rewrite ? { prompts: true as const } : {}), text: nudgeText({ tokens, tool, party: key === 'main' ? 'main' : 'subagent', notice, last, held: holds(held), ceiling: marks.ceiling, most: mostContext(parties.get(key), marks, tokens), ...(rewrite ? { rewrite } : {}), ...(files !== undefined ? { storage: storageDir(files) } : {}) }) } };
+  return { level, sent: { row: { event: 'nudge', party: key, level, notice, last, tokens, start, every: marks.every }, ...(held !== undefined && holds(held) && !rewrite ? { held: heldText(held), ...(key === 'main' ? { prompts: true as const } : {}) } : {}), text: nudgeText({ tokens, tool, party: key === 'main' ? 'main' : 'subagent', notice, last, held: holds(held), ceiling: marks.ceiling, most: mostContext(parties.get(key), marks, tokens), ...(rewrite ? { rewrite } : {}), ...(files !== undefined ? { storage: storageDir(files) } : {}) }) } };
 }
 
 /** A reading settles what the last wake's size says (`first` two readings after its install): mechanical, or above the context it replaced, it is `inflated`; a lean one's settled size is the floor later ones are judged by (`leanFloor`, the smallest). */

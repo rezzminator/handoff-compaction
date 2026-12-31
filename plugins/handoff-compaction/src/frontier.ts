@@ -6,6 +6,7 @@ import { k, andList } from './nudge';
 import { goalNotes } from './goals-text';
 import type { WakeFile } from './wake';
 import { frontierApply, isObject, kind, LISTS, type ListName } from '../core/frontier';
+import { readPatch } from '../core/patch';
 import { closedLine, placedLine } from '../core/words';
 import { LOAD_FILE_MAX_LINES } from '../core/limits';
 import { leaving, listOutcome, missingOf, PLACE_WORDS, textApply, TEXTS, WORDS, type Held, type Left, type ListCount, type TextName } from './lists';
@@ -21,8 +22,10 @@ export const WHY_MAX_CHARS = 200;
 /** One file the model asked to carry into the wake: its path, absolute or resolved against the session's directory; `lines` and `why` the model's own text, `why` cut to WHY_MAX_CHARS. */
 export type LoadFile = { path: string; lines?: string; why?: string };
 
-/** A call as read: each text and list change as sent (lists.ts reads them leniently), the storage change, the load files, and one note per argument skipped or read another way. */
+/** A call as read: its changes and each older field's as sent, the storage change, the load files, and one note per argument skipped or read another way. */
 export type ParsedCall = {
+  /** The call's `changes`, the frontier's changes as plain lines (core/patch.ts `readPatch`), read by `applyCall` against the held frontier; absent when the call sent none. `texts`, `lists` and `places` hold the fields a call had before it, one a list, which an open chat or a transcript still holds. */
+  changes?: string;
   texts: Partial<Record<TextName, unknown>>;
   lists: Partial<Record<ListName, unknown>>;
   /** Items the call sent outside its lists that join one: an unknown field's text joins findings, a `standing_orders` entry joins orders. */
@@ -54,12 +57,12 @@ export type ParsedCall = {
   objective?: unknown;
 };
 
-/** Fields an older call shape held: each read one way or ignored, with a note. */
+/** Fields an older call shape held: each read one way or ignored, with a note. A field a list, `next` and `places`, the shape before `changes`, are read without one. */
 const OLD_FIELDS = ['standing_orders', 'lifted', 'drop_files', 'drop_skills', 'reply_next'];
-const FIELDS: string[] = [...TEXTS, ...LISTS, 'places', 'storage', 'load_files'];
+const FIELDS: string[] = ['changes', ...TEXTS, ...LISTS, 'places', 'storage', 'load_files'];
 const KEEP_FIELD = 'keep_skills'; // a schema field FIELDS_ARE never names, like model and reply, read in `parseCall`'s loop
 const JSON_FIELDS = [...LISTS, 'places', 'storage', 'load_files', KEEP_FIELD, ...OLD_FIELDS] as string[];
-const FIELDS_ARE = `The fields are ${FIELDS.slice(0, -1).join(', ')} and ${FIELDS.at(-1)}.`;
+const FIELDS_ARE = 'The fields are changes, storage and load_files.';
 /** A value that holds nothing to keep: null, a blank text, an empty array or object. */
 const hollow = (v: unknown): boolean => v === null || (typeof v === 'string' && v.trim() === '') || (Array.isArray(v) && v.length === 0) || (isObject(v) && Object.keys(v).length === 0);
 /** A flag field as read: a boolean as sent, the text of one read as it with a note, any other value `fallback` with a note (none: ignored). */
@@ -183,8 +186,33 @@ function unstring(fields: Record<string, unknown>, notes: string[], broken: stri
   }
 }
 
+/** The `changes` a call sent: a text, or the text its JSON holds; anything else is one note. */
+function changesOf(sent: unknown, notes: string[]): string | undefined {
+  if (typeof sent !== 'string') return void notes.push(`changes must be a text; got ${kind(sent)}: nothing changed.`);
+  if (!/^\s*"[^]*"\s*$/.test(sent)) return sent;
+  try {
+    return JSON.parse(sent) as string;
+  } catch {
+    return sent; // a text that opens and ends with a quote of its own
+  }
+}
+
+/** A line of `changes` that begins a change or a heading, as core/patch.ts reads them; a number the text ended inside of too. */
+const BEGINS = /^(?:#|\+|next\s*[:=]|-\s*(?:\[?\d|$)|\[(?:\d|$))/i;
 /**
- * Reads the model's tool input; nothing is refused. Each text and list change is passed on as sent, for lists.ts to read
+ * `changes` that ended inside its text, without the change it ended inside of where half of it would do harm: a half
+ * heading, number or place names another one, and half a text in a held item's place loses the rest of it. A new item
+ * and a next keep what arrived, and so does a numbered item of a `rewrite`, which is a new one.
+ */
+function beforeCut(changes: string, rewrite: boolean): string {
+  const lines = changes.split('\n'), last = lines.at(-1)!, at = lines.findLastIndex((line) => BEGINS.test(line)), begun = lines[at] ?? '';
+  if (last.trim() === '') return changes;
+  if (begun.startsWith('[') && !(rewrite && begun.includes(']'))) return lines.slice(0, at).join('\n');
+  return at < 0 || /^[#-]/.test(begun) || /^\+\s*(?:(?:before|after)\b[^:]*)?$/i.test(last) ? lines.slice(0, -1).join('\n') : changes;
+}
+
+/**
+ * Reads the model's tool input; nothing is refused. `changes` is passed on as its text, an older call's text and list changes as sent, for lists.ts to read
  * leniently, after a value sent as the text of its JSON is read as JSON (`unstring`). An unknown field's text joins findings under its name, one that holds nothing is ignored; `standing_orders` entries join orders as adds;
  * `lifted` is answered by a note; drop_files, drop_skills, reply_next (the reply now travels as `reply`) and a load file's `later` are ignored;
  * each with one note. keep_skills is read leniently (carry.ts `keepNamesOf`). A load file's relative path is resolved against `cwd`, the session's directory, when known.
@@ -204,6 +232,8 @@ export function parseCall(input: unknown, cwd?: string): ParsedCall {
   const last = folded ?? Object.keys(sent).at(-1); // the arguments as the model wrote them, in its order: `fields` also holds what was taken out of a text
   const cut = whole !== undefined && !(whole.read !== undefined && (whole.read.open === 0 || (whole.read.open === 1 && last !== undefined && hosts.includes(last))));
   if (cut || (last !== undefined && broken.includes(last))) call.endedBroken = true;
+  if (fields.changes !== undefined) call.changes = changesOf(fields.changes, notes);
+  if (call.changes !== undefined && cut && last === 'changes' && whole.read?.inText === true) call.changes = beforeCut(call.changes, flagOf('rewrite', fields.rewrite).on === true);
   for (const name of TEXTS) if (fields[name] !== undefined) call.texts[name] = fields[name];
   for (const name of LISTS) if (fields[name] !== undefined) call.lists[name] = fields[name];
   if (fields.storage !== undefined) call.storage = fields.storage;
@@ -225,7 +255,7 @@ export function parseCall(input: unknown, cwd?: string): ParsedCall {
       const orders = entries.map((o) => (typeof o === 'string' ? o : isObject(o) && typeof o.order === 'string' ? o.order : '')).filter((o) => o.trim() !== '');
       for (const order of orders) join('orders', order);
       notes.push(`standing_orders is now orders: its ${orders.length} ${orders.length === 1 ? 'entry is' : 'entries are'} taken as orders.add.`);
-    } else if (key === 'lifted') notes.push('lifted is no field: to lift an order, send its number in orders.remove. Nothing lifted.');
+    } else if (key === 'lifted') notes.push('lifted is no field: to lift an order, send `- ` and its number under orders in changes. Nothing lifted.');
     else if (key === 'reply_next') notes.push('reply_next is no field: pass your final message as reply, and the call delivers it and ends your turn. Ignored.');
     else if (OLD_FIELDS.includes(key)) notes.push(`${key} is no field: ignored.`);
     else if (hollow(value)) notes.push(`unknown field "${key}" held nothing: ignored. ${FIELDS_ARE}`);
@@ -268,21 +298,23 @@ export function parseCall(input: unknown, cwd?: string): ParsedCall {
 /** What one call did to the held frontier: the frontier after it, the result's lines and notes, each list and text changed with the values that left (for disk.ts), each list's counts, what it still lacks (lists.ts `missingOf`), whether it replaced the whole frontier and the storage change to apply (storage.ts `storageApply`): the call's own. */
 export type Applied = { held: Held; lines: string[]; notes: string[]; changed: { key: ListName | TextName | 'places'; left: Left[] | string[] }[]; counts: Partial<Record<ListName, ListCount>>; missing: string[]; rewrote: boolean; storage?: unknown };
 
-/** Applies a call's lists, places and next to `held` (core/frontier.ts `frontierApply`, a rewrite too), an item joined from outside its list (`extra`) after the list's own change; each item added takes `now`, the adapter's clock, as its `added` (ISO 8601 UTC). Storage is storage.ts's. */
+/** Applies a call's `changes` to `held` (core/patch.ts `readPatch`, core/frontier.ts `frontierApply`, a rewrite too). An older field of a list, places or next stands where `changes` says nothing of it; a list both change takes the field after it, as it does an item joined from outside its list (`extra`). Each item added takes `now`, the adapter's clock, as its `added` (ISO 8601 UTC). Storage is storage.ts's. */
 export function applyCall(held: Held, call: ParsedCall, now?: number): Applied {
   const objective = call.objective === undefined ? undefined : objectiveChange(held, call.objective, call.rewrite);
-  const more = [...(objective?.change === undefined ? [] : [{ list: 'goals' as const, change: objective.change }]), ...LISTS.flatMap((list) => (call.extra[list] === undefined ? [] : [{ list, change: { add: call.extra[list] } }]))];
+  const before = { lists: held.lists, places: held.places ?? {}, next: held.next }, patch = call.changes === undefined ? undefined : readPatch(call.changes, before, call.rewrite);
+  const sent = { ...call.lists, ...patch?.lists }, sentNext = patch?.next ?? call.texts.next;
+  const more = [...(objective?.change === undefined ? [] : [{ list: 'goals' as const, change: objective.change }]), ...LISTS.flatMap((list) => [...(patch?.lists[list] === undefined || call.lists[list] === undefined ? [] : [{ list, change: call.lists[list] }]), ...(call.extra[list] === undefined ? [] : [{ list, change: { add: call.extra[list] } }])])];
   const { frontier, changes, skipped, notes, rewrote } = frontierApply(
-    { lists: held.lists, places: held.places ?? {}, next: held.next },
-    { lists: call.lists, more, places: call.places, next: call.texts.next },
+    before,
+    { lists: sent, more, named: patch?.named, places: patch?.places ?? call.places, next: sentNext },
     { round: held.rounds, addedAt: now === undefined ? undefined : new Date(now).toISOString(), words: WORDS, placeWords: PLACE_WORDS, rewrite: call.rewrite, cut: call.endedBroken },
   );
-  const next = textApply('next', frontier.next, call.texts.next), { places: _held, next: _old, ...rest } = held;
-  const out: Applied = { held: { ...rest, lists: frontier.lists, ...(Object.keys(frontier.places).length > 0 ? { places: frontier.places } : {}), ...(next.text === undefined ? {} : { next: next.text }) }, lines: [], notes: [...call.notes, ...(objective === undefined ? [] : [objective.note]), ...notes, ...next.notes], changed: [], counts: {}, missing: [], rewrote, storage: call.storage };
+  const next = textApply('next', frontier.next, sentNext), { places: _held, next: _old, ...rest } = held;
+  const out: Applied = { held: { ...rest, lists: frontier.lists, ...(Object.keys(frontier.places).length > 0 ? { places: frontier.places } : {}), ...(next.text === undefined ? {} : { next: next.text }) }, lines: [], notes: [...call.notes, ...(patch?.notes ?? []), ...(objective === undefined ? [] : [objective.note]), ...notes, ...next.notes], changed: [], counts: {}, missing: [], rewrote, storage: call.storage };
   const lists = changes.filter((c) => c.list !== 'places'), closed = lists.filter((c) => c.op === 'close'), placed = changes.filter((c) => c.list === 'places');
   for (const name of LISTS) {
     const own = lists.filter((c) => c.list === name && c.op !== 'close'), again = skipped.filter((s) => s.list === name).map((s) => s.id);
-    if (own.length + again.length === 0 && call.lists[name] === undefined) continue;
+    if (own.length + again.length === 0 && sent[name] === undefined) continue;
     const { lines, left, count } = listOutcome(name, own, again);
     out.lines.push(...lines), (out.counts[name] = count);
     if (own.length > 0) out.changed.push({ key: name, left });

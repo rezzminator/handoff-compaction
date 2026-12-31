@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { heldBlock } from '../plugins/handoff-compaction/core/notice.ts';
 import { FORWARD_INPUT_SCHEMA } from '../plugins/handoff-compaction/src/frontier-schema.ts';
 import { forkEndLine, forkFields, forkIdle, forkPrompt, forkReply, forkRow, forkStartLine, forkTrailing, forkTranscript, completeFits, completePrompt, COMPLETE_MAX_TOKENS } from '../plugins/handoff-compaction/src/fork.ts';
 import { emptyHeld, type Held } from '../plugins/handoff-compaction/src/lists.ts';
@@ -54,14 +55,14 @@ describe('forkFields', () => {
   });
   it("is generated from the registered tool's own schema, neither reply nor rewrite among the fields", () => {
     const fields = forkFields();
-    expect(fields.slice(0, 2)).toEqual([`- \`goals\`: ${FORWARD_INPUT_SCHEMA.properties.goals.description}`, '- `next`: Every call: the first concrete action after the wake.']);
-    expect(fields.map((line) => line.split('`')[1])).toEqual(['goals', 'next', 'decisions', 'done', 'remaining', 'blocked', 'findings', 'orders', 'places', 'storage', 'load_files', 'keep_skills', 'model', 'cache_1h']);
+    expect(fields[0]).toBe(`- \`changes\`: ${FORWARD_INPUT_SCHEMA.properties.changes.description}`);
+    expect(fields.map((line) => line.split('`')[1])).toEqual(['changes', 'storage', 'load_files', 'keep_skills', 'model', 'cache_1h']);
   });
 });
 
 const HOW = `## How to write it
 
-- Send changes only: \`add\` new items; \`remove\` and \`edit\` by the numbers shown above. What you leave out stays as it is. Each list takes \`add\` [{"title": "two or three words", "text": "..."}], \`edit\` [{"id": 4, "text": "..."}] and \`remove\` [2, 5]; \`goals.add\` takes plain strings.
+- Send changes only, as the lines \`changes\` takes. What you leave out stays as it is.
 - Clean as you go: remove each \`remaining\` step that is finished, replaced or listed twice, each \`blocked\` question the user answered, each \`findings\` item the rest of the work no longer needs. A finished step becomes one \`done\` item saying how it was verified.
 - \`next\` every time: the first action after the wake, exact enough to take with nothing else in view. When a step was in progress, name it and what it waits for: a running agent or command by its name or id, a file half edited.
 - Keep what cannot be found again: a ruling or number the user gave, a decision of your own with its reason, an error text, a command that worked, an id or path the next steps need. For what a file or a command holds, name the path or the command instead of copying it.
@@ -76,49 +77,23 @@ describe('forkPrompt (golden)', () => {
   const held: Held = emptyHeld();
   held.lists.goals = { next_id: 2, items: [{ id: 1, text: 'Ship the parser.' }] };
   held.lists.orders.items = [{ id: 1, text: 'Never push.' }];
-  held.lists.done.items = [{ id: 1, text: 'Old step.' }, { id: 2, text: 'Tests pass.', round: 1 }];
+  held.lists.done.items = [{ id: 1, text: 'Old step.' }, { id: 2, text: 'The parser is merged now. All of its tests pass.', round: 1 }];
   held.lists.remaining.items = [{ id: 3, text: 'Write the docs.', waits: 'docs-writer' }];
   const schema = { properties: { next: { description: 'The next step.' } } };
 
-  it('shows the held places as one block before the storage files', () => {
-    const { text } = forkPrompt({ held: { ...held, places: { gate: 'b.ts:2' } }, storage: [], tool: 't', schema });
-    expect(text.slice(text.indexOf('## Places'), text.indexOf('## Storage files'))).toBe('## Places\n- gate: b.ts:2\n\n');
+  it('shows a main that holds no frontier its empty lists, and asks it to go through none', () => {
+    const { text } = forkPrompt({ held: { ...emptyHeld(), places: { gate: 'b.ts:2' } }, storage: [], tool: 't', schema });
+    expect(text.slice(text.indexOf('## The frontier as stored now'))).toBe('## The frontier as stored now\n\nnext: \n## goals: none\n## orders: none\n## decisions: none\n## done: none\n## remaining: none\n## blocked: none\n## findings: none\n## places\ngate: b.ts:2');
   });
 
-  it('a typed /compact: the turn-end stand, the frontier numbered, storage listed, the fields from the schema', () => {
+  it('a typed /compact: the turn-end stand, storage listed, the fields from the schema, and last the frontier, each sentence with its letter', () => {
     const { text, sizes } = forkPrompt({ held, storage: [{ name: 'plan.md', description: 'the plan' }], tool: 'handoff_compaction', schema });
+    const frontier = heldBlock('next: \n## goals\n[1] Ship the parser.\n## orders\n[1] Never push.\n## decisions: none\n## done\n[1] Old step.\n[2a] The parser is merged now. [2b] All of its tests pass.\n## remaining\n[3] Write the docs. (waits on docs-writer)\n## blocked: none\n## findings: none\n## places');
     expect(text).toBe(`[handoff-compaction: write the frontier]
 
 This conversation is about to be compacted. Everything above this message is dropped except its last assistant message; the work continues from the frontier alone, beside the user's own messages and standing orders, which the plugin carries verbatim. The turn has ended: that last message was sent to the user as it stands, and the next thing to arrive is the user's next message. Bring the frontier below up to this moment, so the work continues with nothing lost.
 
 Reply with one JSON object and nothing else: the arguments of one \`handoff_compaction\` call, as that tool takes them. No tool runs here; the plugin stores your reply as that call.
-
-## The frontier as stored now
-
-### next
-(empty)
-
-### orders
-[1] Never push.
-
-### goals
-[1] Ship the parser.
-
-### decisions
-(empty)
-
-### done
-[1] Old step.
-[2] Tests pass.
-
-### remaining
-[3] Write the docs. (waits on docs-writer)
-
-### blocked
-(empty)
-
-### findings
-(empty)
 
 ## Storage files
 
@@ -128,8 +103,12 @@ Reply with one JSON object and nothing else: the arguments of one \`handoff_comp
 
 - \`next\`: The next step.
 
-${HOW}`);
-    expect(sizes).toEqual({ chars: 2443, frontier: 240, storage: 19, typed: 0, fields: 24 });
+${HOW}
+
+## The frontier as stored now
+
+${frontier}`);
+    expect(sizes).toEqual({ chars: text.length, frontier: frontier.length, storage: 19, typed: 0, fields: 24 });
   });
 
   it.each([

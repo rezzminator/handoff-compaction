@@ -17,7 +17,7 @@ import { emptyHeld } from '../plugins/handoff-compaction/src/lists.ts';
 // The call contract: the model sends changes, never a whole frontier; nothing is refused, whatever cannot be read is one note.
 
 const notes = (input: unknown, cwd?: string): string[] => parseCall(input, cwd).notes;
-const FIELDS_NOTE = 'The fields are next, orders, goals, decisions, done, remaining, blocked, findings, places, storage and load_files.';
+const FIELDS_NOTE = 'The fields are changes, storage and load_files.';
 /** A call's input as Claude Code hands it over when the JSON the model wrote for the whole call did not parse. */
 const unparsed = (raw: string): unknown => ({ __unparsedToolInput: { raw, len: raw.length } });
 const UNPARSED_NOTE = "This call's arguments arrived as JSON that did not parse: repaired and read, this result's lines show what they changed.";
@@ -38,7 +38,7 @@ describe('parseCall passes each change on as sent and names every argument it re
     [{ extra: { a: 1 } }, { findings: ['[extra, an argument handoff_compaction does not take]\n{"a":1}'] }, [`unknown field "extra" added to findings. ${FIELDS_NOTE}`]],
     [{ standing_orders: [{ order: 'never push' }, 'Write no files.', { order: ' ' }] }, { orders: ['never push', 'Write no files.'] }, ['standing_orders is now orders: its 2 entries are taken as orders.add.']],
     [{ standing_orders: { order: 'never push' } }, { orders: ['never push'] }, ['standing_orders is now orders: its 1 entry is taken as orders.add.']],
-    [{ lifted: [{ order: 'never push', by: 'push it' }] }, {}, ['lifted is no field: to lift an order, send its number in orders.remove. Nothing lifted.']],
+    [{ lifted: [{ order: 'never push', by: 'push it' }] }, {}, ['lifted is no field: to lift an order, send `- ` and its number under orders in changes. Nothing lifted.']],
     [{ drop_skills: ['notes'] }, {}, ['drop_skills is no field: ignored.']],
     [{ drop_files: ['/a'] }, {}, ['drop_files is no field: ignored.']],
     [{ reply_next: true }, {}, ['reply_next is no field: pass your final message as reply, and the call delivers it and ends your turn. Ignored.']],
@@ -405,5 +405,54 @@ describe('toolInput keeps the event envelope out of the arguments', () => {
   it('drops every reserved key the tool.call event declares', () => {
     const e = { tool: 'mcp__x__y', tool_use_id: 't1', agentId: 'a1', requestMeta: { k: 1 }, consent: { ok: true }, objective: 'ship it' };
     expect(toolInput(e)).toEqual({ objective: 'ship it' });
+  });
+});
+
+describe('changes: the lines a call sends for its lists, places and next', () => {
+  const held = () => applyCall(emptyHeld(), parseCall({ changes: 'next: old\n## goals\n+ ship it\n## decisions\n+ The first sentence stays. The second one changes. The third one stays.\n+ Batch stays.\n## places\ngate: a.ts:1' })).held;
+  const texts = (h: ReturnType<typeof held>, list: (typeof LISTS)[number]): string[] => h.lists[list].items.map((item) => `[${item.id}] ${item.text}`);
+  const after = (input: unknown) => applyCall(held(), parseCall(input));
+
+  it('adds, edits one sentence by its letter, removes, closes, and sets places and next', () => {
+    const { held: now, notes } = after({ changes: 'next: new\n## goals\n[1] closed: merged\n## decisions\n[1b] The second one changed.\n- 2\n+ Third.\n## places\n- gate\ndoor: b.ts:2' });
+    expect([texts(now, 'goals'), texts(now, 'decisions'), now.places, now.next, notes]).toEqual([[], ['[1] The first sentence stays. The second one changed. The third one stays.', '[3] Third.'], { door: 'b.ts:2' }, 'new', []]);
+    expect(texts(now, 'done').join()).toContain('merged');
+  });
+
+  it("takes an older call's fields beside it: its next and places stand, a list both change takes the field after it", () => {
+    const { held: now } = after({ changes: 'next: new\n## decisions\n+ from changes\n## places\ndoor: b.ts:2', next: 'field', places: { door: 'field' }, decisions: { add: ['from field'] }, findings: { add: ['a finding'] } });
+    expect([texts(now, 'decisions').slice(2), texts(now, 'findings'), now.next, now.places]).toEqual([['[3] from changes', '[4] from field'], ['[1] a finding'], 'new', { gate: 'a.ts:1', door: 'b.ts:2' }]);
+  });
+
+  it('reads changes sent as the text of its JSON, and names one that is no text', () => {
+    expect(texts(after({ changes: '"## done\\n+ x"' }).held, 'done')).toEqual(['[1] x']);
+    expect(texts(after({ changes: '"## done"\n+ "x"' }).held, 'decisions')).toEqual(texts(held(), 'decisions')); // quotes of its own, no JSON
+    const { held: now, notes } = after({ changes: { done: ['x'] } });
+    expect([now.lists, notes]).toEqual([held().lists, ['changes must be a text; got object: nothing changed.']]);
+  });
+
+  const cut = (changes: string, before = '') => unparsed(`{${before}"keep_skills": [], "changes": ${JSON.stringify(changes).slice(0, -1)}`);
+  it.each<[string, string, string]>([
+    ['half an edit', '## decisions\n+ kept\n[1] One. Tw', '## decisions\n+ kept'],
+    ['half an edit on its second line', '## decisions\n+ kept\n[1] One.\nTw', '## decisions\n+ kept'],
+    ['half a number of an edit', '## decisions\n+ kept\n[1', '## decisions\n+ kept'],
+    ['a removal whose number may go on', '## decisions\n+ kept\n- 1', '## decisions\n+ kept'],
+    ['half a heading', '## decisions\n+ kept\n## fin', '## decisions\n+ kept'],
+    ['half a place', '## decisions\n+ kept\n## places\ngate: b.t', '## decisions\n+ kept\n## places'],
+    ['a new item with its place and no text yet', '## decisions\n+ kept\n+ before 2', '## decisions\n+ kept'],
+    ['a new item, which keeps what arrived', '## decisions\n+ half a te', '## decisions\n+ half a te'],
+    ['a next, which keeps what arrived', '## decisions\n+ kept\nnext: Run the g', '## decisions\n+ kept\nnext: Run the g'],
+    ['nothing: it ended with its line', '## decisions\n- 1\n', '## decisions\n- 1\n'],
+  ])('a call cut off inside changes leaves out %s', (_name, sent, read) => {
+    const call = parseCall(cut(sent));
+    expect([call.changes, call.endedBroken]).toEqual([read, true]);
+  });
+
+  it('a rewrite cut off inside a numbered item keeps what arrived of it: there it is a new item', () => {
+    expect(parseCall(cut('## goals\n[1] ship it\n## decisions\n[1] half a te', '"rewrite": true, ')).changes).toBe('## goals\n[1] ship it\n## decisions\n[1] half a te');
+  });
+
+  it('a call whose JSON lacks only its last brace loses none of its changes', () => {
+    expect(parseCall(unparsed('{"keep_skills": [], "changes": "## decisions\\n- 1"')).changes).toBe('## decisions\n- 1');
   });
 });

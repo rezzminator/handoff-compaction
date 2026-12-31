@@ -2,6 +2,7 @@
 // lines that say what it did. What is omp's own here: the frontier's stored shape, values sent as the text of their
 // JSON, `next`, `load_files`, `keep_skills`, `model`, and the words for what could not be read.
 import { FRONTIER_MOST_TOKENS, frontierApply, frontierSize, frontierTokensOf, holdsTask as listsHoldTask, isObject, LISTS, type Change as ListChange, type Item as ListItem, type ListName, type Lists, type PlaceChange, type PlaceWords, type Words } from "../core/frontier";
+import { readPatch } from "../core/patch";
 import { parseLineRanges } from "../core/ranges";
 import { leftShown } from "../core/words";
 import { oneLine, shorten, TEXT } from "./text";
@@ -128,7 +129,7 @@ export const isEmpty = (f: Frontier) => f.next === undefined && LISTS.every((lis
 export const oversized = (f: Frontier) => frontierTokens(f) > FRONTIER_MOST_TOKENS;
 /** Whether a frontier holds its agent's task by itself. */
 export const holdsTask = (f: Frontier) => listsHoldTask(listsOf(f), f.next);
-const FIELDS = new Set<string>([...LISTS, "next", "places", "load_files", "keep_skills", "model", "now", "rewrite", "i"]);
+const FIELDS = new Set<string>(["changes", ...LISTS, "next", "places", "load_files", "keep_skills", "model", "now", "rewrite", "i"]);
 
 export type Applied = {
 	frontier: Frontier;
@@ -156,13 +157,27 @@ export function applyCall(before: Frontier, rawArgs: unknown): Applied {
 		return v === true || v === "true";
 	};
 	const now = flag("now");
-	const nextSent = parsed(sent.next);
+	const rewrite = flag("rewrite");
+	const held = { lists: listsOf(before), places: before.places, next: before.next };
+	const quoted = parsed(sent.changes), written = typeof quoted === "string" ? quoted : sent.changes;
+	const patch = typeof written === "string" ? readPatch(written, held, rewrite) : undefined;
+	if (patch) unread.push(...patch.notes);
+	else if (written !== undefined && written !== null) unread.push(TEXT.unread("changes", "a text"));
+	// A chat from before `changes` still sends each list as a field of its own, as its earlier calls did.
+	const nextSent = patch?.next ?? parsed(sent.next);
 	const next = typeof nextSent === "string" ? nextSent : isObject(nextSent) ? nextSent.text : nextSent;
+	const own = LISTS.map((list) => ({ list, change: unquoted(sent[list]) }));
 
 	const applied = frontierApply(
-		{ lists: listsOf(before), places: before.places, next: before.next },
-		{ lists: Object.fromEntries(LISTS.map((list) => [list, unquoted(sent[list])])), places: parsed(sent.places), next },
-		{ round: before.rounds, words: WORDS, placeWords: PLACE_WORDS, rewrite: flag("rewrite") },
+		held,
+		{
+			lists: Object.fromEntries(own.map(({ list, change }) => [list, patch?.lists[list] ?? change])),
+			more: own.filter(({ list, change }) => patch?.lists[list] !== undefined && change !== undefined && change !== null),
+			named: patch?.named,
+			places: patch?.places ?? parsed(sent.places),
+			next,
+		},
+		{ round: before.rounds, words: WORDS, placeWords: PLACE_WORDS, rewrite },
 	);
 	const { frontier: after, rewrote } = applied;
 	const frontier: Frontier = { ...before, ids: { ...before.ids }, lists: { ...before.lists }, places: after.places, next: after.next };
@@ -210,7 +225,7 @@ export function applyCall(before: Frontier, rawArgs: unknown): Applied {
 	for (const key of Object.keys(sent)) if (!FIELDS.has(key)) unread.push(TEXT.noField(`"${key}"`));
 
 	const did = rewrote ? [TEXT.rewritten([itemCount(before), frontierTokens(before)], [itemCount(frontier), frontierTokens(frontier)])] : changeLines(changes);
-	if (sent.next === undefined && frontier.next !== undefined) did.push(TEXT.nextKept(frontier.next));
+	if (next === undefined && frontier.next !== undefined) did.push(TEXT.nextKept(frontier.next));
 	if (oversized(frontier)) did.push(TEXT.over(frontierTokens(frontier)));
 	return { frontier, changes, lines: [...did, ...unread], unread, now, rewrote, model };
 }

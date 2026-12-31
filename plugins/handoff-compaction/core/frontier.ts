@@ -309,8 +309,8 @@ export function placesApply(held: Record<string, string>, sent: unknown, words: 
 
 /** What the rules hold of a frontier. */
 export type Frontier = { lists: Lists; places: Record<string, string>; next?: string };
-/** What a call sends of it, as it came. `more`: changes the call holds outside their list's own field, applied after it. */
-export type Sent = { lists: Partial<Record<ListName, unknown>>; more?: readonly { list: ListName; change: unknown }[]; places?: unknown; next?: unknown };
+/** What a call sends of it, as it came. `more`: changes the call holds outside their list's own field, applied after it. `named`: lists the call says it looked through and leaves as they are. */
+export type Sent = { named?: readonly ListName[]; lists: Partial<Record<ListName, unknown>>; more?: readonly { list: ListName; change: unknown }[]; places?: unknown; next?: unknown };
 /** `rewrite`: the call asks to replace the whole frontier. `cut`: it ended cut off, so what it does not hold was never reached. */
 export type Rules = { round?: number; addedAt?: string; words: Words; placeWords: PlaceWords; rewrite?: boolean; cut?: boolean };
 /** `frontier.next` is still the held one, or gone where a rewrite left it out: the text a call sends is its adapter's to take. */
@@ -324,7 +324,7 @@ const empty = (v: unknown): boolean => absent(v) || (Array.isArray(v) ? v.length
  * One call's change to the frontier, which is left as it was: each list in LISTS order, then the goals closed, then the
  * places. A rewrite first takes out what it replaces, each item a `remove`, numbers going on from where they were:
  * - a list it sends adds for, or nothing for; one sent as other changes alone, or as nothing that could be read, keeps
- *   its items and takes those changes;
+ *   its items and takes those changes, and so does one it names as looked through;
  * - `next`, when left out;
  * - the places it does not name, when it sends a place or `{}`; a map left out, or of removals alone, changes no other.
  * A rewrite that sends no item at all would only lose what is held: it is applied as any other call, and a note says so.
@@ -339,7 +339,7 @@ export function frontierApply(held: Frontier, sent: Sent, { placeWords, rewrite 
   const { frontier } = out;
   if (rewrote) {
     for (const { list, sent: change, read } of own) {
-      if (read.adds.length === 0 && (!empty(change) || (cut && absent(change)))) continue;
+      if (read.adds.length === 0 && (!empty(change) || (cut && absent(change)) || sent.named?.includes(list))) continue;
       out.changes.push(...held.lists[list].items.map((old): Change => ({ list, op: 'remove', id: old.id, old })));
       frontier.lists[list] = { next_id: held.lists[list].next_id, items: [] };
     }

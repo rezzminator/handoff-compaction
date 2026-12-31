@@ -10,9 +10,10 @@ import { FORWARD_TOOL } from './frontier-schema';
 import { CARD_WIDTH, labelOf } from '../core/rows';
 import { pageOf, type Para } from './item-page';
 import { titleOf } from '../core/items';
-import { LISTS, type ListName } from '../core/frontier';
+import { emptyLists, isObject, LISTS, readChange, type ListName, type Lists } from '../core/frontier';
+import { readPatch } from '../core/patch';
 import { LEFT_SHOWN_CHARS } from '../core/words';
-import { num, TEXTS, type Held, type TextName } from './lists';
+import { num, TEXTS, WORDS, type Held, type TextName } from './lists';
 import { k, type ContextLimit } from './nudge';
 import { rowKey, type RowNode } from './wake-row';
 
@@ -233,6 +234,26 @@ function card(item: Shown, key: string, list: ListName): RowNode {
   ] }] };
 }
 
+/**
+ * A call's arguments with what its `changes` say in the fields' own places: `next`, `places`, and each list's adds and edits. The items it changed are known
+ * from its result alone, so a line that names one sentence of an item is read against the text shown there.
+ */
+function argsOf(input: unknown, stats: CallStats): Record<string, unknown> {
+  if (!isObject(input)) return {};
+  if (typeof input.changes !== 'string') return input;
+  const none = emptyLists(), lists = Object.fromEntries(LISTS.map((name) => {
+    const c = stats.lists[name], items = [...(c?.edited ?? []), ...(c?.removed ?? [])].map((id) => ({ id, text: c?.was[id] ?? '' }));
+    return [name, { ...none[name], items }];
+  })) as Lists;
+  const { lists: changed, next, places } = readPatch(input.changes, { lists, places: {} }, input.rewrite === true);
+  const read = LISTS.flatMap((name) => {
+    if (changed[name] === undefined) return [];
+    const { adds, edits } = readChange(name, changed[name], WORDS);
+    return [[name, { add: adds, edit: edits }]];
+  });
+  return { ...input, ...Object.fromEntries(read), ...(next === undefined ? {} : { next }), ...(places === undefined ? {} : { places }) };
+}
+
 /** A list's items as the call's own arguments and result name them, for a call whose items this process no longer holds: those it added, by the result's numbers when they pair up, with the title and waits each was sent with, those it edited with the text the result says each had, and those it removed or closed with the text the result shows. A rewrite's whole list is numbered from 1. */
 function sentItems(change: ListChange | undefined, sent: unknown): Shown[] {
   const textOf = (v: unknown): string | undefined => (typeof v === 'string' ? v : typeof v === 'object' && v !== null && typeof (v as { text?: unknown }).text === 'string' ? (v as { text: string }).text : undefined);
@@ -282,12 +303,11 @@ function pairRows(rows: { name: string; value: string; color: string; bar?: stri
  * or for a list the call left alone the names of what it holds (dim). Opened, its items under it as an index, one row each (`indexRow`), and the line that opens them all;
  * an item opened is its card (`card`). A list that holds and changed nothing draws no line here (`statLines` names it among the empty), one the frontier lacks reads `missing`.
  */
-function listLines(name: ListName, stats: CallStats, lacks: string[], input: unknown, measure: CallMeasure | undefined, opened: ReadonlySet<string>): RowNode[] {
+function listLines(name: ListName, stats: CallStats, lacks: string[], input: unknown, args: Record<string, unknown>, measure: CallMeasure | undefined, opened: ReadonlySet<string>): RowNode[] {
   const c = stats.lists[name], held = measure?.items?.[name], changed = c !== undefined && c.added.length + c.edited.length + c.removed.length > 0;
   if (lacks.includes(name) && !changed) return [labelled(name, [text('missing', { color: 'error' })])];
   if ((stats.held?.[name] ?? 0) === 0 && !changed) return [];
-  const sent = typeof input === 'object' && input !== null ? (input as Record<string, unknown>)[name] : undefined;
-  const items: Shown[] = held === undefined ? sentItems(c, sent) : held.map((item): Shown => { const mark = c?.added.includes(item.id) ? '+' : c?.removed.includes(item.id) ? '-' : c?.edited.includes(item.id) ? '~' : undefined; return mark === undefined ? item : { ...item, mark }; });
+  const items: Shown[] = held === undefined ? sentItems(c, args[name]) : held.map((item): Shown => { const mark = c?.added.includes(item.id) ? '+' : c?.removed.includes(item.id) ? '-' : c?.edited.includes(item.id) ? '~' : undefined; return mark === undefined ? item : { ...item, mark }; });
   const group = (mark: Mark, numbers: number[]): RowNode | undefined => (numbers.length === 0 ? undefined : text(`${mark} ${names(numbers.map((id) => items.find((item) => item.id === id && item.mark === mark) ?? { id, text: '' }), name === 'goals' ? 'whole' : 'number')}`, { color: MARK_COLOR[mark] }));
   const groups = c === undefined ? [] : [group('+', c.added), group('~', c.edited), group('-', c.removed)], rest = changed || held === undefined ? '' : names(items, name === 'goals' ? 'whole' : undefined), count = stats.held?.[name];
   return fold(foldKey(input, name), name, [countCell(count), ...groups, rest === '' ? undefined : quiet(rest)], () => {
@@ -308,24 +328,23 @@ function settingCell(s: CallSetting): RowNode {
 }
 
 /** The next step as the frontier holds it after the call, up to three rows: the text the call sent, marked `+` (green) when it is the first and `~` (yellow) when it replaced one, or the text it kept; `missing` (red) when the frontier holds none. Its whole text is the expanded view's. */
-function nextLine(stats: CallStats, input: unknown, lacks: string[]): RowNode {
-  const sent = typeof input === 'object' && input !== null ? (input as Record<string, unknown>).next : undefined, held = typeof sent === 'string' && sent.trim() !== '' ? sent.trim() : stats.next;
+function nextLine(stats: CallStats, { next: sent }: Record<string, unknown>, lacks: string[]): RowNode {
+  const held = typeof sent === 'string' && sent.trim() !== '' ? sent.trim() : stats.next;
   if (held === undefined) return labelled('next', [lacks.includes('next') ? text('missing', { color: 'error' }) : quiet('unchanged')]);
   const mark = stats.texts.next === 'set' ? [text('+ ', { color: 'success' })] : stats.texts.next === 'replaced' ? [text('~ ', { color: 'warning' })] : [];
   return { type: 'Box', props: { flexDirection: 'row' }, children: [{ type: 'Box', props: { flexShrink: 0 }, children: [quiet(`${GUTTER}${'next'.padEnd(LABEL_WIDTH)}`), ...mark] }, { type: 'Text', props: { maxLines: 3 }, children: [held] }] };
 }
 
 /** The places the call's arguments name, for a call whose places this process does not hold: each text it sent as added, each null as removed. */
-function sentPlaces(input: unknown): CallPlace[] {
-  const sent = typeof input === 'object' && input !== null ? (input as Record<string, unknown>).places : undefined;
-  if (typeof sent !== 'object' || sent === null || Array.isArray(sent)) return [];
+function sentPlaces({ places: sent }: Record<string, unknown>): CallPlace[] {
+  if (!isObject(sent)) return [];
   return Object.entries(sent).flatMap(([key, v]): CallPlace[] => (key.trim() === '' ? [] : v === null ? [{ key: key.trim(), mark: '-' }] : typeof v === 'string' && v.trim() !== '' ? [{ key: key.trim(), place: v.trim(), mark: '+' }] : []));
 }
 
 /** The places' line, only for a frontier that holds or changed one, folding as a list's does: how many are held, then by name what the call added, replaced and removed, or the names held. Opened, one place a row, its name and its location (`pairRows`). */
-function placesLines(stats: CallStats, input: unknown, measure: CallMeasure | undefined, opened: ReadonlySet<string>): RowNode[] {
+function placesLines(stats: CallStats, input: unknown, args: Record<string, unknown>, measure: CallMeasure | undefined, opened: ReadonlySet<string>): RowNode[] {
   if (stats.places === undefined) return [];
-  const held = measure?.places, shown = held ?? sentPlaces(input);
+  const held = measure?.places, shown = held ?? sentPlaces(args);
   const of = (mark?: Mark): string[] => shown.filter((p) => p.mark === mark).map((p) => p.key), groups = [marked('+', of('+')), marked('~', of('~')), marked('-', of('-'))];
   const count = stats.places.held ?? (stats.sizes === undefined ? undefined : 0);
   return fold(foldKey(input, 'places'), 'places', [countCell(count), ...groups, groups.some((g) => g !== undefined) ? undefined : unmarked(of())], () => [
@@ -378,12 +397,12 @@ function sizeLine(stats: CallStats, input: unknown, measure: CallMeasure | undef
  * the model and the prompt-cache length it sent; and its size (`sizeLine`).
  */
 function statLines(stats: CallStats, input: unknown, measure: CallMeasure | undefined, opened: ReadonlySet<string>): RowNode[] {
-  const lacks = stats.without?.split(' and ') ?? [], sent = typeof input === 'object' && input !== null ? (input as Record<string, unknown>).reply : undefined, reply = typeof sent === 'string' && sent.trim() !== '' ? sent : undefined;
-  const lists = LISTS.map((name) => listLines(name, stats, lacks, input, measure, opened)), empty = LISTS.filter((_, i) => lists[i]!.length === 0);
+  const lacks = stats.without?.split(' and ') ?? [], args = argsOf(input, stats), reply = typeof args.reply === 'string' && args.reply.trim() !== '' ? args.reply : undefined;
+  const lists = LISTS.map((name) => listLines(name, stats, lacks, input, args, measure, opened)), empty = LISTS.filter((_, i) => lists[i]!.length === 0);
   return [
-    nextLine(stats, input, lacks), RULE,
+    nextLine(stats, args, lacks), RULE,
     ...lists.flat(),
-    ...placesLines(stats, input, measure, opened),
+    ...placesLines(stats, input, args, measure, opened),
     ...(empty.length === 0 ? [] : [labelled('empty', [quiet(empty.join(' · '))])]),
     RULE,
     ...storageLines(stats, input, measure, opened),

@@ -10,46 +10,14 @@ export const FORWARD_TOOL = 'handoff_compaction';
 /** The base prompt, nothing appended. */
 export const FORWARD_TOOL_DESCRIPTION = BASE_PROMPT;
 
-/** An edit entry: the number, and the text or waits it replaces. */
-const EDIT = { type: 'array', items: { type: 'object', required: ['id'] } } as const;
-
-/** One list field: its three operations, each optional; an added item is an object with its title and text, a step's waits and place too, or a plain text. */
-const listSchema = (description: string) => ({
-  type: 'object',
-  additionalProperties: false,
-  description,
-  properties: {
-    add: { type: 'array' }, // an item is an object or a text
-    remove: { type: 'array', items: { type: 'integer' } },
-    edit: EDIT,
-  },
-});
-
 export const FORWARD_INPUT_SCHEMA = {
   type: 'object',
   additionalProperties: false,
-  // Required so every call weighs the loaded skills (an empty list is an answer); Claude Code refuses no plugin-tool call that lacks it, and frontier.ts stores one that does, keeping none.
-  required: ['keep_skills'],
+  // Required so every call goes through what it holds and weighs the loaded skills (an empty list is an answer); Claude Code refuses no plugin-tool call that lacks one, and frontier.ts stores one that does, changing no list and keeping no skill.
+  required: ['changes', 'keep_skills'],
   properties: {
     reply: { type: 'string', description: "Your final message of this turn, whole: the reply to the user, or a sub-agent's message to its parent. Only when no tool call is left: the call delivers it and ends your turn." },
-    goals: {
-      type: 'object',
-      additionalProperties: false,
-      description: FIELDS.goals,
-      properties: {
-        add: { type: 'array', items: { type: 'string' } },
-        edit: EDIT,
-        close: { type: 'array', items: { type: 'object', required: ['id'] } },
-      },
-    },
-    next: { type: 'string', description: FIELDS.next },
-    decisions: listSchema(FIELDS.decisions),
-    done: listSchema(FIELDS.done),
-    remaining: listSchema(FIELDS.remaining),
-    blocked: listSchema(FIELDS.blocked),
-    findings: listSchema(FIELDS.findings),
-    orders: listSchema(FIELDS.orders),
-    places: { type: 'object', additionalProperties: { type: ['string', 'null'] }, description: FIELDS.places },
+    changes: { type: 'string', description: FIELDS.changes },
     storage: {
       type: 'object',
       additionalProperties: false,

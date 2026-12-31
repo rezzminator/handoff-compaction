@@ -20,13 +20,18 @@ export const placedLine = (set: number, removed: number): string => `Places: ${[
 export const nextKeptLine = (next: string): string => `next kept: ${next}`;
 
 /** Notes on a change that had nothing to act on; `at` is its place in the call. */
-export const notLiveNote = (at: string, id: number): string => `${at}: [${id}] is not a live item: skipped.`;
+export const notLiveNote = (at: string, id: number | string): string => `${at}: [${id}] is not a live item: skipped.`;
 export const alsoRemovedNote = (at: string, id: number): string => `${at}: [${id}] is also removed: removed.`;
 export const sameNote = (at: string, id: number): string => `${at}: [${id}] already reads so: unchanged.`;
 export const addedLastNote = (at: string, id: number): string => `${at}.before: [${id}] is not a live step: added last.`;
 /** On a rewrite that would only have lost what is held. */
 export const REWRITE_EMPTY_NOTE = 'rewrite held no item: your frontier stays, changed only as the lines here say.';
 export const placeNotHeldNote = (key: string): string => `places["${key}"] is not held: nothing removed.`;
+
+/** Notes on a line of a call's `changes` that could not be read. */
+export const underNoListNote = (line: string): string => `"${leftShown(line)}" is not under a list: skipped.`;
+export const notPlaceLineNote = (line: string): string => `places "${leftShown(line)}" is not "key: place": skipped.`;
+export const notChangeNote = (list: string, line: string): string => `${list} "${leftShown(line)}" is not a change: skipped.`;
 
 /** The orders' wake heading. */
 export const ORDERS_HEADING = '## Standing orders — each binds until the user lifts it or the goal it was given for is closed';

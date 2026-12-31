@@ -35,11 +35,11 @@ describe('applyCall: one call on the held map', () => {
 describe('places as shown', () => {
   const held: Held = { ...emptyHeld(), places: { 'parser entry': 'src/parse/index.ts:40 parseAll' }, lists: { ...emptyHeld().lists, findings: { next_id: 2, items: [{ id: 1, text: 'Slow.' }] }, done: { next_id: 2, items: [{ id: 1, text: 'Built.' }] } } };
   const SHOWN = '## Places\n- parser entry: src/parse/index.ts:40 parseAll';
-  it('stands after the findings in the wake, and in the fork prompt after the lists; nothing while empty', () => {
+  it('stands after the findings in the wake, and in the fork prompt after the lists; no line while empty', () => {
     expect(renderFrontier(held)).toBe(`## Findings\n[1] Slow.\n\n${SHOWN}\n\n## Done\n[1] Built.`);
-    expect(forkPrompt({ held, storage: [], tool: 't' }).text).toContain(`### findings\n[1] Slow.\n\n${SHOWN}\n\n## Storage files`);
+    expect(forkPrompt({ held, storage: [], tool: 't' }).text.endsWith('## findings\n[1] Slow.\n## places\nparser entry: src/parse/index.ts:40 parseAll')).toBe(true);
     const none = { ...held, places: undefined };
-    expect([renderFrontier(none).includes('## Places'), forkPrompt({ held: none, storage: [], tool: 't' }).text.includes('## Places')]).toEqual([false, false]);
+    expect([renderFrontier(none).includes('## Places'), forkPrompt({ held: none, storage: [], tool: 't' }).text.endsWith('\n## places')]).toEqual([false, true]);
   });
 });
 

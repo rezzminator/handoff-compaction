@@ -9,9 +9,11 @@
 // The rules both engines share are core/; what is here and beside it is omp's own.
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { heldBlock } from "../core/notice";
+import { letteredFrontier } from "../core/patch";
 import { grown, lastNotice, reaches } from "../core/sizes";
 import { FIELDS } from "../core/tool";
-import { applyCall, emptyFrontier, isEmpty, KEEP, oversized, type Applied, type Change, type Frontier, type Stored } from "./apply";
+import { applyCall, emptyFrontier, isEmpty, KEEP, listsOf, oversized, type Applied, type Change, type Frontier, type Stored } from "./apply";
 import { COMMANDS_KEPT } from "../core/limits";
 import { keptSaid } from "../core/said";
 import { CLOCK, factsOf, factsText, sinceClear, textOf, TYPED } from "./facts";
@@ -47,33 +49,10 @@ const WAKE_MS = 20_000;
 /** A model at 40 tokens a second writes 24,000 in this time, its thinking and a frontier. */
 export const ASK_MS = 10 * 60_000;
 
-const listSchema = (description: string, ops: "remove" | "close", waits = {}, before = {}) => {
-	const id = { type: "integer" };
-	const text = { type: "string" };
-	const item = { title: text, text, ...waits };
-	return {
-		type: "object",
-		description,
-		properties: {
-			add: { type: "array", items: { anyOf: [text, { type: "object", properties: { ...item, ...before }, required: ["text"] }] } },
-			edit: { type: "array", items: { type: "object", properties: { id, ...item }, required: ["id"] } },
-			[ops]: { type: "array", items: ops === "remove" ? id : { type: "object", properties: { id, result: text }, required: ["id", "result"] } },
-		},
-	};
-};
-
 export const PARAMETERS = {
 	type: "object",
 	properties: {
-		goals: listSchema(FIELDS.goals, "close"),
-		next: { type: "string", description: FIELDS.next },
-		decisions: listSchema(FIELDS.decisions, "remove"),
-		done: listSchema(FIELDS.done, "remove"),
-		remaining: listSchema(FIELDS.remaining, "remove", { waits: { type: "string" } }, { before: { type: "integer" } }),
-		blocked: listSchema(FIELDS.blocked, "remove"),
-		findings: listSchema(FIELDS.findings, "remove"),
-		orders: listSchema(FIELDS.orders, "remove"),
-		places: { type: "object", description: FIELDS.places, additionalProperties: { type: ["string", "null"] } },
+		changes: { type: "string", description: FIELDS.changes },
 		load_files: {
 			type: "array",
 			description: FIELDS.load_files,
@@ -84,7 +63,7 @@ export const PARAMETERS = {
 		now: { type: "boolean", description: FIELDS.now },
 		rewrite: { type: "boolean", description: FIELDS.rewrite },
 	},
-	required: ["keep_skills"],
+	required: ["changes", "keep_skills"],
 };
 
 /** One showing of its size to the model, with a notice or without. */
@@ -169,6 +148,9 @@ function shakenText(held: Frontier, made: Entry | undefined, id: string): string
 /** What to send with the call, as a notice or a question for it says it. */
 export const argsFor = (held: Frontier | undefined, sub: boolean) => (held && oversized(held) ? TEXT.argsRewrite : TEXT.args(held !== undefined && !isEmpty(held), sub));
 
+/** The frontier behind words that ask for the call; none where nothing is held, or where all of it is to be written anew. */
+const behind = (held: Frontier | undefined) => (held && !isEmpty(held) && !oversized(held) ? `\n\n${heldBlock(letteredFrontier({ ...held, lists: listsOf(held) }))}` : "");
+
 /** What a tool result adds at this size: the size once per percent of the window, a notice at `start` and each `every` after. */
 function dueAt(tokens: number, window: number, { start, every, most, ceiling }: Sizes, { branch, called, held, shown, asked, unanswered }: Marks, sub: boolean, cwd: string): { size?: string; notice?: string } {
 	const percent = (n: number) => Math.floor((n / window) * 100);
@@ -178,7 +160,7 @@ function dueAt(tokens: number, window: number, { start, every, most, ceiling }: 
 	const args = argsFor(held, sub);
 	const text = lastNotice(tokens, every, ceiling) ? TEXT.last(tokens, ceiling, args, held !== undefined && !isEmpty(held)) : TEXT.notice(unanswered + 1, tokens, most, args, sub);
 	const said = held && !isEmpty(held) && !oversized(held) ? factsOf(branch.slice(called + 1), sub, cwd).said.filter((s) => !s.answer) : [];
-	return { size, notice: said.length > 0 ? text + TEXT.prompts(said.map((s) => s.text)) : text };
+	return { size, notice: text + (said.length > 0 ? TEXT.prompts(said.map((s) => s.text)) : "") + behind(held) };
 }
 
 /** A message kept through a compaction, without the call that made it (its lists are in the wake) and without old sizes, notices and questions for the call. */
@@ -489,7 +471,7 @@ export default async function (pi: Api) {
 		if (leaf === undefined || reply === undefined || installing) return;
 		const tokens = tokensOf(ctx);
 		const args = argsFor(held, false);
-		const prompt = typed === undefined ? TEXT.ended(tokens, args) : TEXT.typed(typed, args);
+		const prompt = (typed === undefined ? TEXT.ended(tokens, args) : TEXT.typed(typed, args)) + behind(held);
 		const stop = new AbortController();
 		const own: NonNullable<typeof asking> = { prompt, stop };
 		const owner = { sessionId: ctx.sessionManager.getSessionId(), parentId: leaf };
@@ -725,7 +707,7 @@ export default async function (pi: Api) {
 			if (idle) ask(ctx, sizes, typed);
 			else {
 				wanted = typed;
-				pi.sendMessage({ customType: KEEP, content: TEXT.typed(typed, argsFor(held, false)), display: false }, { deliverAs: "aside" });
+				pi.sendMessage({ customType: KEEP, content: TEXT.typed(typed, argsFor(held, false)) + behind(held), display: false }, { deliverAs: "aside" });
 			}
 		}
 		return { handled: true };
