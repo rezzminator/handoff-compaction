@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { DEFAULTS } from '../plugins/handoff-compaction/core/sizes.ts';
 import { afterEstimate, ESTIMATE_RATIO, askPointOf, ceilingTokens, charsPerToken, ignoredBy, ignoredMarks, partyMarks, RATIO_MIN_GROWTH, RATIO_RANGE, startWarnings, apiChars, trimmedBelow } from '../plugins/handoff-compaction/src/window.ts';
 
 describe('askPointOf: the ask point from $.session.usage', () => {
@@ -105,8 +106,8 @@ describe("afterEstimate: a wake's first reading, estimated at its install", () =
 });
 
 describe('ignoredMarks: an ignored party held to the ignore ceiling', () => {
-  const main = { ceiling: { percent: 60 }, nudgeStart: { percent: 15 }, nudgeEvery: { percent: 5 } };
-  const sub = { ceiling: { percent: 80 }, nudgeStart: { tokens: 165_000 }, nudgeEvery: { tokens: 65_000 } };
+  const main = { sub: false, settings: DEFAULTS, ceiling: { percent: 60 }, nudgeStart: { percent: 15 }, nudgeEvery: { percent: 5 } };
+  const sub = { sub: true, settings: DEFAULTS, ceiling: { percent: 80 }, nudgeStart: { tokens: 165_000 }, nudgeEvery: { tokens: 65_000 } };
 
   it('lowers the ceiling to the ignore ceiling on a 1M window, keeps the party\'s own lower percent ceiling on a small one, and keeps every other mark', () => {
     const cases: [string, ReturnType<typeof partyMarks>, Parameters<typeof ignoredMarks>[1], number | undefined][] = [
@@ -119,12 +120,12 @@ describe('ignoredMarks: an ignored party held to the ignore ceiling', () => {
       ['not ignored keeps 600k', partyMarks(main, 1_000_000, 63_000), undefined, 600_000],
     ];
     for (const [name, m, size, ceiling] of cases) expect([name, ignoredMarks(m, size)?.ceiling]).toEqual([name, ceiling]);
-    expect(ignoredMarks(partyMarks(main, 1_000_000, 63_000), { tokens: 250_000 })).toEqual({ maxContext: 1_000_000, askPoint: 63_000, ceiling: 250_000, start: 150_000, every: 50_000 });
+    expect(ignoredMarks(partyMarks(main, 1_000_000, 63_000), { tokens: 250_000 })).toEqual({ maxContext: 1_000_000, askPoint: 63_000, ceiling: 250_000, start: 150_000, every: 50_000, finish: 125_000 });
   });
 });
 
 describe('partyMarks: a party sized against its max context', () => {
-  const sub = { ceiling: { percent: 80 }, nudgeStart: { percent: 40 }, nudgeEvery: { percent: 10 } };
+  const sub = { sub: true, settings: DEFAULTS, ceiling: { percent: 80 }, nudgeStart: { percent: 40 }, nudgeEvery: { percent: 10 } };
 
   it('sizes the ceiling, the nudge start and the step against the max context, a working room only when one is set, the ask point held at or below it (Ignored models example)', () => {
     expect(partyMarks(sub, 200_000, 63_000)).toEqual({ maxContext: 200_000, askPoint: 63_000, ceiling: 160_000, start: 80_000, every: 20_000 });
@@ -136,6 +137,14 @@ describe('partyMarks: a party sized against its max context', () => {
   it("sizes main's finish start too, a token count as it is and a percentage against the max context", () => {
     expect(partyMarks({ ...sub, finishStart: { tokens: 100_000 } }, 1_000_000, 63_000)).toEqual({ maxContext: 1_000_000, askPoint: 63_000, ceiling: 800_000, start: 400_000, every: 100_000, finish: 100_000 });
     expect(partyMarks({ ...sub, finishStart: { percent: 10 } }, 200_000, 63_000)).toMatchObject({ finish: 20_000 });
+  });
+
+  it('takes each size the party did not set from the shared rule: a sub-agent halfway to its window, main finishing from the shared start once it sets a start of its own, held below a small ceiling', () => {
+    const main = { sub: false, settings: DEFAULTS };
+    expect(partyMarks(main, 1_000_000, 63_000)).toEqual({ maxContext: 1_000_000, askPoint: 63_000, ceiling: 600_000, start: 125_000, every: 25_000 });
+    expect(partyMarks(main, 200_000, 63_000)).toEqual({ maxContext: 200_000, askPoint: 63_000, ceiling: 120_000, start: 75_000, every: 15_000 });
+    expect(partyMarks({ sub: true, settings: DEFAULTS }, 200_000, 63_000)).toEqual({ maxContext: 200_000, askPoint: 63_000, ceiling: 160_000, start: 100_000, every: 20_000 });
+    expect(partyMarks({ ...main, nudgeStart: { tokens: 90_000 }, ceiling: { percent: 40 } }, 1_000_000, 63_000)).toMatchObject({ ceiling: 400_000, start: 90_000, every: 25_000, finish: 125_000 });
   });
 
   it("is undefined while main's max context is not known", () => {

@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { register } from '../plugins/handoff-compaction/hooks/handoff-compaction.ts';
 import { autoUpdateIdle } from '../plugins/handoff-compaction/src/auto-update.ts';
 import { FORWARD_INPUT_SCHEMA } from '../plugins/handoff-compaction/src/frontier-schema.ts';
-import { basePrompt } from '../plugins/handoff-compaction/src/base-prompt.ts';
+import { BASE_PROMPT } from '../plugins/handoff-compaction/src/base-prompt.ts';
 import { LOOK_BACK_DESCRIPTION, LOOK_BACK_INPUT_SCHEMA } from '../plugins/handoff-compaction/src/look-back.ts';
 import { OPTION_ENV, renamedFromVar } from '../plugins/handoff-compaction/src/options.ts';
 import { INSTALL_PING_OFFLINE } from '../plugins/handoff-compaction/src/install-ping.ts';
@@ -103,7 +103,7 @@ describe('the plugin as loaded', () => {
     const { registered, dispatch } = load();
     await dispatch('session.start', { reason: 'startup' });
     expect(registered.map((spec) => spec.name).sort()).toEqual(['handoff_compaction', 'look_back']);
-    expect(registered.find((spec) => spec.name === 'handoff_compaction')).toMatchObject({ description: basePrompt(120_000), inputSchema: FORWARD_INPUT_SCHEMA, isDeferred: false });
+    expect(registered.find((spec) => spec.name === 'handoff_compaction')).toMatchObject({ description: BASE_PROMPT, inputSchema: FORWARD_INPUT_SCHEMA, isDeferred: false });
     expect(registered.find((spec) => spec.name === 'look_back')).toMatchObject({ isDeferred: false }); // its schema loads with the prompt, so a woken party can call it at once
     expect(registered.find((spec) => spec.name === 'look_back')).toMatchObject({ description: LOOK_BACK_DESCRIPTION, inputSchema: LOOK_BACK_INPUT_SCHEMA });
   });
@@ -183,6 +183,6 @@ describe('the plugin as loaded', () => {
   it('names an invalid option on the screen, without the plugin name Claude Code already prints', async () => {
     const { screen, dispatch } = load({ HANDOFF_COMPACTION_MAIN_CEILING: 'abc' });
     await dispatch('session.start', { reason: 'startup' });
-    expect(screen).toContain('env HANDOFF_COMPACTION_MAIN_CEILING is invalid (not an integer, a k/m value or a percentage: "abc"); using the default 60%');
+    expect(screen).toContain('env HANDOFF_COMPACTION_MAIN_CEILING is invalid (not an integer, a k/m value or a percentage: "abc"); using the default from HANDOFF_COMPACTION_CEILING');
   });
 });

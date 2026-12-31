@@ -1,12 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { fakeEngine, usage } from './fakes/engine.ts';
 import { rows } from './fakes/session.ts';
-import { callCompacts, compactsFrom, configuredMost, contextSizeLine, holds, k, lastNudge, noticeFor, nudgeLevel, nudgeStart, nudgeText, resultPrompts, withPrompts } from '../plugins/handoff-compaction/src/nudge.ts';
+import { callCompacts, compactsFrom, contextSizeLine, holds, k, lastNudge, noticeFor, nudgeLevel, nudgeStart, nudgeText, resultPrompts, withPrompts } from '../plugins/handoff-compaction/src/nudge.ts';
 import { Parties } from '../plugins/handoff-compaction/src/parties.ts';
 import { emptyHeld } from '../plugins/handoff-compaction/src/lists.ts';
 import { resolveOptions } from '../plugins/handoff-compaction/src/options.ts';
 import { partyMarks } from '../plugins/handoff-compaction/src/window.ts';
-import { basePrompt, BASE_PROMPT } from '../plugins/handoff-compaction/src/base-prompt.ts';
 
 describe('holds', () => {
   it('counts a live item or a next, never places alone', () => {
@@ -252,11 +251,12 @@ describe('k', () => {
     ['main at its finish start while that is lower', { start: 200_000, every: 50_000, ceiling: 600_000, finish: 100_000 }, 30_000, undefined, 100_000],
     ['main at its nudge start while that is lower', { start: 30_000, every: 10_000, ceiling: 120_000, finish: 100_000 }, 20_000, undefined, 30_000],
     ['main a step above its floor when its finish start is below that', { start: 200_000, every: 50_000, ceiling: 600_000, finish: 100_000 }, 58_000, undefined, 108_000],
-    ['main after a wake, a step above the larger of its first two readings', { start: 200_000, every: 50_000, ceiling: 600_000, finish: 100_000 }, undefined, [58_000, 85_000], 135_000],
+    ['main after a wake, a step above the larger of its first two readings, its own finish start lower than its nudge start', { start: 200_000, every: 50_000, ceiling: 600_000, finish: 100_000 }, undefined, [58_000, 85_000], 135_000],
+    ['main after a wake with no finish start of its own, half its start above the larger of its first two readings', { start: 200_000, every: 50_000, ceiling: 600_000 }, undefined, [58_000, 150_000], 250_000],
     ['a sub-agent at its nudge start', { start: 200_000, every: 50_000, ceiling: 600_000 }, 45_000, undefined, 200_000],
     ['a sub-agent after a wake that landed low, its nudge start with nothing added for the wake', { start: 200_000, every: 50_000, ceiling: 600_000 }, undefined, [45_000, 50_000], 200_000],
-    ['a sub-agent after a wake less than a step under its start, a step above the wake', { start: 80_000, every: 20_000, ceiling: 160_000 }, undefined, [46_560, 66_560], 86_560],
-    ['a sub-agent after a wake past its start, one step above the wake', { start: 80_000, every: 20_000, ceiling: 160_000 }, undefined, [90_000, 110_000], 130_000],
+    ['a sub-agent after a wake less than half its start under its start, half the start above the wake', { start: 80_000, every: 20_000, ceiling: 160_000 }, undefined, [46_560, 66_560], 106_560],
+    ['a sub-agent after a wake past its start, held by the ceiling to one step above the wake', { start: 80_000, every: 20_000, ceiling: 160_000 }, undefined, [90_000, 110_000], 130_000],
     ['main on a 200k window, its nudge and finish starts both held two steps below the ceiling', { start: 125_000, every: 25_000, ceiling: 120_000, finish: 125_000 }, 30_000, undefined, 70_000],
     ['main on a 200k window after a wake, a step above the wake', { start: 125_000, every: 25_000, ceiling: 120_000, finish: 125_000 }, undefined, [60_000, 60_000], 85_000],
     ['a sub-agent on a 200k max context, held two steps below its 160k ceiling', { start: 125_000, every: 25_000, ceiling: 160_000 }, 45_000, undefined, 110_000],
@@ -332,7 +332,7 @@ describe('the shipped sizes: a first notice at 125k, then every 25k, for main an
 describe('a start past the ceiling less two steps', () => {
   it('is held there when it is a percentage too, and stands where the window leaves two steps above it', () => {
     const { main } = resolveOptions({ vars: { HANDOFF_COMPACTION_MAIN_NUDGE_START: '55%', HANDOFF_COMPACTION_MAIN_FINISH_START: '55%' } });
-    expect([200_000, 1_000_000].map((window) => compactsFrom(new Parties().get('main'), { ...partyMarks(main, window, undefined)!, finish: undefined }, 0))).toEqual([70_000, 550_000]);
+    expect([200_000, 1_000_000].map((window) => compactsFrom(new Parties().get('main'), { ...partyMarks(main, window, undefined)!, finish: undefined }, 0))).toEqual([90_000, 550_000]);
   });
 
   it('is held after a wake that grew the context with no lean wake measured', () => {
@@ -344,12 +344,12 @@ describe('a start past the ceiling less two steps', () => {
 describe('after a wake', () => {
   it.each<[landed: number, first: number, most: string]>([
     [40_000, 125_000, '250k'],
-    [100_000, 125_000, '250k'],
-    [101_000, 126_000, '250k'],
-    [110_000, 135_000, '250k'],
-    [225_000, 250_000, '250k'],
-    [226_000, 251_000, '276k'],
-    [240_000, 265_000, '290k'],
+    [62_500, 125_000, '250k'],
+    [63_500, 126_000, '250k'],
+    [100_500, 163_000, '250k'],
+    [187_500, 250_000, '250k'],
+    [188_500, 251_000, '276k'],
+    [227_500, 290_000, '315k'],
   ])('one landing at %i sends the first notice at %i, naming %s', (landed, first, most) => {
     for (const [party, key] of [['main', 'main'], ['subagent', 'agent:a1']] as const) for (const mechanical of [false, true]) {
       const parties = new Parties();
@@ -378,27 +378,13 @@ describe('the most a context may reach, as the notices name it', () => {
     const wide = partyMarks(shipped.subagent, 1_000_000, undefined)!; // an 800k ceiling
     expect([said(wide, 790_000), said(wide, 800_000)]).toEqual(['[Context-size: 790k of 800k]', '[Context-size: 800k of 825k]']);
   });
-
-  it('is the same in the base prompt: the configured value, the smaller of the two parties, 250k where a percentage leaves it unknown', () => {
-    const of = (vars: Record<string, string>) => { const c = resolveOptions({ vars }); return configuredMost([c.main, c.subagent]); };
-    expect([
-      of({}),
-      of({ HANDOFF_COMPACTION_SUBAGENT_NUDGE_START: '100k', HANDOFF_COMPACTION_SUBAGENT_NUDGE_EVERY: '10k' }),
-      of({ HANDOFF_COMPACTION_MAIN_NUDGE_START: '200k', HANDOFF_COMPACTION_SUBAGENT_NUDGE_START: '200k' }),
-      of({ HANDOFF_COMPACTION_MAIN_NUDGE_START: '10%', HANDOFF_COMPACTION_SUBAGENT_NUDGE_START: '10%' }),
-      of({ HANDOFF_COMPACTION_MAIN_CEILING: '180k', HANDOFF_COMPACTION_SUBAGENT_CEILING: '190k' }),
-    ]).toEqual([250_000, 150_000, 325_000, 250_000, 180_000]);
-    expect(basePrompt(250_000)).toBe(BASE_PROMPT);
-    expect(basePrompt(150_000)).toContain('`[Context-size: 150k of 150k]`');
-    expect(basePrompt(325_000)).toContain('`[Context-size: 152k of 325k]`');
-  });
 });
 
-describe('the shipped sizes on a 200k main window, through the hooks: a 125k start past the 120k ceiling', () => {
-  it('sends the first notice at 70k and the last at 95k, installs the mechanical wake at 120k, and after a wake landing at 60k sends the first at 85k', async () => {
+describe('the shipped sizes on a 200k main window, through the hooks: a 125k start held at 75k, the 120k ceiling / 1.6', () => {
+  it('sends the first notice at 75k and the last at 105k, installs the mechanical wake at 120k, and after a wake landing at 60k sends the first at 90k', async () => {
     const f = fakeEngine({ window: 200_000 });
     await f.dispatch('session.start', { reason: 'startup' }, async () => ({}));
-    expect(f.registrations.find((spec) => spec.name === 'handoff_compaction')?.description).toContain('`[Context-size: 120k of 120k]`');
+    expect(f.registrations.find((spec) => spec.name === 'handoff_compaction')?.description).toContain('A line such as `[Context-size: 152k of 250k]`');
     const step = (tokens: number) => f.dispatch('turn.step', { turnId: 't1', index: 0, model: 'claude-sonnet-4-5', messageCount: 4 }, async () => ({ turnId: 't1', index: 0, answer: '', toolUses: [], stopReason: 'tool_use', ...usage(tokens) }));
     const at = async (tokens: number) => {
       await step(tokens);
@@ -408,19 +394,19 @@ describe('the shipped sizes on a 200k main window, through the hooks: a 125k sta
     const messages = [{ role: 'user', text: 'Do the work', toolUses: [], handle: 'h0' }, { role: 'assistant', text: 'p'.repeat(200_000), toolUses: [], handle: 'h1' }];
     const ask = () => f.dispatch('session.compact', { trigger: 'auto', messages }, async () => ({ skip: 'native ran' }));
     const said: string[][] = [];
-    for (const tokens of [30_000, 69_999, 70_000, 95_000, 119_999]) said.push(await at(tokens));
-    expect(said.map((lines) => lines.length)).toEqual([0, 0, 1, 1, 0]);
-    expect(said[2]![0]!.split('. ').slice(0, 2)).toEqual(['handoff-compaction: context 70k', 'A context here stays under 120k']);
-    expect(said[3]![0]!.split('. ').slice(0, 2)).toEqual(["handoff-compaction: context 95k, the plugin's limit 120k", `Last notice: call ${TOOL} now, before your next reply or tool call; a reply you have ready goes in it as reply`]);
+    for (const tokens of [30_000, 74_999, 75_000, 90_000, 105_000, 119_999]) said.push(await at(tokens));
+    expect(said.map((lines) => lines.length)).toEqual([0, 0, 1, 1, 1, 0]);
+    expect(said[2]![0]!.split('. ').slice(0, 2)).toEqual(['handoff-compaction: context 75k', 'A context here stays under 120k']);
+    expect(said[4]![0]!.split('. ').slice(0, 2)).toEqual(["handoff-compaction: context 105k, the plugin's limit 120k", `Last notice: call ${TOOL} now, before your next reply or tool call; a reply you have ready goes in it as reply`]);
     await ask();
     await step(120_000);
     await ask();
     const woken: number[] = [];
-    for (const tokens of [60_000, 60_000, 84_999, 85_000]) woken.push((await at(tokens)).length);
+    for (const tokens of [60_000, 60_000, 89_999, 90_000]) woken.push((await at(tokens)).length);
     expect(woken).toEqual([0, 0, 0, 1]);
     const logged = await rows(f);
     expect(logged.filter((r) => r.event === 'compact').map((r) => [r.decision, r.tokens, r.ceiling])).toEqual([['skip', 119_999, 120_000], ['mechanical', 120_000, 120_000]]);
-    expect(logged.filter((r) => r.event === 'nudge').map((r) => [r.tokens, r.notice, r.last, r.start])).toEqual([[70_000, 1, false, 70_000], [95_000, 2, true, 70_000], [85_000, 1, false, 85_000]]);
+    expect(logged.filter((r) => r.event === 'nudge').map((r) => [r.tokens, r.notice, r.last, r.start])).toEqual([[75_000, 1, false, 75_000], [90_000, 2, false, 75_000], [105_000, 3, true, 75_000], [90_000, 1, false, 90_000]]);
     expect(f.unscripted).toEqual([]);
     f.cleanup();
   });

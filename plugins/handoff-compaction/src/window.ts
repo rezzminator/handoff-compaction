@@ -1,3 +1,4 @@
+import { everyOf, sizesFor, startBelow } from '../core/sizes';
 import { tokensOf, type WakeMessage } from './kept';
 import { compactionRoom, k } from './nudge';
 import { sizeTokens, type PartySizes, type Size } from './options';
@@ -40,10 +41,22 @@ export function ceilingTokens(size: Size, maxContext: number): number {
 /** A party's token marks: its max context, Claude Code's ask point (held at or below the max context), the ceiling, the nudge start and step, a working room when the user set one, and for main its finish start. */
 export type Marks = { maxContext: number; askPoint: number; ceiling: number; start: number; every: number; room?: number; finish?: number };
 
-/** The marks of a party with these sizes against its max context; undefined while that is not known (main's, before Claude Code reports its window). */
+/**
+ * The marks of a party with these sizes against its max context; undefined while that is not known (main's, before
+ * Claude Code reports its window). Each size the party did not set follows from the shared rule (core/sizes.ts), from
+ * the ceiling it goes by; the step follows the shared start, so that a set
+ * nudge start is not held lower by a step grown with it; main's finish start, unset, is the shared start where the
+ * user set a nudge start or room of main's own, and no bound otherwise.
+ */
 export function partyMarks(sizes: PartySizes & { finishStart?: Size }, maxContext: number | undefined, apiAsk: number | undefined): Marks | undefined {
   if (maxContext === undefined) return undefined;
-  return { maxContext, askPoint: Math.min(apiAsk ?? maxContext, maxContext), ceiling: ceilingTokens(sizes.ceiling, maxContext), start: sizeTokens(sizes.nudgeStart, maxContext), every: sizeTokens(sizes.nudgeEvery, maxContext), ...(sizes.nudgeRoom === undefined ? {} : { room: sizeTokens(sizes.nudgeRoom, maxContext) }), ...(sizes.finishStart === undefined ? {} : { finish: sizeTokens(sizes.finishStart, maxContext) }) };
+  const { sub, settings } = sizes;
+  const ceiling = sizes.ceiling === undefined ? sizesFor(maxContext, sub, settings).ceiling : ceilingTokens(sizes.ceiling, maxContext);
+  const ruled = startBelow(ceiling, settings.start, maxContext);
+  const start = sizes.nudgeStart === undefined ? ruled : sizeTokens(sizes.nudgeStart, maxContext);
+  // Without a finish start, nudge start or room of its own main's nudge start is the shared start: no second bound is needed, and after a wake it waits half that start.
+  const finish = sizes.finishStart !== undefined ? sizeTokens(sizes.finishStart, maxContext) : sub || (sizes.nudgeStart === undefined && sizes.nudgeRoom === undefined) ? undefined : ruled;
+  return { maxContext, askPoint: Math.min(apiAsk ?? maxContext, maxContext), ceiling, start, every: sizes.nudgeEvery === undefined ? everyOf(ruled) : sizeTokens(sizes.nudgeEvery, maxContext), ...(sizes.nudgeRoom === undefined ? {} : { room: sizeTokens(sizes.nudgeRoom, maxContext) }), ...(finish === undefined ? {} : { finish }) };
 }
 
 /** An ignored party's marks: its ceiling the ignore ceiling against its max context, or its own when that is lower; a party not ignored (no ignore ceiling) keeps its marks; undefined while its max context is not known. */

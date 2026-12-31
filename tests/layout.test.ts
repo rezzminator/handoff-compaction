@@ -1,8 +1,9 @@
 import { readdirSync, readFileSync, existsSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { DEFAULTS, tokensIn } from '../plugins/handoff-compaction/core/sizes.ts';
 import { PLUGIN_VERSION } from '../plugins/handoff-compaction/src/wake.ts';
-import { DEFAULT_CEILING_NATIVE, DEFAULT_DEBUG, DEFAULT_FRONTIER_WARN_CHARS, DEFAULT_FRONTIER_MAX_TOKENS, DEFAULT_IGNORE_CEILING, DEFAULT_IGNORE_MODELS, DEFAULT_KEEP_SKILLS, DEFAULT_MAIN, DEFAULT_MAIN_FINISH_START, DEFAULT_MAIN_FORK, DEFAULT_SUBAGENT, DEFAULT_SUBAGENT_CALL_COMPACTS, OPTION_ENV, parseEnvFlag, parseSize, renamedFromVar, type OptionName } from '../plugins/handoff-compaction/src/options.ts';
+import { DEFAULT_CEILING_NATIVE, DEFAULT_DEBUG, DEFAULT_FRONTIER_WARN_CHARS, DEFAULT_FRONTIER_MAX_TOKENS, DEFAULT_IGNORE_CEILING, DEFAULT_IGNORE_MODELS, DEFAULT_KEEP_SKILLS, DEFAULT_MAIN_FORK, DEFAULT_SUBAGENT_CALL_COMPACTS, OPTION_ENV, parseEnvFlag, parseSize, renamedFromVar, type OptionName } from '../plugins/handoff-compaction/src/options.ts';
 import { INSTALL_PING_OFFLINE } from '../plugins/handoff-compaction/src/install-ping.ts';
 
 const ROOT = join(import.meta.dirname, '..');
@@ -46,6 +47,7 @@ const SLUG = new RegExp(['github\\.com/rezzminator/sub-agent' + '-compact'].join
 function oldNames(list: readonly File[]): string[] {
   return enumerated(list).filter((f) => !f.path.endsWith('CHANGELOG.md') && OLD_NAME.test(f.text.replace(SLUG, ''))).map((f) => f.path);
 }
+
 function optionLiterals(text: string): Set<string> {
   return new Set(text.match(/HANDOFF_COMPACTION_[A-Z_]*[A-Z]/g) ?? []);
 }
@@ -53,10 +55,11 @@ function sameSet(a: ReadonlySet<string>, b: ReadonlySet<string>): string[] {
   return [...[...a].filter((x) => !b.has(x)).map((x) => `+${x}`), ...[...b].filter((x) => !a.has(x)).map((x) => `-${x}`)];
 }
 // Gate 4, reference half: each `| `HANDOFF_COMPACTION_X` | type | default | meaning |` row against OPTION_ENV and the code's default.
-// Main's max context defaults to the window Claude Code reports: its cell says `window`. A working room and the fork's effort have no default: their cells say `unset`.
+// Main's max context defaults to the window Claude Code reports: its cell says `window`. A party's own size, a working room and the fork's effort have no default: their cells say `unset`.
 const CODE_DEFAULT: Record<OptionName, unknown> = {
-  mainMaxContext: 'window', mainCeiling: DEFAULT_MAIN.ceiling, mainNudgeRoom: 'unset', mainNudgeStart: DEFAULT_MAIN.nudgeStart, mainNudgeEvery: DEFAULT_MAIN.nudgeEvery, mainFinishStart: DEFAULT_MAIN_FINISH_START,
-  subagentMaxContext: 'model', subagentCeiling: DEFAULT_SUBAGENT.ceiling, subagentNudgeRoom: 'unset', subagentNudgeStart: DEFAULT_SUBAGENT.nudgeStart, subagentNudgeEvery: DEFAULT_SUBAGENT.nudgeEvery,
+  start: { tokens: tokensIn(DEFAULTS.start, 0) }, ceiling: { percent: tokensIn(DEFAULTS.ceiling, 100) },
+  mainMaxContext: 'window', mainCeiling: 'unset', mainNudgeRoom: 'unset', mainNudgeStart: 'unset', mainNudgeEvery: 'unset', mainFinishStart: 'unset',
+  subagentMaxContext: 'model', subagentCeiling: 'unset', subagentNudgeRoom: 'unset', subagentNudgeStart: 'unset', subagentNudgeEvery: 'unset',
   ceilingNative: DEFAULT_CEILING_NATIVE, ignoreModels: DEFAULT_IGNORE_MODELS.join(','), ignoreCeiling: DEFAULT_IGNORE_CEILING, keepSkills: DEFAULT_KEEP_SKILLS.join(',') || 'none', subagentCallCompacts: DEFAULT_SUBAGENT_CALL_COMPACTS.join(',') || 'none', frontierWarnChars: { tokens: DEFAULT_FRONTIER_WARN_CHARS }, frontierMaxTokens: { tokens: DEFAULT_FRONTIER_MAX_TOKENS }, debug: DEFAULT_DEBUG,
   mainFork: DEFAULT_MAIN_FORK, mainForkEffort: 'unset',
 };
@@ -133,8 +136,9 @@ describe('layout gates (D22)', () => {
   it('(4) names a reference option row missing, extra or with a default the code does not have', () => {
     const row = (name: string, def: string): string => `| \`${name}\` | size | \`${def}\` | x |`;
     const cells: [string, string][] = [
-      ['MAIN_MAX_CONTEXT', 'window'], ['MAIN_CEILING', '70%'], ['MAIN_NUDGE_ROOM', 'unset'], ['MAIN_NUDGE_START', '125k'], ['MAIN_FINISH_START', '125k'],
-      ['SUBAGENT_MAX_CONTEXT', 'model'], ['SUBAGENT_CEILING', '80%'], ['SUBAGENT_NUDGE_ROOM', '60k'], ['SUBAGENT_NUDGE_START', '125k'], ['SUBAGENT_NUDGE_EVERY', '20%'],
+      ['START', '125k'], ['CEILING', '60%'],
+      ['MAIN_MAX_CONTEXT', 'window'], ['MAIN_CEILING', '70%'], ['MAIN_NUDGE_ROOM', 'unset'], ['MAIN_NUDGE_START', 'unset'], ['MAIN_FINISH_START', 'unset'],
+      ['SUBAGENT_MAX_CONTEXT', 'model'], ['SUBAGENT_CEILING', 'unset'], ['SUBAGENT_NUDGE_ROOM', '60k'], ['SUBAGENT_NUDGE_START', 'unset'], ['SUBAGENT_NUDGE_EVERY', '20%'],
       ['CEILING_NATIVE', '0'], ['IGNORE_MODELS', 'haiku'], ['IGNORE_CEILING', '250k'], ['KEEP_SKILLS', 'none'], ['SUBAGENT_CALL_COMPACTS', 'none'], ['FRONTIER_WARN_CHARS', '12000'], ['FRONTIER_MAX_TOKENS', '25000'], ['DEBUG', '1'], ['MAIN_FORK', '0'], ['MAIN_FORK_EFFORT', 'unset'], ['EXTRA', '1'],
     ];
     const table = cells.map(([name, def]) => row(`HANDOFF_COMPACTION_${name}`, def)).join('\n');

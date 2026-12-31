@@ -293,7 +293,7 @@ describe('nudges (R37)', () => {
     expect((await read('tu-2')).context ?? []).toEqual([]);
   });
 
-  it('settles the floor over the first two readings after an install: an agent installed, read at 61k then 66k, is nudged next one step past the larger, at 76k', async () => {
+  it('settles the floor over the first two readings after an install: an agent installed, read at 61k then 66k, is nudged next half its 30k start past the larger, at 81k', async () => {
     const f = await begin();
     const read = (id: string) => f.dispatch('tool.call', { tool: 'Read', tool_use_id: id, agentId: A1, file_path: '/x' }, async () => ({ result: 'file' }));
     await spawn(f);
@@ -305,10 +305,10 @@ describe('nudges (R37)', () => {
     expect((await read('tu-1')).context ?? []).toEqual([]);
     await step(f, 66_000, A1);
     expect((await read('tu-2')).context ?? []).toEqual([]);
-    await step(f, 75_999, A1);
+    await step(f, 80_999, A1);
     expect((await read('tu-3')).context ?? []).toEqual([]);
-    await step(f, 76_000, A1);
-    expect((await read('tu-4')).context?.at(-1)).toContain('context 76k. A context here stays under 80k.');
+    await step(f, 81_000, A1);
+    expect((await read('tu-4')).context?.at(-1)).toContain('context 81k. A context here stays under 91k.');
   });
 });
 

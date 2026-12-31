@@ -18,7 +18,7 @@ import { INSTALL_PING_OFFLINE } from '../../plugins/handoff-compaction/src/insta
 import { OPTION_ENV, renamedFromVar } from '../../plugins/handoff-compaction/src/options.ts';
 
 /** Options added after the live fixture was recorded: unset in a replay of a recording no row of which reads them. A name leaves the list when `npm run replay:record` records it. */
-export const OPTIONS_SINCE_RECORDING: readonly string[] = [INSTALL_PING_OFFLINE, 'DO_NOT_TRACK', 'CI', 'GITHUB_ACTIONS', 'XDG_STATE_HOME', 'HANDOFF_COMPACTION_IGNORE_CEILING', 'HANDOFF_COMPACTION_FRONTIER_MAX_TOKENS', ...[...Object.values(OPTION_ENV), INSTALL_PING_OFFLINE].map(renamedFromVar)]; // the install count's env reads, the options added since the recordings and every option's forward-compaction name, which no recording holds
+export const OPTIONS_SINCE_RECORDING: readonly string[] = [INSTALL_PING_OFFLINE, 'DO_NOT_TRACK', 'CI', 'GITHUB_ACTIONS', 'XDG_STATE_HOME', 'HANDOFF_COMPACTION_IGNORE_CEILING', 'HANDOFF_COMPACTION_FRONTIER_MAX_TOKENS', 'HANDOFF_COMPACTION_START', 'HANDOFF_COMPACTION_CEILING', ...[...Object.values(OPTION_ENV), INSTALL_PING_OFFLINE].map(renamedFromVar)]; // the install count's env reads, the options added since the recordings and every option's forward-compaction name, which no recording holds
 /** The session's directory a recording made before the plugin read it answers: the plugin only names its own folder after it. */
 export const REPLAY_ROOT = '/replay/project';
 /** The plugin's install folder: no recording holds it, since the install count alone reads it. */

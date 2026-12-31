@@ -1,6 +1,6 @@
 import { FIRST_FRONTIER_ARGS, FIRST_FRONTIER_BRIEF, PROMPTS_CLOSING, PROMPTS_RESULT_CLOSING, promptLine, promptsHeading, promptsOlder, promptsResultHeading } from './goals-text';
 import type { Parties, PartyState } from './parties';
-import { DEFAULT_SUBAGENT, sizeTokens, type PartySizes } from './options';
+import { DEFAULTS, grownBy, mostFor, tokensIn } from '../core/sizes';
 import { storageDir } from './storage';
 import { type Held, LISTS } from './lists';
 import { REWRITE_NOTICE_ARGS } from './frontier-rewrite-text';
@@ -83,20 +83,18 @@ function nudgeBody(notice: number, size: string, most: string, call: string): st
   }
 }
 
-/** How many nudge steps past the nudge start the size every notice names lies. */
-const MOST_STEPS = 5;
-/** The nudge start and the steps past it that reach the size notices name, from the shipped sizes: 250k. */
-const DEFAULT_MOST = configuredMost([DEFAULT_SUBAGENT]);
+/** The size a notice names when none is given: the shipped start's (core/sizes.ts `mostFor`), 250k. */
+const DEFAULT_MOST = mostFor(tokensIn(DEFAULTS.start, 0), Number.POSITIVE_INFINITY);
 
 /**
- * The most a party's context may reach, as its notices, its context-size line and, in its configured form, the base prompt
- * name it: MOST_STEPS steps past its nudge start, never above its ceiling, and no wake moves it. A party whose first
- * line or notice since its last compaction comes past that (a wake that landed high) is told one step past that reading,
- * so no notice opens on a limit already passed; that step stops at the ceiling while the reading is under it.
+ * The most a party's context may reach, as its notices and its context-size line name it: five steps past its nudge
+ * start, never above its ceiling (core/sizes.ts `mostFor`), and no wake moves it. A party whose first line or notice since its last
+ * compaction comes past that (a wake that landed high) is told one step past that reading, so no notice opens on a limit
+ * already passed; that step stops at the ceiling while the reading is under it.
  */
 export function mostContext(party: Pick<PartyState, 'limitFrom'>, { start, every, ceiling }: Pick<NoticeMarks, 'start' | 'every' | 'ceiling'>, tokens: number): number {
   party.limitFrom ??= tokens;
-  const most = Math.min(start + MOST_STEPS * every, ceiling);
+  const most = mostFor(start, ceiling, every);
   return party.limitFrom <= most ? most : party.limitFrom < ceiling ? Math.min(party.limitFrom + every, ceiling) : party.limitFrom + every;
 }
 
@@ -107,20 +105,6 @@ export function contextLimit(party: Parameters<typeof compactsFrom>[0] & Pick<Pa
   if (marks === undefined || tokens === undefined) return undefined;
   const most = mostContext({ limitFrom: party.limitFrom }, marks, tokens);
   return { warn: compactsFrom(party, marks, tokens), alarm: most - marks.every, most };
-}
-
-/**
- * `mostContext` as the options alone give it, for the base prompt, the same bytes for every party: the smallest of the
- * parties'. A percentage with no configured max context says nothing before a window is known and is left out; with none
- * left, the shipped one.
- */
-export function configuredMost(parties: readonly (PartySizes & { maxContext?: number })[]): number {
-  const known = parties.flatMap(({ nudgeStart, nudgeEvery, ceiling, maxContext }) => {
-    if (maxContext === undefined && !('tokens' in nudgeStart && 'tokens' in nudgeEvery)) return [];
-    const of = maxContext ?? 0, top = 'tokens' in ceiling || maxContext !== undefined ? sizeTokens(ceiling, of) : Number.POSITIVE_INFINITY;
-    return [Math.min(sizeTokens(nudgeStart, of) + MOST_STEPS * sizeTokens(nudgeEvery, of), top)];
-  });
-  return known.length === 0 ? DEFAULT_MOST : Math.min(...known);
 }
 
 /** The suffix of every notice: the only case the call may be skipped. */
@@ -164,9 +148,9 @@ export const resultPrompts = (prompts: readonly string[]): string[] => (prompts.
 export const holds = (held: Held | undefined): boolean => held !== undefined && (held.next !== undefined || LISTS.some((name) => held.lists[name].items.length > 0));
 
 /**
- * The marks a notice is decided by, in tokens (window.ts `Marks`): the context at which the party's nudges start,
- * the room after each wake as large; `room`, only when the user set one, the working room above the party's floor
- * at which they start instead, after a wake too. Only main has a finish start.
+ * The marks a notice is decided by, in tokens (window.ts `Marks`): the context at which the party's nudges start;
+ * `room`, only when the user set one, the working room above the party's floor at which they start instead, after a
+ * wake too. Only main has a finish start.
  */
 export type NoticeMarks = { start: number; every: number; ceiling: number; room?: number; finish?: number };
 
@@ -187,9 +171,9 @@ export function nudgeStart(floor: number, marks: NoticeMarks): number {
 /**
  * The context from which a party's call compacts, and where its nudges and its context-size line start: its nudge start
  * (both starts as `heldStart` holds them under a low ceiling),
- * or after a wake one `every` past the size the wake landed at when that is larger; with a working room set, its room
- * (`roomAbove`) above its floor instead, and again above the size a wake settled at. For main its finish start when that
- * is lower, never under one `every` past its floor, as a compaction sooner frees next to nothing. A party with no floor
+ * or after a wake half that start (core/sizes.ts `grownBy`, held as `roomAbove` holds it) past the size the wake landed
+ * at when that is larger; with a working room set, its room (`roomAbove`) above its floor instead, and again above the
+ * size a wake settled at. For main its finish start when that is lower, never under one `every` past its floor, as a compaction sooner frees next to nothing. A party with no floor
  * yet is at its floor (`tokens`). After a mechanical wake, or one that landed above the context it replaced (`inflated`),
  * the wake's size says nothing of what a compaction frees: the floor is then the smallest a lean wake measured
  * (`leanFloor`), and with none the plain nudge start. A mechanical wake that landed below what it replaced is lean too
@@ -197,7 +181,7 @@ export function nudgeStart(floor: number, marks: NoticeMarks): number {
  */
 export function compactsFrom({ held, wokeAt, inflated, leanFloor }: Pick<PartyState, 'held' | 'wokeAt' | 'inflated' | 'leanFloor'>, marks: NoticeMarks, tokens = 0): number {
   const { start, every, ceiling, room, finish } = marks, floor = inflated ? leanFloor : held?.floor, woke = inflated ? leanFloor : wokeAt;
-  const after = woke === undefined ? 0 : room === undefined ? woke + every : woke + roomAbove(woke, { room, every, ceiling });
+  const after = woke === undefined ? 0 : woke + roomAbove(woke, { room: room ?? grownBy(start), every, ceiling });
   const nudge = inflated && leanFloor === undefined ? heldStart(start, 0, marks) : Math.max(nudgeStart(floor ?? tokens, marks), after);
   return finish === undefined ? nudge : Math.min(nudge, Math.max(heldStart(finish, 0, marks), floor === undefined ? 0 : floor + every));
 }

@@ -13,7 +13,7 @@ import { PLUGIN_VERSION, buildWake, forkWake, mechanicalWake, landedLine, recent
 import { callItems, callKey, callPlaces, callResultRow, callRow, callTitles, withToggles } from '../src/call-row';
 import { planFrom, planRead, PLAN_ROWS, type WakePlan } from '../src/plan';
 import { askAborted, forwardAborted, IGNORED_CALL, ignoredCall, callWaits, decide, replyStep, installWarnings, turnEndDoor, passedOverLine, readingTokens, knownTrigger } from '../src/decide';
-import { callCompacts, compactedSize, compactionPoint, compactsFrom, configuredMost, contextLimit, contextSizeLine, DEFAULT_TOOL, judgeSavedWake, k, noticeFor, nudgeLevel, resultPrompts, withPrompts } from '../src/nudge'; import { basePrompt } from '../src/base-prompt'; import { frontierTokens, oversized, replacedSave, rewriteApply, rewriteReceipt, rewriteWake } from '../src/frontier-rewrite'; import { oversizedLine, replacedSavedLine, replacedUnsavedLine } from '../src/frontier-rewrite-text';
+import { callCompacts, compactedSize, compactionPoint, compactsFrom, contextLimit, contextSizeLine, DEFAULT_TOOL, judgeSavedWake, k, noticeFor, nudgeLevel, resultPrompts, withPrompts } from '../src/nudge'; import { frontierTokens, oversized, replacedSave, rewriteApply, rewriteReceipt, rewriteWake } from '../src/frontier-rewrite'; import { oversizedLine, replacedSavedLine, replacedUnsavedLine } from '../src/frontier-rewrite-text';
 import { completeRequest, forkEndLine, forkIdle, forkPrompt, forkReply, forkRow, forkStartLine, forkTrailing, type ForkFailure, type ForkRowInput } from '../src/fork';
 import { heldShown, Parties, type Judging } from '../src/parties'; import { lacksTool, noteOffer, NOT_OFFERED } from '../src/tool-offer'; import { SUBAGENT_SUFFIX } from '../src/base-prompt';
 import { afterEstimate, askPointOf, charsPerToken, floorHeld, ignoredMarks, partyMarks, startWarnings, apiChars, atTurnStart, fixedTokens, type Marks } from '../src/window';
@@ -221,7 +221,7 @@ function warnOnce(st: State, $: EngineInterface, where: string, key: string, lin
 /** The environment variable of each option, by name, then its forward-compaction name (`renamedFromVar`) read when it is unset. Claude Code reads only a name spelled as a string literal, so each is written out here (the key and the calls); a test holds them to `OPTION_ENV`. The install count's off switch is read for the rename's notice alone: the install count reads it itself. */
 async function readOptionEnv($: EngineInterface): Promise<Pick<OptionEnvironment, 'vars' | 'readErrors'> & { renamed: string[]; aborted?: unknown }> {
   const env: { vars: Record<string, string>; readErrors: string[]; renamed: string[]; aborted?: unknown } = { vars: {}, readErrors: [], renamed: [] }, readOptionVar = (name: string, get: () => Promise<string | undefined>, getRenamedFrom: () => Promise<string | undefined>): Promise<void> => readOptionVarInto(env, name, get, getRenamedFrom);
-  await Promise.all([readOptionVar('HANDOFF_COMPACTION_INSTALL_PING_OFFLINE', () => $.env.get('HANDOFF_COMPACTION_INSTALL_PING_OFFLINE'), () => $.env.get('FORWARD_COMPACTION_INSTALL_PING_OFFLINE')),
+  await Promise.all([    readOptionVar('HANDOFF_COMPACTION_INSTALL_PING_OFFLINE', () => $.env.get('HANDOFF_COMPACTION_INSTALL_PING_OFFLINE'), () => $.env.get('FORWARD_COMPACTION_INSTALL_PING_OFFLINE')), readOptionVar('HANDOFF_COMPACTION_START', () => $.env.get('HANDOFF_COMPACTION_START'), () => $.env.get('FORWARD_COMPACTION_START')), readOptionVar('HANDOFF_COMPACTION_CEILING', () => $.env.get('HANDOFF_COMPACTION_CEILING'), () => $.env.get('FORWARD_COMPACTION_CEILING')),
     readOptionVar('HANDOFF_COMPACTION_MAIN_MAX_CONTEXT', () => $.env.get('HANDOFF_COMPACTION_MAIN_MAX_CONTEXT'), () => $.env.get('FORWARD_COMPACTION_MAIN_MAX_CONTEXT')),
     readOptionVar('HANDOFF_COMPACTION_MAIN_CEILING', () => $.env.get('HANDOFF_COMPACTION_MAIN_CEILING'), () => $.env.get('FORWARD_COMPACTION_MAIN_CEILING')),
     readOptionVar('HANDOFF_COMPACTION_MAIN_NUDGE_ROOM', () => $.env.get('HANDOFF_COMPACTION_MAIN_NUDGE_ROOM'), () => $.env.get('FORWARD_COMPACTION_MAIN_NUDGE_ROOM')),
@@ -297,7 +297,7 @@ function start(st: State, $: EngineInterface, signal?: AbortSignal, again = true
 }
 
 async function registerTool(st: State, $: EngineInterface, kind: ToolKind): Promise<void> {
-  if (kind === 'handoff_compaction' && st.config.main.maxContext === undefined && st.mainWindow === undefined) await readMainWindow(st, $);  const { lost, ...known } = TOOLS[kind], spec = kind === 'handoff_compaction' ? { ...known, description: basePrompt(configuredMost([{ ...st.config.main, maxContext: st.config.main.maxContext ?? st.mainWindow }, st.config.subagent])) } : known;
+  const { lost, ...spec } = TOOLS[kind];
   try {
     const { tool } = await $.tool.register(spec);
     st.toolNames[kind] = tool;

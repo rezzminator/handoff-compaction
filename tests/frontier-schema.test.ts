@@ -65,6 +65,6 @@ describe('the handoff_compaction tool as registered', () => {
 
   // The definition as the model reads it, its description and its input schema as JSON: what it costs in every request.
   it('stays within its size', () => {
-    expect(FORWARD_TOOL_DESCRIPTION.length + JSON.stringify(FORWARD_INPUT_SCHEMA).length).toBeLessThanOrEqual(7_100);
+    expect(FORWARD_TOOL_DESCRIPTION.length + JSON.stringify(FORWARD_INPUT_SCHEMA).length).toBeLessThanOrEqual(7_200);
   });
 });

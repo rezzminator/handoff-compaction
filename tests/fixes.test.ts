@@ -535,7 +535,7 @@ describe('L8 + L9: one row per registration failure, and every error and warning
 
 describe('a call before the notice point only updates the frontier', () => {
   const UPDATED = (from: string, at: string) => `Frontier updated. Nothing compacts: a call compacts from ${from} and your context is at ${at}. Carry on; a handoff-compaction notice asks for the call once it has grown enough.`;
-  it('after a wake a call made before the context has grown again only updates the frontier: the receipt says so, the next ask and the turn end compact nothing, and a call from the notice point on (one step above the settled floor: 51k after 20k and 41k) compacts', async () => {
+  it('after a wake a call made before the context has grown again only updates the frontier: the receipt says so, the next ask and the turn end compact nothing, and a call from the notice point on (half the start above the settled floor: 56k after 20k and 41k) compacts', async () => {
     const f = await begin();
     const ask = (id: string) => f.dispatch('session.compact', { trigger: 'auto', messages: transcript(id) }, async () => ({ skip: 'native ran' }));
     const answer = (turnId: string) => f.dispatch('turn.complete', { reason: 'answer', answer: 'done', durationMs: 1, isAborted: false, turnId }, async () => ({ text: 'done' }));
@@ -548,25 +548,25 @@ describe('a call before the notice point only updates the frontier', () => {
     await answer('t1');
     await step(f, 20_000); // the first request after the wake
     await step(f, 41_000); // the second, Claude Code's listings sent again: the floor
-    expect(await receiptOf('tu-2')).toBe(UPDATED('51k', '41k'));
+    expect(await receiptOf('tu-2')).toBe(UPDATED('56k', '41k'));
     expect(await ask('tu-2')).toEqual({ skip: "handoff-compaction: holding Claude Code's compaction for main until its frontier is stored or the ceiling is reached" });
     await answer('t2');
     expect(f.compactCalls).toEqual([]);
-    await step(f, 50_999);
+    await step(f, 55_999);
     expect((await read('tu-r1')).context ?? []).toEqual([]);
-    expect(await receiptOf('tu-3')).toBe(`Frontier updated. Nothing compacts: a call compacts from 51k and your context is just under that. Carry on; a handoff-compaction notice asks for the call once it has grown enough.${AGAIN}`);
-    await step(f, 51_000);
-    expect((await read('tu-r2')).context?.at(-1)).toContain('handoff-compaction: context 51k. A context here stays under 80k.');
+    expect(await receiptOf('tu-3')).toBe(`Frontier updated. Nothing compacts: a call compacts from 56k and your context is just under that. Carry on; a handoff-compaction notice asks for the call once it has grown enough.${AGAIN}`);
+    await step(f, 56_000);
+    expect((await read('tu-r2')).context?.at(-1)).toContain('handoff-compaction: context 56k. A context here stays under 80k.');
     expect(await receiptOf('tu-4')).toBe(`Frontier stored. It installs at the end of this turn, or at Claude Code's next compaction ask if one comes first. The newest messages after this call that fit are kept verbatim behind it, the rest named as not carried, so finish the step in hand; you need not stop.${AGAIN}`);
     await answer('t3');
     expect(f.compactCalls).toEqual([[]]);
     const r = await rows(f);
-    expect(r.filter((row) => row.event === 'stored').map((row) => [row.tokens, row.compacts])).toEqual([[64_000, true], [41_000, false], [50_999, false], [51_000, true]]);
+    expect(r.filter((row) => row.event === 'stored').map((row) => [row.tokens, row.compacts])).toEqual([[64_000, true], [41_000, false], [55_999, false], [56_000, true]]);
     expect(r.filter((row) => row.event === 'compact').map((row) => [row.decision, row.why])).toEqual([['install', 'stored'], ['skip', 'waiting']]);
   });
 
   it.each([
-    ['the first request after a wake', true, [[64_000, true], [20_000, false]], '30k'],
+    ['the first request after a wake', true, [[64_000, true], [20_000, false]], '35k'],
     ['the first request of a chat', false, [[20_000, false]], '30k'],
   ])('a call in %s, whose request Claude Code measures while the call is being answered, is judged by that reading and only updates the frontier', async (_name, woken, stored, from) => {
     const f = await begin();

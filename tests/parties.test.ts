@@ -461,11 +461,11 @@ describe('the floor a mechanical wake measured stands in for an inflated one', (
     parties.read('main', after), parties.read('main', after);
   };
   it.each<[string, (p: Parties) => void, number]>([
-    ['the lean floor, and one step above it', () => {}, 50_000],
+    ['the lean floor, and one step above it', () => {}, 55_000],
     ['no lean floor after a model change: the plain nudge start', (p) => p.describe('main', { model: 'claude-opus-5-5' }), 30_000],
     ['no lean floor after the fixed context changed: the plain nudge start', (p) => p.fixedNow('main', 25_000), 30_000],
     ['the floor itself once Claude Code compacted it', (p) => (p.asked('main', 'native'), p.read('main', 90_000)), 100_000],
-    ['the floor itself once a reading fell below it', (p) => p.read('main', 80_000), 90_000],
+    ['the floor itself once a reading fell below it', (p) => p.read('main', 80_000), 95_000],
   ])('%s', (_name, after, want) => {
     const parties = new Parties();
     parties.describe('main', { model: 'claude-sonnet-5-5' });

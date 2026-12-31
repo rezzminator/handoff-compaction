@@ -1,18 +1,19 @@
+import { asSize, DEFAULTS, SIZE_FORMS, tokensIn, type Settings, type Size } from '../core/sizes';
 import { callAborted } from './bounded';
 import { absent } from './disk';
 import { pluginLogDir } from './plugin-log';
 
-/** A context size: a token count, or a percentage of the party's max context. */
-export type Size = { tokens: number } | { percent: number };
+export type { Size };
 
-/** Each party's sizes: the ceiling (with no frontier stored, the context at which a mechanical wake is installed), where the first nudge goes out, the room after each wake as large, and the growth between nudges, each a token count or a percentage of the party's max context; `nudgeRoom`, only when its variable is set, the working room: the growth above the party's floor (its first reading ever, or its first after a compaction) at which its first nudge goes out instead of at the nudge start. */
-export type PartySizes = { ceiling: Size; nudgeStart: Size; nudgeEvery: Size; nudgeRoom?: Size };
-export const DEFAULT_MAIN: PartySizes = { ceiling: { percent: 60 }, nudgeStart: { tokens: 125_000 }, nudgeEvery: { tokens: 25_000 } };
-/** The ceiling is a share of the sub-agent's max context (160k on 200k, 800k on 1m); the nudges are token counts, the same on every max context, and late: every compaction re-writes Claude Code's own blocks at the cache-write price (28k to 33k tokens on a measured sub-agent) and the party reads its way back in, which on measured sub-agent runs cost what a smaller context saved. */
-export const DEFAULT_SUBAGENT: PartySizes = { ceiling: { percent: 80 }, nudgeStart: { tokens: 125_000 }, nudgeEvery: { tokens: 25_000 } };
+/**
+ * One party's sizes. `settings` (`start`, `ceiling`) give every size by the shared rule (core/sizes.ts `sizesFor`, a
+ * sub-agent's when `sub`); each other field stands in place of what the rule gives, only when its variable is set:
+ * the ceiling (with no frontier stored, the context at which a mechanical wake is installed), where the first nudge
+ * goes out, the growth between nudges, and the working room (the growth above the party's floor, its first reading
+ * ever or its first after a compaction, at which its first nudge goes out instead of at the nudge start).
+ */
+export type PartySizes = { sub: boolean; settings: Settings; ceiling?: Size; nudgeStart?: Size; nudgeEvery?: Size; nudgeRoom?: Size };
 /** The fallback: a sub-agent's max context while its model's window is not known. The smallest window the Models API lists, and the one Claude Code itself takes for a model it does not know: a ceiling reached early costs a mechanical wake, one set too high a request too long. Main's max context defaults to the window `$.session.usage()` reports. */
-/** Main's finish start: the context from which main is told to compact at the end of its whole work, before the final report. A token count: what a compaction leaves behind does not grow with the max context. */
-export const DEFAULT_MAIN_FINISH_START: Size = { tokens: 125_000 };
 export const DEFAULT_SUBAGENT_MAX_CONTEXT = 200_000;
 /** A sub-agent's max context when its model id carries the API's own `[1m]` context marker. */
 export const MARKED_SUBAGENT_MAX_CONTEXT = 1_000_000;
@@ -90,7 +91,7 @@ export function parseSize(raw: unknown): Parse<Size> {
 
 /** A size in tokens against a window. */
 export function sizeTokens(size: Size, window: number): number {
-  return 'tokens' in size ? size.tokens : Math.round((window * size.percent) / 100);
+  return Math.round(tokensIn(size, window));
 }
 
 /** A size as a user writes it: "60%" or "150000". */
@@ -103,6 +104,8 @@ export function formatSize(size: Size): string {
  * The hooks module spells each name as a literal of its own: Claude Code reads only literal names.
  */
 export const OPTION_ENV = {
+  start: 'HANDOFF_COMPACTION_START',
+  ceiling: 'HANDOFF_COMPACTION_CEILING',
   mainMaxContext: 'HANDOFF_COMPACTION_MAIN_MAX_CONTEXT',
   mainCeiling: 'HANDOFF_COMPACTION_MAIN_CEILING',
   mainNudgeRoom: 'HANDOFF_COMPACTION_MAIN_NUDGE_ROOM',
@@ -137,8 +140,8 @@ export function parseEnvFlag(raw: string): Parse<boolean> {
 }
 
 export type ResolvedOptions = {
-  /** Main's sizes, finish start and max context; no max context set means the window `$.session.usage()` reports. */
-  main: PartySizes & { finishStart: Size; maxContext?: number };
+  /** Main's sizes, finish start (the context from which main is told to compact at the end of its whole work; unset, the shared start) and max context; no max context set means the window `$.session.usage()` reports. */
+  main: PartySizes & { finishStart?: Size; maxContext?: number };
   /** No max context set means each sub-agent's own, its model's (`subagentWindow`). */
   subagent: PartySizes & { maxContext?: number };
   /** At the ceiling with no frontier, Claude Code's own summary runs instead of the mechanical wake. */
@@ -234,12 +237,16 @@ export async function readOptionVarInto(env: { vars: Record<string, string>; rea
   }
 }
 
-/** A nudge start at or past the ceiling in the same unit: both are kept, the user is told where the nudges start instead (nudge.ts `heldStart`). Across units only the max context decides, and with a working room set the nudge start decides nothing. */
-function nudgeAfterCeiling(party: 'main' | 'subagent', { nudgeStart: start, ceiling, nudgeRoom }: PartySizes): string | undefined {
-  if (nudgeRoom !== undefined) return undefined;
+/** A set nudge start at or past the ceiling in the same unit: both are kept, the user is told where the nudges start instead (nudge.ts `heldStart`). Across units only the max context decides, and with a working room set the nudge start decides nothing. */
+function nudgeAfterCeiling(party: 'main' | 'subagent', { sub, settings, nudgeStart: start, ceiling: set, nudgeRoom }: PartySizes): string | undefined {
+  if (nudgeRoom !== undefined || start === undefined) return undefined;
+  // A sub-agent's unset ceiling is halfway to its window (core/sizes.ts `sizesFor`); in tokens only the window says where.
+  const ceiling = set ?? (!sub ? settings.ceiling : 'percent' in settings.ceiling ? { percent: (Math.min(settings.ceiling.percent, 90) + 100) / 2 } : undefined);
+  if (ceiling === undefined) return undefined;
+  const named = set !== undefined ? OPTION_ENV[`${party}Ceiling`] : sub ? `the sub-agent ceiling from ${OPTION_ENV.ceiling}` : OPTION_ENV.ceiling;
   const past = 'tokens' in start && 'tokens' in ceiling ? start.tokens >= ceiling.tokens : 'percent' in start && 'percent' in ceiling ? start.percent >= ceiling.percent : false;
   if (!past) return undefined;
-  return `handoff-compaction: env ${OPTION_ENV[`${party}NudgeStart`]} ${formatSize(start)} is not below ${OPTION_ENV[`${party}Ceiling`]} ${formatSize(ceiling)}; the nudges start two ${OPTION_ENV[`${party}NudgeEvery`]} below the ceiling`;
+  return `handoff-compaction: env ${OPTION_ENV[`${party}NudgeStart`]} ${formatSize(start)} is not below ${named} ${formatSize(ceiling)}; the nudges start two ${OPTION_ENV[`${party}NudgeEvery`]} below the ceiling`;
 }
 
 /**
@@ -282,23 +289,32 @@ export function resolveOptions(env: OptionEnvironment = {}): ResolvedOptions {
     badEnv(option, parsed.ok ? `a max context is a token count, not a percentage: ${JSON.stringify(raw)}` : parsed.error, fallback);
     return undefined;
   };
-  // A working room has no default: unset, or invalid, the party's nudges start at its nudge start.
-  const room = (option: OptionName): Size | undefined => {
+  // One of the two settings every size follows from: the shared rule's forms and limits (core/sizes.ts `asSize`).
+  const setting = (option: 'start' | 'ceiling'): Size => {
+    const raw = fromEnv(option), parsed = raw === undefined ? undefined : asSize(raw.replace(/_/g, ''));
+    if (parsed !== undefined) return 'tokens' in parsed ? { tokens: Math.round(parsed.tokens) } : { percent: parsed.percent };
+    const { text, ...fallback } = DEFAULTS[option];
+    if (raw !== undefined) badEnv(option, `${SIZE_FORMS}, not ${JSON.stringify(raw)}`, text);
+    return fallback;
+  };
+  const settings: Settings = { start: setting('start'), ceiling: setting('ceiling') };
+  // A party's own size, in place of what follows from the settings: unset, or invalid, the rule's.
+  const own = (option: OptionName, fallbackText: string): Size | undefined => {
     const raw = fromEnv(option);
     if (raw === undefined) return undefined;
     const parsed = parseSize(raw);
     if (parsed.ok) return parsed.value;
-    badEnv(option, parsed.error, 'none: the nudge start decides');
+    badEnv(option, parsed.error, fallbackText);
     return undefined;
   };
-  const sizes = (party: 'main' | 'subagent', fallback: PartySizes): PartySizes => {
-    const nudgeRoom = room(`${party}NudgeRoom`);
-    return { ceiling: size(`${party}Ceiling`, fallback.ceiling), nudgeStart: size(`${party}NudgeStart`, fallback.nudgeStart), nudgeEvery: size(`${party}NudgeEvery`, fallback.nudgeEvery), ...(nudgeRoom !== undefined ? { nudgeRoom } : {}) };
+  const sizes = (party: 'main' | 'subagent'): PartySizes => {
+    const ceiling = own(`${party}Ceiling`, `from ${OPTION_ENV.ceiling}`), nudgeStart = own(`${party}NudgeStart`, `from ${OPTION_ENV.start}`), nudgeEvery = own(`${party}NudgeEvery`, 'a fifth of the nudge start'), nudgeRoom = own(`${party}NudgeRoom`, 'none: the nudge start decides');
+    return { sub: party === 'subagent', settings, ...(ceiling !== undefined ? { ceiling } : {}), ...(nudgeStart !== undefined ? { nudgeStart } : {}), ...(nudgeEvery !== undefined ? { nudgeEvery } : {}), ...(nudgeRoom !== undefined ? { nudgeRoom } : {}) };
   };
-  const mainMax = maxContext('mainMaxContext', "main's window");
-  const main = { ...sizes('main', DEFAULT_MAIN), finishStart: size('mainFinishStart', DEFAULT_MAIN_FINISH_START), ...(mainMax !== undefined ? { maxContext: mainMax } : {}) };
+  const mainMax = maxContext('mainMaxContext', "main's window"), mainSizes = sizes('main'), finishStart = own('mainFinishStart', `from ${OPTION_ENV.start}`);
+  const main = { ...mainSizes, ...(finishStart !== undefined ? { finishStart } : {}), ...(mainMax !== undefined ? { maxContext: mainMax } : {}) };
   const subagentMax = maxContext('subagentMaxContext', "each sub-agent's model's max context");
-  const subagent = { ...sizes('subagent', DEFAULT_SUBAGENT), ...(subagentMax !== undefined ? { maxContext: subagentMax } : {}) };
+  const subagent = { ...sizes('subagent'), ...(subagentMax !== undefined ? { maxContext: subagentMax } : {}) };
   const ceilingNative = flag('ceilingNative', DEFAULT_CEILING_NATIVE), ignoreCeiling = size('ignoreCeiling', DEFAULT_IGNORE_CEILING);
   const debug = flag('debug', DEFAULT_DEBUG), mainFork = flag('mainFork', DEFAULT_MAIN_FORK);
   const rawEffort = fromEnv('mainForkEffort')?.toLowerCase(), mainForkEffort = FORK_EFFORTS.find((level) => level === rawEffort);
