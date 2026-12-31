@@ -1,10 +1,10 @@
 // The Claude Code adapter's side of the frontier: what the plugin holds of one party, and how it words what the shared
 // rules (core/frontier.ts) did: result lines, notes and the values that left a list. goals.ts closes goals and renders
 // the frontier. Pure: the files that keep a party's lists are disk.ts's.
-import { frontierSize as coreFrontierSize, holdsTask as coreHoldsTask, emptyLists, isObject, kind, LISTS, listApply as coreListApply, placesApply as corePlacesApply, readChange, type Close, type FrontierSize, type Item, type List, type ListName, type Lists, type PlaceWords, type Words } from '../core/frontier';
+import { frontierSize as coreFrontierSize, holdsTask as coreHoldsTask, emptyLists, isObject, kind, LISTS, listApply as coreListApply, readChange, type Change, type FrontierSize, type Item, type List, type ListName, type Lists, type PlaceWords, type Words } from '../core/frontier';
 import { UNCHANGED_TAG } from '../core/items';
 import { itemLine } from '../core/render';
-import { addedLastNote, addedLine, alsoRemovedNote, editedLine, leftShown, nextKeptLine, notLiveNote, placedLine, placeNotHeldNote, removedLine, sameNote, skippedLine, UNCHANGED_NOTE } from '../core/words';
+import { addedLastNote, addedLine, alsoRemovedNote, editedLine, leftShown, nextKeptLine, notLiveNote, placeNotHeldNote, removedLine, sameNote, skippedLine, UNCHANGED_NOTE } from '../core/words';
 import type { ModelSwitch } from './model-switch';
 import { goalNotes, shorterLine } from './goals-text';
 
@@ -62,26 +62,28 @@ export const WORDS: Words = {
 export const leaving = (item: Item, left: Left['left']): Left => ({ id: item.id, text: item.text, left, ...(item.added !== undefined ? { added: item.added } : {}) });
 
 export type ListCount = { added: number; removed: number; edited: number; skipped: number };
-/** `closes`: the goals list's closes (goals.ts `closeGoals`). */
-export type ListOutcome = { list: List; lines: string[]; notes: string[]; left: Left[]; count: ListCount; closes: Close[] };
+export type ListOutcome = { list: List; lines: string[]; notes: string[]; left: Left[]; count: ListCount };
 
 /**
- * One call's change to one list (core/frontier.ts `readChange`, `listApply`), with the result's lines: what was added,
- * removed, edited (the old text shown where the text changed) and skipped; `left` holds each value replaced or removed.
+ * What a call's changes did to one list, as the result's lines: what was added, removed, edited (the old text shown
+ * where the text changed) and skipped; `left` holds each value replaced or removed.
  */
-export function listApply(name: ListName, list: List, change: unknown, round = 0, addedAt?: string): ListOutcome {
-  const read = readChange(name, change, WORDS);
-  const applied = coreListApply(name, list, read, { round, addedAt, words: WORDS });
+export function listOutcome(name: ListName, changes: readonly Change[], skipped: readonly number[]): Omit<ListOutcome, 'list' | 'notes'> {
   const added: number[] = [], removed: string[] = [], edited: string[] = [], left: Left[] = [], gone: Left[] = [];
-  for (const { op, id, old, new: now } of applied.changes) {
+  for (const { op, id, old, new: now } of changes) {
     if (op === 'add') added.push(id);
     else if (op === 'remove') gone.push(leaving(old!, 'removed')), removed.push(removedLine(name, id, leftShown(old!.text)));
     else if (old!.text === now!.text) edited.push(editedLine(name, id));
     else left.push(leaving(old!, 'edited')), edited.push(editedLine(name, id, leftShown(old!.text)));
   }
-  const skipped = applied.skipped.map((id) => skippedLine(name, id));
-  const lines = [...(added.length > 0 ? [addedLine(name, added)] : []), ...removed, ...edited, ...skipped];
-  return { list: applied.list, lines, notes: applied.notes, left: [...left, ...gone], count: { added: added.length, removed: removed.length, edited: edited.length, skipped: skipped.length }, closes: read.closes };
+  const lines = [...(added.length > 0 ? [addedLine(name, added)] : []), ...removed, ...edited, ...skipped.map((id) => skippedLine(name, id))];
+  return { lines, left: [...left, ...gone], count: { added: added.length, removed: removed.length, edited: edited.length, skipped: skipped.length } };
+}
+
+/** One change to one list (core/frontier.ts `readChange`, `listApply`), with the result's lines (`listOutcome`). */
+export function listApply(name: ListName, list: List, change: unknown, round = 0, addedAt?: string): ListOutcome {
+  const { list: after, changes, skipped, notes } = coreListApply(name, list, readChange(name, change, WORDS), { round, addedAt, words: WORDS });
+  return { list: after, notes, ...listOutcome(name, changes, skipped) };
 }
 
 export type TextOutcome = { text?: string; lines: string[]; notes: string[]; left?: string };
@@ -112,22 +114,12 @@ export const missingOf = (held: Held): string[] => [...(held.lists.goals.items.l
 /** Whether a party's frontier holds its task by itself (core `holdsTask`): a sub-agent's wake then leaves its brief out (wake.ts `renderFacts`); without either, nothing else holds the task. */
 export const holdsTask = (held: Held | undefined): boolean => held !== undefined && coreHoldsTask(held.lists, held.next);
 
-/** What one call's `places` did: the map after it (absent: empty), its result lines and notes, and whether it changed. */
-export type PlacesOutcome = { places?: Record<string, string>; lines: string[]; notes: string[]; changed: boolean };
-
-const PLACE_WORDS: PlaceWords = {
+export const PLACE_WORDS: PlaceWords = {
   notPlaces: (sent) => `places must be an object of {key: place}; got ${kind(sent)}: nothing changed.`,
   emptyKey: () => 'places holds an empty key: skipped.',
   notHeld: placeNotHeldNote,
   notPlace: (key, sent) => `places["${key}"] ${typeof sent !== 'string' ? `must be a text or null; got ${kind(sent)}` : 'is blank'}: skipped.`,
 };
-
-/** One call's `places` on the held map (core `placesApply`), with its result line. */
-export function placesApply(held: Record<string, string> | undefined, sent: unknown): PlacesOutcome {
-  const { places, changes, notes } = corePlacesApply(held ?? {}, sent, PLACE_WORDS);
-  const removed = changes.filter((c) => c.op === 'remove').length, set = changes.length - removed;
-  return { ...(Object.keys(places).length > 0 ? { places } : {}), lines: changes.length === 0 ? [] : [placedLine(set, removed)], notes, changed: changes.length > 0 };
-}
 
 /** The size of what a party holds (core `frontierSize`). */
 export const frontierSize = (held: Held): FrontierSize => coreFrontierSize(held.lists, held.places ?? {}, held.next);

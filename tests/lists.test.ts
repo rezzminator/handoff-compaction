@@ -138,11 +138,10 @@ describe('listApply: an item\'s waits, a goals change', () => {
     expect([out.list.items, out.notes]).toEqual([items, notes]);
   });
 
-  it('reads a goals change: adds, an edit, each close with its result, a remove refused with a note', () => {
+  it('reads a goals change: adds, an edit, a close that names no goal and a remove refused with a note', () => {
     const out = listApply('goals', list('ship'), { add: ['fix', 'docs'], remove: [1], close: [{ id: 1, result: ' merged ' }, { id: 'x' }, 'two'], edit: [{ id: 1, text: 'ship it' }] });
-    expect([shown(out.list), out.closes, out.notes]).toEqual([
+    expect([shown(out.list), out.notes]).toEqual([
       ['[1] ship it', '[2] fix', '[3] docs'],
-      [{ id: 1, result: 'merged', at: 'goals.close[0]' }],
       ['goals.remove[0]: a goal leaves only by close, with its result: nothing removed.', 'goals.close[1] must be {id, result}; got id string: skipped.', 'goals.close[2] must be {id, result}; got string: skipped.'],
     ]);
   });

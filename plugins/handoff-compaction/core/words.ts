@@ -24,6 +24,8 @@ export const notLiveNote = (at: string, id: number): string => `${at}: [${id}] i
 export const alsoRemovedNote = (at: string, id: number): string => `${at}: [${id}] is also removed: removed.`;
 export const sameNote = (at: string, id: number): string => `${at}: [${id}] already reads so: unchanged.`;
 export const addedLastNote = (at: string, id: number): string => `${at}.before: [${id}] is not a live step: added last.`;
+/** On a rewrite that would only have lost what is held. */
+export const REWRITE_EMPTY_NOTE = 'rewrite held no item: your frontier stays, changed only as the lines here say.';
 export const placeNotHeldNote = (key: string): string => `places["${key}"] is not held: nothing removed.`;
 
 /** The orders' wake heading. */

@@ -448,7 +448,7 @@ stays.
   not JSON) stays in the text it arrived in, under
   `[{name}, as it arrived inside {field}]`.
 - `places` (optional): `{key: place}`, where things are, kept per party across
-  every compaction like the lists (`placesApply`, `lists.ts`). A key, trimmed,
+  every compaction like the lists (`placesApply`, `core/frontier.ts`). A key, trimmed,
   sent with a text takes that place; sent with `null` it leaves. An empty key,
   a blank text, a value that is neither text nor `null` and the removal of a
   key not held are each one note. The result says `Places: 2 set, 1 removed`;
@@ -459,12 +459,18 @@ stays.
   call compacts at any context size.
 - `rewrite` (optional, boolean): taken at any frontier size, when a notice says
   it is over-sized (`HANDOFF_COMPACTION_FRONTIER_MAX_TOKENS`) or the user asks
-  for it, and the call compacts at any context size. A rewrite replaces the whole frontier:
+  for it, and the call compacts at any context size (`frontierApply`, `core/frontier.ts`,
+  the same in both engines). A rewrite replaces the whole frontier:
   each list by its `add` items (or an array sent straight to it), a list left
-  out emptied, `next` as sent, `places` replaced when sent with a place in it or
-  empty and kept when not; a map of `null`s alone removes those keys, and a
-  cut-off call's map is applied as changes. An `edit`, `remove` or `close` has nothing to act on
-  and is named in the result; a list sent without `add` is kept. The frontier
+  out emptied, `next` as sent (left out: cleared), `places` replaced when sent
+  with a place in it or empty and kept when not; a map of `null`s alone removes
+  those keys. A list sent as `edit`s or `remove`s alone keeps its items and takes
+  those changes, one sent as nothing that can be read is kept, and a `close`
+  closes the goal and keeps its result, listed again or not. A cut-off call
+  empties nothing it did not reach: lists left out, places and `next` stay. A
+  rewrite with no item to add is no rewrite: it is applied as any other call,
+  compacts only where one would, and is answered by the note `rewrite held no
+  item: your frontier stays, changed only as the lines here say.` The frontier
   replaced is saved whole first, and the result and next wake name its file. An
   item sent again with the text it had, or as the wake showed it, its title
   before it (compared without case and spacing), keeps its title.

@@ -1,8 +1,7 @@
 // The omp adapter's call: the frontier as omp stores it, one call's change to it by core/frontier.ts's rules, and the
 // lines that say what it did. What is omp's own here: the frontier's stored shape, values sent as the text of their
-// JSON, `rewrite`, `next`, `load_files`, `keep_skills`, `model`, and the words for what could not be read.
-import { closeGoals, FRONTIER_CHARS_PER_TOKEN, FRONTIER_MOST_TOKENS, frontierSize, holdsTask as listsHoldTask, isObject, LISTS, listApply, placesApply, readChange, type Change as ListChange, type Item as ListItem, type ListName, type Lists, type PlaceChange, type PlaceWords, type Words } from "../core/frontier.ts";
-import { sameItem } from "../core/items.ts";
+// JSON, `next`, `load_files`, `keep_skills`, `model`, and the words for what could not be read.
+import { FRONTIER_CHARS_PER_TOKEN, FRONTIER_MOST_TOKENS, frontierApply, frontierSize, holdsTask as listsHoldTask, isObject, LISTS, type Change as ListChange, type Item as ListItem, type ListName, type Lists, type PlaceChange, type PlaceWords, type Words } from "../core/frontier.ts";
 import { parseLineRanges } from "../core/ranges.ts";
 import { leftShown } from "../core/words.ts";
 import { oneLine, shorten, TEXT } from "./text.ts";
@@ -150,8 +149,6 @@ export type Applied = {
 export function applyCall(before: Frontier, rawArgs: unknown): Applied {
 	const args = parsed(rawArgs);
 	const sent = isObject(args) ? args : {};
-	const frontier = structuredClone(before);
-	const changes: Change[] = [];
 	const unread: string[] = isObject(args) ? [] : [TEXT.unread("The call", "an object")];
 
 	const flag = (key: string) => {
@@ -160,63 +157,23 @@ export function applyCall(before: Frontier, rawArgs: unknown): Applied {
 		return v === true || v === "true";
 	};
 	const now = flag("now");
-	const read = LISTS.map((list) => [list, readChange(list, unquoted(sent[list]), WORDS)] as const);
-	const places = parsed(sent.places);
 	const nextSent = parsed(sent.next);
 	const next = typeof nextSent === "string" ? nextSent : isObject(nextSent) ? nextSent.text : nextSent;
 
-	const asked = flag("rewrite");
-	const rewrote = asked && read.some(([, { adds }]) => adds.length > 0);
-	if (asked && !rewrote) unread.push(TEXT.rewriteEmpty);
-	let lists = listsOf(frontier);
-	if (rewrote) {
-		// A list whose change held something else than adds is no whole list: it stays, and the change applies to it.
-		for (const [list, { adds, removes, edits, notes }] of read)
-			if (adds.length > 0 || removes.length + edits.length + notes.length === 0) {
-				for (const old of lists[list].items as Item[]) changes.push({ list, op: "remove", id: old.id, old });
-				lists[list] = { next_id: lists[list].next_id, items: [] };
-			}
-		if (places === undefined || places === null || isObject(places)) {
-			for (const [key, old] of Object.entries(frontier.places)) changes.push({ list: "places", op: "remove", key, old });
-			frontier.places = {};
-		}
-		if (next === undefined || next === null) {
-			if (frontier.next !== undefined) changes.push({ list: "next", op: "remove", old: frontier.next });
-			delete frontier.next;
-		}
-	}
-
-	const stamp = { round: frontier.rounds, words: WORDS };
-	for (const [list, change] of read) {
-		// An item a rewrite sends again keeps its name.
-		if (rewrote) for (const add of change.adds) add.title ??= before.lists[list].find((item) => sameItem(item, add.text))?.title;
-		const applied = listApply(list, lists[list], change, stamp);
-		lists[list] = applied.list;
-		for (const c of applied.changes) if (c.new) rounded(c.new);
-		changes.push(...(applied.changes as ItemChange[]));
-		unread.push(...applied.notes, ...applied.skipped.map((id) => TEXT.already(list, id)));
-	}
-
-	// Last, so that a rewrite keeps the result of a goal it closes.
-	const closed = closeGoals(lists, read.flatMap(([, { closes }]) => closes), stamp, rewrote ? before.lists.goals : []);
-	lists = closed.lists;
-	unread.push(...closed.notes);
-	for (const c of closed.changes) {
-		// A rewrite had already taken it out: the close says why.
-		const out = changes.findIndex((x) => x.list === "goals" && x.op === "remove" && x.id === c.id);
-		if (out >= 0) changes.splice(out, 1);
-		if (c.new) rounded(c.new);
-		changes.push(c as ItemChange);
-	}
+	const applied = frontierApply(
+		{ lists: listsOf(before), places: before.places, next: before.next },
+		{ lists: Object.fromEntries(LISTS.map((list) => [list, unquoted(sent[list])])), places: parsed(sent.places), next },
+		{ round: before.rounds, words: WORDS, placeWords: PLACE_WORDS, rewrite: flag("rewrite") },
+	);
+	const { frontier: after, rewrote } = applied;
+	const frontier: Frontier = { ...before, ids: { ...before.ids }, lists: { ...before.lists }, places: after.places, next: after.next };
 	for (const list of LISTS) {
-		frontier.ids[list] = lists[list].next_id;
-		frontier.lists[list] = lists[list].items.map(rounded);
+		frontier.ids[list] = after.lists[list].next_id;
+		frontier.lists[list] = after.lists[list].items.map(rounded);
 	}
-
-	const placed = placesApply(frontier.places, places, PLACE_WORDS);
-	frontier.places = placed.places;
-	changes.push(...placed.changes);
-	unread.push(...placed.notes);
+	const changes: Change[] = applied.changes.map((c) => (c.list !== "places" && c.new ? { ...c, new: rounded(c.new) } : c) as Change);
+	if (before.next !== undefined && after.next === undefined) changes.push({ list: "next", op: "remove", old: before.next });
+	unread.push(...applied.notes, ...applied.skipped.map(({ list, id }) => TEXT.already(list, id)));
 
 	if (typeof next === "string" && next.trim()) {
 		if (next !== frontier.next) changes.push({ list: "next", op: frontier.next === undefined ? "add" : "edit", old: frontier.next, new: next });

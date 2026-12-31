@@ -1,31 +1,16 @@
-// The goals frontier: what a goal's close does to the lists (`closeGoals`), how a call's legacy `objective` is taken
-// (`objectiveChange`), and the frontier rendered for the wake and the card (`renderFrontier`). The goals list
+// The goals frontier: how a call's legacy `objective` is taken (`objectiveChange`), and the frontier rendered for the wake and the card (`renderFrontier`). The goals list
 // itself is a list like the others (lists.ts); every word a model reads here is goals-text.ts's or core/words.ts's.
-import { closeGoals as coreCloseGoals, kind, type Close, type Item, type ListName } from '../core/frontier';
+import { kind, type Item } from '../core/frontier';
 import { titled } from '../core/items';
 import { frontierBody, itemLine } from '../core/render';
-import { closedLine } from '../core/words';
 import { goalHeading, goalNotes, OBJECTIVE_TAKEN } from './goals-text';
-import { itemLines, leaving, WORDS, type Held, type Left } from './lists';
+import type { Held } from './lists';
 
-export type Closed = { held: Held; lines: string[]; notes: string[]; left: Partial<Record<ListName, Left[]>> };
-
-/** `closes` applied to what a party holds (core `closeGoals`), with a result line each; a goal closed leaves goals with its value. `round` and `addedAt` stamp the done item as listApply stamps an add. */
-export function closeGoals(held: Held, closes: readonly Close[], round = 0, addedAt?: string): Closed {
-  const { lists, changes, notes } = coreCloseGoals(held.lists, closes, { round, addedAt, words: WORDS });
-  return {
-    held: { ...held, lists },
-    lines: changes.map((c) => closedLine(c.id, c.old!.text, c.result!)),
-    notes,
-    left: changes.length === 0 ? {} : { goals: changes.map((c) => leaving(c.old!, 'closed')) },
-  };
-}
-
-/** A call's legacy `objective` as a goals change: with no open goal a new goal, with one an edit of it, with several a new goal; anything but a text is ignored. One note says which. */
-export function objectiveChange(held: Held, sent: unknown): { change?: Record<string, unknown>; note: string } {
+/** A call's legacy `objective` as a goals change: with no open goal a new goal, with one an edit of it, with several or in a rewrite a new goal; anything but a text is ignored. One note says which. */
+export function objectiveChange(held: Held, sent: unknown, rewrite = false): { change?: Record<string, unknown>; note: string } {
   if (typeof sent !== 'string' || sent.trim() === '') return { note: goalNotes.objective(`${typeof sent === 'string' ? 'blank' : `got ${kind(sent)}`}, ignored`) };
   const open = held.lists.goals.items;
-  if (open.length === 1) return { change: { edit: [{ id: open[0]!.id, text: sent }] }, note: goalNotes.objective(OBJECTIVE_TAKEN.edited(open[0]!.id)) };
+  if (open.length === 1 && !rewrite) return { change: { edit: [{ id: open[0]!.id, text: sent }] }, note: goalNotes.objective(OBJECTIVE_TAKEN.edited(open[0]!.id)) };
   return { change: { add: [sent] }, note: goalNotes.objective(OBJECTIVE_TAKEN.added) };
 }
 

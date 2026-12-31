@@ -5,10 +5,11 @@ import { joinRanges, parseLineRanges, sliceLines, type Range } from '../core/ran
 import { k, andList } from './nudge';
 import { goalNotes } from './goals-text';
 import type { WakeFile } from './wake';
-import { isObject, kind, LISTS, type Close, type ListName } from '../core/frontier';
+import { frontierApply, isObject, kind, LISTS, type ListName } from '../core/frontier';
+import { closedLine, placedLine } from '../core/words';
 import { LOAD_FILE_MAX_LINES } from '../core/limits';
-import { listApply, missingOf, placesApply, textApply, TEXTS, type Held, type Left, type ListCount, type TextName } from './lists';
-import { closeGoals, objectiveChange } from './goals';
+import { leaving, listOutcome, missingOf, PLACE_WORDS, textApply, TEXTS, WORDS, type Held, type Left, type ListCount, type TextName } from './lists';
+import { objectiveChange } from './goals';
 import { repairJson, unparsedCall } from './repair';
 import { callWaits } from './decide';
 import { keepNamesOf, type KeepName } from './carry';
@@ -27,7 +28,7 @@ export type ParsedCall = {
   /** Items the call sent outside its lists that join one: an unknown field's text joins findings, a `standing_orders` entry joins orders. */
   extra: Partial<Record<ListName, string[]>>;
   storage?: unknown;
-  /** The call's `places` as sent (lists.ts `placesApply`). */
+  /** The call's `places` as sent (core/frontier.ts `placesApply`). */
   places?: unknown;
   /** The call's `rewrite` as read (`flagOf`): the whole frontier sent anew (frontier-rewrite.ts); absent when the call sent none or no flag. */
   rewrite?: boolean;
@@ -264,45 +265,35 @@ export function parseCall(input: unknown, cwd?: string): ParsedCall {
   return call;
 }
 
-/** What one call did to the held frontier: the frontier after it, the result's lines and notes, each list and text changed with the values that left (for disk.ts), each list's counts, what it still lacks (lists.ts `missingOf`) and the storage change to apply (storage.ts `storageApply`): the call's own. */
-export type Applied = { held: Held; lines: string[]; notes: string[]; changed: { key: ListName | TextName | 'places'; left: Left[] | string[] }[]; counts: Partial<Record<ListName, ListCount>>; missing: string[]; storage?: unknown };
+/** What one call did to the held frontier: the frontier after it, the result's lines and notes, each list and text changed with the values that left (for disk.ts), each list's counts, what it still lacks (lists.ts `missingOf`), whether it replaced the whole frontier and the storage change to apply (storage.ts `storageApply`): the call's own. */
+export type Applied = { held: Held; lines: string[]; notes: string[]; changed: { key: ListName | TextName | 'places'; left: Left[] | string[] }[]; counts: Partial<Record<ListName, ListCount>>; missing: string[]; rewrote: boolean; storage?: unknown };
 
-/** Applies a call's lists, places and next to `held`, each list in LISTS order, an item joined from outside its list (`extra`) after the list's own change; each item added takes `now`, the adapter's clock, as its `added` (ISO 8601 UTC). Goals close last (goals.ts `closeGoals`). Storage is storage.ts's. */
+/** Applies a call's lists, places and next to `held` (core/frontier.ts `frontierApply`, a rewrite too), an item joined from outside its list (`extra`) after the list's own change; each item added takes `now`, the adapter's clock, as its `added` (ISO 8601 UTC). Storage is storage.ts's. */
 export function applyCall(held: Held, call: ParsedCall, now?: number): Applied {
-  const addedAt = now === undefined ? undefined : new Date(now).toISOString();
-  const out: Applied = { held: { ...held, lists: { ...held.lists } }, lines: [], notes: [...call.notes], changed: [], counts: {}, missing: [] };
-  const objective = call.objective === undefined ? undefined : objectiveChange(held, call.objective);
-  if (objective !== undefined) out.notes.push(objective.note);
-  const closes: Close[] = [];
-  const apply = (name: ListName, change: unknown): void => {
-    const r = listApply(name, out.held.lists[name], change, held.rounds, addedAt);
-    out.held.lists[name] = r.list;
-    out.lines.push(...r.lines), out.notes.push(...r.notes), closes.push(...r.closes);
-    const c = out.counts[name] ?? { added: 0, removed: 0, edited: 0, skipped: 0 };
-    out.counts[name] = { added: c.added + r.count.added, removed: c.removed + r.count.removed, edited: c.edited + r.count.edited, skipped: c.skipped + r.count.skipped };
-    if (r.count.added + r.count.removed + r.count.edited > 0) out.changed.push({ key: name, left: r.left });
-  };
+  const objective = call.objective === undefined ? undefined : objectiveChange(held, call.objective, call.rewrite);
+  const more = [...(objective?.change === undefined ? [] : [{ list: 'goals' as const, change: objective.change }]), ...LISTS.flatMap((list) => (call.extra[list] === undefined ? [] : [{ list, change: { add: call.extra[list] } }]))];
+  const { frontier, changes, skipped, notes, rewrote } = frontierApply(
+    { lists: held.lists, places: held.places ?? {}, next: held.next },
+    { lists: call.lists, more, places: call.places, next: call.texts.next },
+    { round: held.rounds, addedAt: now === undefined ? undefined : new Date(now).toISOString(), words: WORDS, placeWords: PLACE_WORDS, rewrite: call.rewrite, cut: call.endedBroken },
+  );
+  const next = textApply('next', frontier.next, call.texts.next), { places: _held, next: _old, ...rest } = held;
+  const out: Applied = { held: { ...rest, lists: frontier.lists, ...(Object.keys(frontier.places).length > 0 ? { places: frontier.places } : {}), ...(next.text === undefined ? {} : { next: next.text }) }, lines: [], notes: [...call.notes, ...(objective === undefined ? [] : [objective.note]), ...notes, ...next.notes], changed: [], counts: {}, missing: [], rewrote, storage: call.storage };
+  const lists = changes.filter((c) => c.list !== 'places'), closed = lists.filter((c) => c.op === 'close'), placed = changes.filter((c) => c.list === 'places');
   for (const name of LISTS) {
-    const changes = [call.lists[name], ...(name === 'goals' && objective?.change !== undefined ? [objective.change] : []), ...(call.extra[name] !== undefined ? [{ add: call.extra[name] }] : [])].filter((c) => c !== undefined);
-    for (const change of changes) apply(name, change);
+    const own = lists.filter((c) => c.list === name && c.op !== 'close'), again = skipped.filter((s) => s.list === name).map((s) => s.id);
+    if (own.length + again.length === 0 && call.lists[name] === undefined) continue;
+    const { lines, left, count } = listOutcome(name, own, again);
+    out.lines.push(...lines), (out.counts[name] = count);
+    if (own.length > 0) out.changed.push({ key: name, left });
   }
-  const closed = closeGoals(out.held, closes, held.rounds, addedAt);
-  out.held = closed.held, out.lines.push(...closed.lines), out.notes.push(...closed.notes);
-  for (const [key, left] of Object.entries(closed.left) as [ListName, Left[]][]) out.changed.push({ key, left });
-  if (closed.lines.length > 0) out.changed.push({ key: 'done', left: [] });
-  if (call.places !== undefined) {
-    const r = placesApply(held.places, call.places);
-    out.lines.push(...r.lines), out.notes.push(...r.notes);
-    if (r.places === undefined) delete out.held.places;
-    else out.held.places = r.places;
-    if (r.changed) out.changed.push({ key: 'places', left: [] });
+  if (closed.length > 0) (out.lines.push(...closed.map((c) => closedLine(c.id, c.old!.text, c.result!))), out.changed.push({ key: 'goals', left: closed.map((c) => leaving(c.old!, 'closed')) }, { key: 'done', left: [] }));
+  if (placed.length > 0) {
+    const removed = placed.filter((c) => c.op === 'remove').length;
+    out.lines.push(placedLine(placed.length - removed, removed)), out.changed.push({ key: 'places', left: [] });
   }
-  out.storage = call.storage;
-  const next = textApply('next', held.next, call.texts.next);
-  out.lines.push(...next.lines), out.notes.push(...next.notes);
-  if (next.text === undefined) delete out.held.next;
-  else out.held.next = next.text;
-  if (next.text !== undefined && next.text !== held.next) out.changed.push({ key: 'next', left: next.left === undefined ? [] : [next.left] });
+  out.lines.push(...next.lines);
+  if (next.text !== held.next) out.changed.push({ key: 'next', left: held.next === undefined ? [] : [held.next] });
   out.missing = missingOf(out.held);
   return out;
 }

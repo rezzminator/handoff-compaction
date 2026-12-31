@@ -1,8 +1,8 @@
 // The frontier's rules, the same in both engines: numbered lists a call changes by item number, goals a call closes,
 // places and next. A number is per list, starts at 1, never shifts and is never reused. What cannot be read is a note,
 // never a refusal; each adapter words its own notes (`Words`) and draws the changes. Nothing here knows an engine.
-import { sameItem, titleOf, unnumbered, untagged, WAITS_SHOWN } from './items.ts';
-import { closedItem, NO_RESULT } from './words.ts';
+import { plain, sameItem, titleOf, unnumbered, untagged, WAITS_SHOWN } from './items.ts';
+import { closedItem, NO_RESULT, REWRITE_EMPTY_NOTE } from './words.ts';
 
 /** The lists, in the order a call's changes are applied and its result lines read. */
 export const LISTS = ['orders', 'goals', 'decisions', 'done', 'remaining', 'blocked', 'findings'] as const;
@@ -183,8 +183,8 @@ export function readChange(list: ListName, change: unknown, words: Words): Read 
 
 /** One thing a call did to a list: `old` the item as it was, `new` as it is; a close's `new` is the done item it left, `result` what it was closed with. */
 export type Change = { list: ListName; op: 'add' | 'remove' | 'edit' | 'close'; id: number; old?: Item; new?: Item; result?: string };
-/** `round`: the compactions the frontier has passed. `addedAt`: the call's time. */
-export type Stamp = { round?: number; addedAt?: string; words: Words };
+/** `round`: the compactions the frontier has passed. `addedAt`: the call's time. `replaced`: the lists as they were, in a call that rewrites them. */
+export type Stamp = { round?: number; addedAt?: string; words: Words; replaced?: Lists };
 /** `skipped`: the held items an add sent again. */
 export type Applied = { list: List; changes: Change[]; skipped: number[]; notes: string[] };
 
@@ -192,9 +192,11 @@ export type Applied = { list: List; changes: Change[]; skipped: number[]; notes:
  * One call's change to one list: removes and edits aim at the numbers the model saw, then the adds take the next free
  * numbers. A number both removed and edited is removed; an add that is a live item again (`sameItem`) is skipped. In
  * `remaining` an add may name a live step to stand before; one that is not live puts it last. An item added or edited
- * takes `round`; an edit of the title alone leaves it, the title naming the item for the person. The list is not touched.
+ * takes `round`; an edit of the title alone leaves it, the title naming the item for the person. An item a rewrite took
+ * out and an add sends again (`sameItem`) keeps its title, and its text where it came back title and all. The list is
+ * not touched.
  */
-export function listApply(name: ListName, list: List, read: Read, { round = 0, addedAt, words }: Stamp): Applied {
+export function listApply(name: ListName, list: List, read: Read, { round = 0, addedAt, words, replaced }: Stamp): Applied {
   const stamp = (item: Item): Item => (round > 0 ? Object.assign(item, { round }) : item);
   const notes = [...read.notes], changes: Change[] = [], skipped: number[] = [];
   const held = new Set(list.items.map((item) => item.id)), removed = new Set<number>();
@@ -238,10 +240,11 @@ export function listApply(name: ListName, list: List, read: Read, { round = 0, a
       skipped.push(live.id);
       continue;
     }
-    const item = stamp({ id: next++, text: a.text });
+    const again = replaced?.[name].items.find((it) => sameItem(it, a.text)), title = a.title ?? again?.title;
+    const item = stamp({ id: next++, text: again === undefined || plain(a.text) === plain(again.text) ? a.text : again.text });
     if (addedAt !== undefined) item.added = addedAt;
     if (a.waits !== undefined) item.waits = a.waits;
-    if (a.title !== undefined) item.title = a.title;
+    if (title !== undefined) item.title = title;
     const index = a.before === undefined ? -1 : kept.findIndex((it) => it.id === a.before);
     if (a.before !== undefined && index < 0) say(notes, words.addedLast(a.at, a.before));
     kept.splice(index < 0 ? kept.length : index, 0, item);
@@ -252,14 +255,13 @@ export function listApply(name: ListName, list: List, read: Read, { round = 0, a
 
 /**
  * Closes each goal of `closes`: the goal leaves goals and one done item keeps its result, under the goal's title. A goal
- * that is not open, or closed twice, is one note. `gone`: goals this call already took out (a rewrite), which a close
- * still reaches, its `remove` change then leaving for the close.
+ * that is not open, or closed twice, is one note. A goal a rewrite took out is still reached.
  */
-export function closeGoals(lists: Lists, closes: readonly Close[], { round = 0, addedAt, words }: Stamp, gone: readonly Item[] = []): { lists: Lists; changes: Change[]; notes: string[] } {
+export function closeGoals(lists: Lists, closes: readonly Close[], { round = 0, addedAt, words, replaced }: Stamp): { lists: Lists; changes: Change[]; notes: string[] } {
   const out = { lists: { ...lists }, changes: [] as Change[], notes: [] as string[] };
   const closed = new Set<number>();
   for (const close of closes) {
-    const goal = closed.has(close.id) ? undefined : (out.lists.goals.items.find((g) => g.id === close.id) ?? gone.find((g) => g.id === close.id));
+    const goal = closed.has(close.id) ? undefined : (out.lists.goals.items.find((g) => g.id === close.id) ?? replaced?.goals.items.find((g) => g.id === close.id));
     if (goal === undefined) {
       say(out.notes, words.notOpen(close.at, close.id));
       continue;
@@ -303,6 +305,75 @@ export function placesApply(held: Record<string, string>, sent: unknown, words: 
     }
   }
   return { places: Object.fromEntries(map), changes, notes };
+}
+
+/** What the rules hold of a frontier. */
+export type Frontier = { lists: Lists; places: Record<string, string>; next?: string };
+/** What a call sends of it, as it came. `more`: changes the call holds outside their list's own field, applied after it. */
+export type Sent = { lists: Partial<Record<ListName, unknown>>; more?: readonly { list: ListName; change: unknown }[]; places?: unknown; next?: unknown };
+/** `rewrite`: the call asks to replace the whole frontier. `cut`: it ended cut off, so what it does not hold was never reached. */
+export type Rules = { round?: number; addedAt?: string; words: Words; placeWords: PlaceWords; rewrite?: boolean; cut?: boolean };
+/** `frontier.next` is still the held one, or gone where a rewrite left it out: the text a call sends is its adapter's to take. */
+export type CallApplied = { frontier: Frontier; changes: (Change | PlaceChange)[]; skipped: { list: ListName; id: number }[]; notes: string[]; rewrote: boolean };
+
+const absent = (v: unknown): boolean => v === undefined || v === null;
+/** Whether what was sent for a list holds nothing: left out, `[]`, or operations that are all empty. */
+const empty = (v: unknown): boolean => absent(v) || (Array.isArray(v) ? v.length === 0 : isObject(v) && Object.values(v).every(empty));
+
+/**
+ * One call's change to the frontier, which is left as it was: each list in LISTS order, then the goals closed, then the
+ * places. A rewrite first takes out what it replaces, each item a `remove`, numbers going on from where they were:
+ * - a list it sends adds for, or nothing for; one sent as other changes alone, or as nothing that could be read, keeps
+ *   its items and takes those changes;
+ * - `next`, when left out;
+ * - the places it does not name, when it sends a place or `{}`; a map left out, or of removals alone, changes no other.
+ * A rewrite that sends no item at all would only lose what is held: it is applied as any other call, and a note says so.
+ */
+export function frontierApply(held: Frontier, sent: Sent, { placeWords, rewrite = false, cut = false, ...given }: Rules): CallApplied {
+  // A rewrite's lists are whole by themselves: an array or a text is what it was asked for.
+  const words = rewrite ? { ...given.words, takenAsAdd: () => undefined } : given.words;
+  const own = LISTS.map((list) => ({ list, sent: sent.lists[list], read: readChange(list, sent.lists[list], words) }));
+  const rewrote = rewrite && own.some(({ read }) => read.adds.length > 0);
+  const stamp: Stamp = { ...given, words, ...(rewrote ? { replaced: held.lists } : {}) };
+  const out: CallApplied = { frontier: { ...held, lists: { ...held.lists } }, changes: [], skipped: [], notes: rewrite && !rewrote ? [REWRITE_EMPTY_NOTE] : [], rewrote };
+  const { frontier } = out;
+  if (rewrote) {
+    for (const { list, sent: change, read } of own) {
+      if (read.adds.length === 0 && (!empty(change) || (cut && absent(change)))) continue;
+      out.changes.push(...held.lists[list].items.map((old): Change => ({ list, op: 'remove', id: old.id, old })));
+      frontier.lists[list] = { next_id: held.lists[list].next_id, items: [] };
+    }
+    if (absent(sent.next) && !cut) delete frontier.next;
+    if (isObject(sent.places) && !cut) {
+      const named = Object.entries(sent.places);
+      if (named.length === 0 || named.some(([, place]) => !blank(place))) {
+        const keys = new Set(named.map(([key]) => key.trim()));
+        const left = Object.entries(held.places).filter(([key]) => !keys.has(key));
+        out.changes.push(...left.map(([key, old]): PlaceChange => ({ list: 'places', op: 'remove', key, old })));
+        frontier.places = Object.fromEntries(Object.entries(held.places).filter(([key]) => keys.has(key)));
+      }
+    }
+  }
+  const closes: Close[] = [];
+  for (const { list, sent: whole, read } of own)
+    for (const change of [...(absent(whole) ? [] : [read]), ...(sent.more ?? []).flatMap((m) => (m.list === list ? [readChange(list, m.change, words)] : []))]) {
+      const applied = listApply(list, frontier.lists[list], change, stamp);
+      frontier.lists[list] = applied.list;
+      out.changes.push(...applied.changes);
+      out.skipped.push(...applied.skipped.map((id) => ({ list, id })));
+      for (const note of applied.notes) say(out.notes, note);
+      closes.push(...change.closes);
+    }
+  const closed = closeGoals(frontier.lists, closes, stamp);
+  frontier.lists = closed.lists;
+  const ended = new Set(closed.changes.map((c) => c.id));
+  // The close says why a goal a rewrite took out is gone.
+  if (rewrote) out.changes = out.changes.filter((c) => !(c.list === 'goals' && c.op === 'remove' && ended.has(c.id)));
+  const placed = placesApply(frontier.places, sent.places, placeWords);
+  frontier.places = placed.places;
+  out.changes.push(...closed.changes, ...placed.changes);
+  for (const note of [...closed.notes, ...placed.notes]) say(out.notes, note);
+  return out;
 }
 
 /** The places as a wake shows them, one line each. */

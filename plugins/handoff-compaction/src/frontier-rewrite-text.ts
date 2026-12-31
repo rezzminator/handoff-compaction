@@ -1,5 +1,5 @@
 // Claude Code's own words of the over-sized frontier flow (frontier-rewrite.ts): what the wake's ATTENTION block says
-// of the files a party has, the saved-file lines and the notes a rewrite gives. The words omp says too are
+// of the files a party has and the saved-file lines. The words omp says too are
 // core/notice.ts's. Wording only, no logic.
 
 import type { ListName } from '../core/frontier';
@@ -30,12 +30,6 @@ export function rewriteLines(total: { before: RewriteSize; after: RewriteSize },
     ...(still === undefined ? [] : [`Still over-sized: ${still.tokens} tokens, over the ${still.limit} limit. It is stored as sent; your next compaction call is handoff_compaction with "rewrite": true again.`]),
   ];
 }
-
-/** The notes on a list a rewrite could not take as sent. */
-export const rewriteNotes = {
-  nothingToActOn: (at: string): string => `${at} has nothing to act on in a rewrite: ignored.`,
-  keptAsWas: (name: string): string => `${name} must be {add: [...]}: it is kept as it was.`,
-};
 
 /** The result's line when the replaced frontier could not be saved; each replaced item is still in the party's history files. */
 export const replacedUnsavedLine = (error: string, history: string): string => `Saving the frontier you replaced failed (${error}); each item it held is in ${history}.`;

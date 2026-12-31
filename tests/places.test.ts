@@ -1,4 +1,4 @@
-// The places a frontier keeps (lists.ts `placesApply`): where things are, by the key the model looked them up under.
+// The places a frontier keeps (core/frontier.ts `placesApply`, worded by lists.ts): where things are, by the key the model looked them up under.
 import { basename, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { fakeEngine, usage, type FileEntry } from './fakes/engine.ts';
@@ -6,9 +6,9 @@ import { PartyFiles, type Fs } from '../plugins/handoff-compaction/src/disk.ts';
 import { forkPrompt } from '../plugins/handoff-compaction/src/fork.ts';
 import { applyCall, parseCall } from '../plugins/handoff-compaction/src/frontier.ts';
 import { renderFrontier } from '../plugins/handoff-compaction/src/goals.ts';
-import { emptyHeld, frontierSize, placesApply, sizeLines, type Held } from '../plugins/handoff-compaction/src/lists.ts';
+import { emptyHeld, frontierSize, sizeLines, type Held } from '../plugins/handoff-compaction/src/lists.ts';
 
-describe('placesApply: one call on the held map', () => {
+describe('applyCall: one call on the held map', () => {
   const held = { parser: 'a.ts:1' };
   it.each<[string, unknown, Record<string, string> | undefined, string[], string[]]>([
     ['sets a new key, trimmed', { ' gate ': 'b.ts:2' }, { parser: 'a.ts:1', gate: 'b.ts:2' }, ['Places: 1 set'], []],
@@ -20,8 +20,8 @@ describe('placesApply: one call on the held map', () => {
     ['skips an empty key, a number and a blank', { ' ': 'x', gate: 7, lint: ' ' }, held, [], ['places holds an empty key: skipped.', 'places["gate"] must be a text or null; got number: skipped.', 'places["lint"] is blank: skipped.']],
     ['changes nothing for a value that is no object', ['x'], held, [], ['places must be an object of {key: place}; got array: nothing changed.']],
   ])('%s', (_name, sent, places, lines, notes) => {
-    const out = placesApply(held, sent);
-    expect([out.places, out.lines, out.notes, out.changed]).toEqual([places, lines, notes, lines.length > 0]);
+    const out = applyCall({ ...emptyHeld(), places: held }, parseCall({ places: sent }));
+    expect([out.held.places, out.lines, out.notes, out.changed.length > 0]).toEqual([places, lines, notes, lines.length > 0]);
   });
 
   it('reads a map sent as the text of its JSON, counts it in the size line, and keeps it on a call that sends none', () => {

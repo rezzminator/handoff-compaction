@@ -72,7 +72,6 @@ export const TEXT = {
 	manyModels: (asked: string, ids: readonly string[]) => `model "${asked}" may mean ${ids.slice(0, MODELS_SHOWN).join(", ")}${ids.length > MODELS_SHOWN ? ` and ${ids.length - MODELS_SHOWN} more` : ""}: no switch.`,
 	notSwitched: (id: string, cause: string) => `model: the switch to ${id} failed: ${cause}.`,
 	badLines: (at: string, lines: string) => `${at}.lines "${lines}" is not a range like "10-40" or "1-60,160-185": carried from line 1.`,
-	rewriteEmpty: "rewrite held no item: your frontier stays, changed only as the lines here say.",
 	rewritten: (before: [number, number], after: [number, number]) => rewriteRow(REWRITTEN, { items: before[0], tokens: num(before[1]) }, { items: after[0], tokens: num(after[1]) }),
 	saved: replacedSavedLine,
 	notSaved: (cause: string) => `The frontier you replaced could not be saved: ${cause}.`,

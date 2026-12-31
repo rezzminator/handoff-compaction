@@ -118,10 +118,9 @@ function seenPlaces({ frontier, changes }: Sight): SeenPlace[] {
 	const own = new Map(changes.flatMap((c) => (c.list === "places" ? [[c.key, c] as const] : [])));
 	const live = Object.entries(frontier.places).map(([key, place]): SeenPlace => {
 		const c = own.get(key);
-		// A rewrite takes every place out and puts it back.
-		return !c || c.op === "remove" || c.old === c.new ? { key, place } : { key, place, mark: markOf[c.op], old: c.old };
+		return !c ? { key, place } : { key, place, mark: markOf[c.op], old: c.old };
 	});
-	return [...live, ...[...own.values()].flatMap((c) => (c.op === "remove" && !Object.hasOwn(frontier.places, c.key) ? [{ key: c.key, place: c.old ?? "", mark: "−" as const }] : []))];
+	return [...live, ...[...own.values()].flatMap((c) => (c.op === "remove" ? [{ key: c.key, place: c.old ?? "", mark: "−" as const }] : []))];
 }
 
 /** The words an edit took out and those it put in, as ranges of the two texts. */

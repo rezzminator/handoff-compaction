@@ -1,97 +1,20 @@
 // The over-sized frontier: its size in tokens, whether it is over the limit (HANDOFF_COMPACTION_FRONTIER_MAX_TOKENS),
-// a `rewrite: true` call read as the change that replaces the whole frontier, the text the replaced frontier is saved
-// as, and the rewrite's receipt. The wording is frontier-rewrite-text.ts's; nothing here blocks, trims or splits.
+// the text the frontier a rewrite replaced is saved as, and the rewrite's receipt. The wording is frontier-rewrite-text.ts's; nothing here blocks, trims or splits.
 
-import { plain, sameItem, unnumbered } from '../core/items';
 import { freeName, writeWhole, type Fs } from './disk';
-import { applyCall, type Applied, type ParsedCall } from './frontier';
 import type { RewriteSize } from '../core/notice';
-import { REPLACED_EMPTY, rewriteLines, rewriteNotes } from './frontier-rewrite-text';
+import { REPLACED_EMPTY, rewriteLines } from './frontier-rewrite-text';
 import { tokensOf } from './kept';
-import { FRONTIER_CHARS_PER_TOKEN, isObject, LISTS, type ListName } from '../core/frontier';
-import { frontierSize, itemLines, num, placesApply, TEXTS, type Held, type Left } from './lists';
+import { FRONTIER_CHARS_PER_TOKEN, LISTS, type ListName } from '../core/frontier';
+import { frontierSize, itemLines, num, type Held } from './lists';
 import { renderFrontier } from './goals';
-import { goalNotes, OBJECTIVE_TAKEN, waitsShown } from './goals-text';
+import { waitsShown } from './goals-text';
 
 /** The frontier's size in tokens: every live item and next (lists.ts `frontierSize`). */
 export const frontierTokens = (held: Held): number => tokensOf(frontierSize(held).chars, FRONTIER_CHARS_PER_TOKEN);
 
 /** Over the limit: more tokens than `limit`; a limit of 0 turns the flow off. */
 export const oversized = (held: Held | undefined, limit: number): boolean => limit > 0 && held !== undefined && frontierTokens(held) > limit;
-
-/** An item as a rewrite sends it: a text, or the object with its text, title and waits. */
-type Sent = string | { text: string; waits?: unknown; title?: unknown };
-
-/** `sent` as the list's titled item it sends again (`sameItem`): with that item's title when it names none itself, and its text where it was sent as the wake showed it, title and all. */
-function heldAgain(sent: Sent, held: Held['lists'][ListName]): Sent {
-  const own = typeof sent === 'string' ? { text: sent } : sent, item = held.items.find((it) => it.title !== undefined && sameItem(it, own.text));
-  if (item === undefined) return sent;
-  return { ...own, text: plain(own.text) === plain(item.text) ? own.text : item.text, title: own.title === undefined ? item.title : own.title };
-}
-
-/** A list as a rewrite sent it, as its texts: an array's texts (an entry's `text` too, kept with its title, and with its waits but in goals and orders), an object's `add`, a single text as one item; each entry skipped is noted, and so is every other operation of an object, which has nothing to act on. An object without `add`, or any other shape, is undefined: kept as it was, never emptied. */
-function rewriteTexts(name: ListName, sent: unknown, notes: string[]): Sent[] | undefined {
-  if (sent === undefined) return [];
-  if (typeof sent === 'string') return sent.trim() === '' ? [] : [sent];
-  let entries: unknown[] | undefined = Array.isArray(sent) ? sent : undefined;
-  if (isObject(sent)) {
-    const { add, ...others } = sent;
-    for (const key of Object.keys(others)) notes.push(rewriteNotes.nothingToActOn(`${name}.${key}`));
-    entries = Array.isArray(add) ? add : typeof add === 'string' ? [add] : undefined;
-  }
-  if (entries === undefined) return (notes.push(rewriteNotes.keptAsWas(name)), undefined);
-  const texts = entries.map((entry): Sent | undefined => (typeof entry === 'string' ? unnumbered(entry) : isObject(entry) && typeof entry.text === 'string' ? (name === 'goals' || name === 'orders' ? { text: unnumbered(entry.text), ...(entry.title === undefined ? {} : { title: entry.title }) } : { ...entry, text: unnumbered(entry.text) }) : undefined));
-  const skipped = texts.filter((t) => t === undefined).length;
-  if (skipped > 0) notes.push(`${name}: ${skipped} ${skipped === 1 ? 'entry that is' : 'entries that are'} no text skipped.`);
-  return texts.filter((t): t is Sent => t !== undefined && (typeof t === 'string' ? t : t.text).trim() !== '');
-}
-
-/**
- * A `rewrite: true` call applied to `held`: each list replaced whole by the texts sent (every live item removed, each text
- * added, so numbers go on from where they were and the history files keep every removed item), next replaced or, left
- * out, gone. `places`, when sent
- * with a place in it or empty, replaces the whole map, else it stays; a map of nulls alone removes those keys, and a
- * cut-off call's map is applied as changes. An older `objective` joins
- * the goals as one more. A call that ended cut off or arrived unreadable (`endedBroken`) never reached what it left
- * out: those lists and texts are kept as they were. The rest of the call (storage, load_files, keep_skills, model, reply)
- * is read as any call's.
- */
-export function rewriteApply(held: Held, call: ParsedCall, now?: number): Applied {
-  const notes: string[] = [], lists: ParsedCall['lists'] = {};
-  const objective = typeof call.objective === 'string' && call.objective.trim() !== '' ? [call.objective] : [];
-  if (call.objective !== undefined) notes.push(goalNotes.objective(objective.length > 0 ? OBJECTIVE_TAKEN.added : 'ignored'));
-  let goalsKept = false; // goals a cut-off call never reached, or sent in a shape that keeps them: the objective joins them
-  for (const name of LISTS) {
-    if (call.endedBroken === true && call.lists[name] === undefined) {
-      if (name === 'goals' && objective.length > 0) (lists.goals = { add: objective }), (goalsKept = true);
-      continue;
-    }
-    const live = held.lists[name].items.map((item) => item.id), sent = rewriteTexts(name, call.lists[name], notes)?.map((item) => heldAgain(item, held.lists[name]));
-    if (name === 'goals' && sent === undefined && objective.length > 0) (lists.goals = { add: objective }), (goalsKept = true);
-    const texts = name === 'goals' && sent !== undefined ? [...sent, ...objective] : sent;
-    if (texts !== undefined && live.length + texts.length > 0) lists[name] = name === 'goals' ? { add: texts } : { remove: live, add: texts }; // a goal leaves no list by remove: goals is emptied below
-  }
-  const base: Held = { ...held, lists: { ...held.lists } }, cleared = lists.goals === undefined || goalsKept ? [] : held.lists.goals.items;
-  if (lists.goals !== undefined && !goalsKept) base.lists.goals = { ...held.lists.goals, items: [] };
-  for (const name of TEXTS) if (!(call.endedBroken === true && call.texts[name] === undefined)) delete base[name];
-  const { objective: _taken, ...rest } = call; // the objective joined the goals above
-  if (isObject(rest.places) && call.endedBroken !== true) {
-    const entries = Object.entries(rest.places), sent = Object.fromEntries(entries.filter(([, v]) => v !== null));
-    // a map of removals alone is no whole map: it is applied to the held one, as in any call
-    if (entries.length === 0 || Object.keys(sent).length > 0) {
-      if (entries.length === 0 || placesApply(undefined, sent).places !== undefined) delete base.places;
-      rest.places = sent; // the whole map is sent: a null has nothing to remove
-    }
-  }
-  const applied = applyCall(base, { ...rest, lists, notes: [...call.notes, ...notes] }, now);
-  if (held.places !== undefined && applied.held.places === undefined) applied.changed.push({ key: 'places', left: [] });
-  for (const name of TEXTS) {
-    const old = held[name];
-    if (old !== undefined && old !== applied.held[name]) applied.changed = [...applied.changed.filter((c) => c.key !== name), { key: name, left: [old] }];
-  }
-  if (cleared.length > 0) applied.changed = [...applied.changed.filter((c) => c.key !== 'goals'), { key: 'goals', left: [...(applied.changed.find((c) => c.key === 'goals')?.left as Left[] | undefined ?? []), ...cleared.map((g): Left => ({ id: g.id, text: g.text, left: 'removed', ...(g.added !== undefined ? { added: g.added } : {}) }))] }];
-  return applied;
-}
 
 /** The replaced frontier as its saved file holds it: orders, then every section as the wake shows it, each list numbered as it was, no rounds tag. */
 export function replacedText(held: Held): string {
