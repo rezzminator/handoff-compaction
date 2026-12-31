@@ -1,5 +1,5 @@
 // The shapes omp hands this adapter, and what it reads out of them.
-import type { LoadFile } from "./apply.ts";
+import type { LoadFile } from "./apply";
 
 export type Model = { provider: string; id: string; name?: string; contextWindow: number; identity?: { class: string; revision?: string } };
 export type Block = { type: string; text?: string; id?: string; name?: string; arguments?: unknown };

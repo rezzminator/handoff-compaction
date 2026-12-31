@@ -1,9 +1,9 @@
 // The frontier as a wake writes it, the same in both engines: the sections in their order under their headings, one line
 // an item. The orders stand apart, under ORDERS_HEADING, and each adapter places them; a step's waits is each
 // adapter's to word.
-import { titled, unchangedTag } from './items.ts';
-import { placeLines, type Item, type ListName, type Lists } from './frontier.ts';
-import { GOALS_HEADING } from './words.ts';
+import { titled, unchangedTag } from './items';
+import { placeLines, type Item, type ListName, type Lists } from './frontier';
+import { GOALS_HEADING } from './words';
 
 /** One item's line: its number, its title and text (`titled`), what `waits` says of it, and the compactions it has passed unchanged of the frontier's `rounds`. */
 export const itemLine = (item: Item, rounds: number, waits?: (item: Item) => string): string =>

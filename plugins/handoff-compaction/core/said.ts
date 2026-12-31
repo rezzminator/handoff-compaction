@@ -1,5 +1,5 @@
 // Which of the user's messages a wake carries, the same in both engines: whole ones only, the newest first to fit.
-import { PROMPT_WORDS_KEPT } from './limits.ts';
+import { PROMPT_WORDS_KEPT } from './limits';
 
 /** A message; one with an `answer` answers a question the model asked. */
 type Said = { text: string; answer?: string | true | undefined };

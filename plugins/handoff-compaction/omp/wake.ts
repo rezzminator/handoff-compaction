@@ -1,10 +1,10 @@
 // The frontier as omp's wake writes it: core/render.ts's sections and item lines, the orders first, omp's facts between.
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { LISTS } from "../core/frontier.ts";
-import { frontierBody, itemLine, wholeFrontier } from "../core/render.ts";
-import { listsOf, oversized, type Frontier } from "./apply.ts";
-import { block, codeOf, TEXT } from "./text.ts";
+import { LISTS } from "../core/frontier";
+import { frontierBody, itemLine, wholeFrontier } from "../core/render";
+import { listsOf, oversized, type Frontier } from "./apply";
+import { block, codeOf, TEXT } from "./text";
 
 const waitsOn = (item: { waits?: string }) => (item.waits ? TEXT.waits(item.waits) : "");
 

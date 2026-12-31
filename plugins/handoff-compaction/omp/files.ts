@@ -3,12 +3,12 @@ import { createReadStream } from "node:fs";
 import { readdir, stat } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { LOAD_FILE_MAX_CHARS, LOAD_FILE_MAX_LINES } from "../core/limits.ts";
-import { joinRanges, parseLineRanges, sliceLines } from "../core/ranges.ts";
-import type { LoadFile } from "./apply.ts";
-import type { Ctx } from "./index.ts";
-import { codeOf, cutAt, FILE_READ, TEXT } from "./text.ts";
-import type { Carried } from "./types.ts";
+import { LOAD_FILE_MAX_CHARS, LOAD_FILE_MAX_LINES } from "../core/limits";
+import { joinRanges, parseLineRanges, sliceLines } from "../core/ranges";
+import type { LoadFile } from "./apply";
+import type { Ctx } from "./index";
+import { codeOf, cutAt, FILE_READ, TEXT } from "./text";
+import type { Carried } from "./types";
 
 /** The lines of a file a call asked for (core/ranges.ts `sliceLines`), in omp's words. `part`: `text` is only the file's start. */
 export function sliceFile(text: string, ranges?: string, part = false): { text: string } | { problem: string } {

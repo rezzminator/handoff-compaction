@@ -1,8 +1,8 @@
 // The frontier's rules, the same in both engines: numbered lists a call changes by item number, goals a call closes,
 // places and next. A number is per list, starts at 1, never shifts and is never reused. What cannot be read is a note,
 // never a refusal; each adapter words its own notes (`Words`) and draws the changes. Nothing here knows an engine.
-import { plain, sameItem, titleOf, unnumbered, untagged, WAITS_SHOWN } from './items.ts';
-import { closedItem, NO_RESULT, REWRITE_EMPTY_NOTE } from './words.ts';
+import { plain, sameItem, titleOf, unnumbered, untagged, WAITS_SHOWN } from './items';
+import { closedItem, NO_RESULT, REWRITE_EMPTY_NOTE } from './words';
 
 /** The lists, in the order a call's changes are applied and its result lines read. */
 export const LISTS = ['orders', 'goals', 'decisions', 'done', 'remaining', 'blocked', 'findings'] as const;

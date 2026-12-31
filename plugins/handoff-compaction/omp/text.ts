@@ -1,11 +1,11 @@
 // What the omp adapter puts before a model: `TEXT`, and the small formatting it and the modules share. The sentences
 // Claude Code's adapter says too are core/'s (words.ts, tool.ts, notice.ts); the rest is omp's own.
-import { FRONTIER_MOST_TOKENS } from "../core/frontier.ts";
-import { waitsOn } from "../core/items.ts";
-import { PROMPT_CHARS } from "../core/limits.ts";
-import { attentionLines, FIRST_ARGS, HELD_ARGS, noticeText, oversizedLine, promptLine, PROMPTS_CLOSING, promptsHeading, replacedSavedLine, REWRITE_ARGS, REWRITTEN, rewriteRow, sizeLine } from "../core/notice.ts";
-import { WHAT_TO_SEND, WHEN_TO_CALL } from "../core/tool.ts";
-import { addedLastNote, addedLine, alsoRemovedNote, CARRIED_HEADING, closedLine, editedLine, FILES_HEADING, nextKeptLine, NOT_CARRIED_HEADING, notLiveNote, ORDERS_HEADING, placedLine, placeNotHeldNote, removedLine, sameNote, SKILLS_HEADING, skippedLine, UNCHANGED_NOTE } from "../core/words.ts";
+import { FRONTIER_MOST_TOKENS } from "../core/frontier";
+import { waitsOn } from "../core/items";
+import { PROMPT_CHARS } from "../core/limits";
+import { attentionLines, FIRST_ARGS, HELD_ARGS, noticeText, oversizedLine, promptLine, PROMPTS_CLOSING, promptsHeading, replacedSavedLine, REWRITE_ARGS, REWRITTEN, rewriteRow, sizeLine } from "../core/notice";
+import { WHAT_TO_SEND, WHEN_TO_CALL } from "../core/tool";
+import { addedLastNote, addedLine, alsoRemovedNote, CARRIED_HEADING, closedLine, editedLine, FILES_HEADING, nextKeptLine, NOT_CARRIED_HEADING, notLiveNote, ORDERS_HEADING, placedLine, placeNotHeldNote, removedLine, sameNote, SKILLS_HEADING, skippedLine, UNCHANGED_NOTE } from "../core/words";
 
 export const NAME = "handoff_compaction";
 /** What is read of a carried file, in bytes. */

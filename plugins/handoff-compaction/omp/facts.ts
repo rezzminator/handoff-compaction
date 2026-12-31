@@ -1,12 +1,12 @@
 // What happened in the chat, read from omp's raw branch, and how the wake shows it: a shake empties the calls it cut
 // everywhere else, so nothing here is read from the context a model sees.
-import { isObject } from "../core/frontier.ts";
-import { COMMAND_MAX_CHARS, COMMANDS_KEPT, FILES_MAX, SKILL_MAX_CHARS } from "../core/limits.ts";
-import { keptSaid } from "../core/said.ts";
-import { holdsTask, skillName, type Frontier } from "./apply.ts";
-import { pathAt } from "./files.ts";
-import { block, cutAt, TEXT } from "./text.ts";
-import type { Block, Carried, Entry, Facts, Job, Phase, Details, Said, Skill, Typed } from "./types.ts";
+import { isObject } from "../core/frontier";
+import { COMMAND_MAX_CHARS, COMMANDS_KEPT, FILES_MAX, SKILL_MAX_CHARS } from "../core/limits";
+import { keptSaid } from "../core/said";
+import { holdsTask, skillName, type Frontier } from "./apply";
+import { pathAt } from "./files";
+import { block, cutAt, TEXT } from "./text";
+import type { Block, Carried, Entry, Facts, Job, Phase, Details, Said, Skill, Typed } from "./types";
 
 /** The type of the entry that keeps a slash command as the user typed it: `Typed`. */
 export const TYPED = "professor-handoff-typed";

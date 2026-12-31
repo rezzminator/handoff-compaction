@@ -9,34 +9,34 @@
 // The rules both engines share are core/; what is here and beside it is omp's own.
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { grown, lastNotice, reaches } from "../core/sizes.ts";
-import { FIELDS } from "../core/tool.ts";
-import { applyCall, emptyFrontier, isEmpty, KEEP, oversized, type Applied, type Change, type Frontier, type Stored } from "./apply.ts";
-import { COMMANDS_KEPT } from "../core/limits.ts";
-import { keptSaid } from "../core/said.ts";
-import { CLOCK, factsOf, factsText, sinceClear, textOf, TYPED } from "./facts.ts";
-import { localNames, localRoot, readCarried } from "./files.ts";
-import { modelId, modelsNamed } from "./models.ts";
-import { canvas, fullScreen, keepClicks, keepOrder, loadKit, openIn, ROW, Rows, turnIn, WRITING, type Done, type Kit, type Screen, type Theme, type Wake, type Node } from "./rows.ts";
-import { asSize, DEFAULTS, isSetting, readConfig, SIZE_FORMS, sizesFor, sizesText, type Sizes } from "./sizes.ts";
-import { k, messageOf, NAME, oneLine, shorten, TEXT } from "./text.ts";
-import type { Block, Entry, Job, Message, Model, Typed } from "./types.ts";
-import { saveReplaced, wakeText } from "./wake.ts";
+import { grown, lastNotice, reaches } from "../core/sizes";
+import { FIELDS } from "../core/tool";
+import { applyCall, emptyFrontier, isEmpty, KEEP, oversized, type Applied, type Change, type Frontier, type Stored } from "./apply";
+import { COMMANDS_KEPT } from "../core/limits";
+import { keptSaid } from "../core/said";
+import { CLOCK, factsOf, factsText, sinceClear, textOf, TYPED } from "./facts";
+import { localNames, localRoot, readCarried } from "./files";
+import { modelId, modelsNamed } from "./models";
+import { canvas, fullScreen, keepClicks, keepOrder, loadKit, openIn, ROW, Rows, turnIn, WRITING, type Done, type Kit, type Screen, type Theme, type Wake, type Node } from "./rows";
+import { asSize, DEFAULTS, isSetting, readConfig, SIZE_FORMS, sizesFor, sizesText, type Sizes } from "./sizes";
+import { k, messageOf, NAME, oneLine, shorten, TEXT } from "./text";
+import type { Block, Entry, Job, Message, Model, Typed } from "./types";
+import { saveReplaced, wakeText } from "./wake";
 
 // What professor-newchat.ts, the tests and the spike scripts import of this extension.
-export { applyCall, emptyFrontier, frontierTokens, holdsTask, KEEP, oversized } from "./apply.ts";
-export type { Applied, Change, Frontier, Item, LoadFile, Stored } from "./apply.ts";
-export { factsOf, factsText, TAKEN, textOf } from "./facts.ts";
-export { keptSaid } from "../core/said.ts";
-export { localNames, localRoot, readCarried, sliceFile } from "./files.ts";
-export { modelsNamed } from "./models.ts";
-export { canvas, loadKit, openIn, Rows, turnIn } from "./rows.ts";
-export type { Done, Kit, Sight, Theme, Wake } from "./rows.ts";
-export { asSize, DEFAULTS, sizesFor } from "./sizes.ts";
-export type { Config, Sizes } from "./sizes.ts";
-export { NAME, TEXT } from "./text.ts";
-export type { Block, Carried, Entry, Facts, Job, Message } from "./types.ts";
-export { frontierText, saveReplaced, wakeText } from "./wake.ts";
+export { applyCall, emptyFrontier, frontierTokens, holdsTask, KEEP, oversized } from "./apply";
+export type { Applied, Change, Frontier, Item, LoadFile, Stored } from "./apply";
+export { factsOf, factsText, TAKEN, textOf } from "./facts";
+export { keptSaid } from "../core/said";
+export { localNames, localRoot, readCarried, sliceFile } from "./files";
+export { modelsNamed } from "./models";
+export { canvas, loadKit, openIn, Rows, turnIn } from "./rows";
+export type { Done, Kit, Sight, Theme, Wake } from "./rows";
+export { asSize, DEFAULTS, sizesFor } from "./sizes";
+export type { Config, Sizes } from "./sizes";
+export { NAME, TEXT } from "./text";
+export type { Block, Carried, Entry, Facts, Job, Message } from "./types";
+export { frontierText, saveReplaced, wakeText } from "./wake";
 
 /** professor-effort.ts writes this entry after a level it set itself: the user's choice is still `auto`. */
 export const EFFORT = "professor-effort";

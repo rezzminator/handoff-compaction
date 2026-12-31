@@ -1,11 +1,11 @@
 // How a person sees a call and a compaction: the rows drawn in omp. No word of this file reaches a model.
-import { plain, TITLE_MAX_CHARS } from "../core/items.ts";
-import { CARD_WIDTH, labelOf, rowsOf } from "../core/rows.ts";
-import { frontierTokens, itemCount, KEEP, type Frontier, type Item, type List, type Stored } from "./apply.ts";
-import type { Ctx } from "./index.ts";
-import type { Sizes } from "./sizes.ts";
-import { k, messageOf, num, oneLine } from "./text.ts";
-import type { Phase } from "./types.ts";
+import { plain, TITLE_MAX_CHARS } from "../core/items";
+import { CARD_WIDTH, labelOf, rowsOf } from "../core/rows";
+import { frontierTokens, itemCount, KEEP, type Frontier, type Item, type List, type Stored } from "./apply";
+import type { Ctx } from "./index";
+import type { Sizes } from "./sizes";
+import { k, messageOf, num, oneLine } from "./text";
+import type { Phase } from "./types";
 
 /** The type of the row a compaction leaves in the chat: `Wake`. omp sends no model a row marked `excludeFromContext`. */
 export const ROW = "professor-handoff-wake";

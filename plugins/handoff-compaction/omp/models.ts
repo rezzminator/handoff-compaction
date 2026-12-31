@@ -1,5 +1,5 @@
 // Which models a name the user wrote may mean: the call's `model`, and the matching of omp's providers.
-import type { Model } from "./types.ts";
+import type { Model } from "./types";
 
 export const modelId = (m: Model) => `${m.provider}/${m.id}`;
 /** A model's name as it is compared: `Claude Opus 4.5` and `claude-opus-4-5` are one. */

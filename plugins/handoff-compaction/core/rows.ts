@@ -1,6 +1,6 @@
 // What both engines' rows share of an item's text as a person reads it: the label it opens with, taken as its title,
 // and where it breaks into rows. No word is changed, dropped or reordered; no word of it reaches a model.
-import { TITLE_MAX_CHARS } from './items.ts';
+import { TITLE_MAX_CHARS } from './items';
 
 /** The widest an item's card is drawn, in columns. */
 export const CARD_WIDTH = 100;

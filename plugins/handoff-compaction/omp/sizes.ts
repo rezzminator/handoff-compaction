@@ -1,10 +1,10 @@
 // The omp adapter's sizes: the user's config file, which models keep omp's own compaction, and what `/handoff-sizes`
 // shows. Every size follows from the settings by core/sizes.ts.
 import { readFileSync } from "node:fs";
-import { asSize, DEFAULTS, SIZE_FORMS, sizesFor as sizesOf, tokensIn, type Settings, type Sizes, type Written } from "../core/sizes.ts";
-import { isObject } from "../core/frontier.ts";
-import { codeOf, k, messageOf } from "./text.ts";
-import type { Model } from "./types.ts";
+import { asSize, DEFAULTS, SIZE_FORMS, sizesFor as sizesOf, tokensIn, type Settings, type Sizes, type Written } from "../core/sizes";
+import { isObject } from "../core/frontier";
+import { codeOf, k, messageOf } from "./text";
+import type { Model } from "./types";
 
 export { asSize, DEFAULTS, SIZE_FORMS };
 export type { Sizes };

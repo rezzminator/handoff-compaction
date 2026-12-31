@@ -1,10 +1,10 @@
 // The omp adapter's call: the frontier as omp stores it, one call's change to it by core/frontier.ts's rules, and the
 // lines that say what it did. What is omp's own here: the frontier's stored shape, values sent as the text of their
 // JSON, `next`, `load_files`, `keep_skills`, `model`, and the words for what could not be read.
-import { FRONTIER_MOST_TOKENS, frontierApply, frontierSize, frontierTokensOf, holdsTask as listsHoldTask, isObject, LISTS, type Change as ListChange, type Item as ListItem, type ListName, type Lists, type PlaceChange, type PlaceWords, type Words } from "../core/frontier.ts";
-import { parseLineRanges } from "../core/ranges.ts";
-import { leftShown } from "../core/words.ts";
-import { oneLine, shorten, TEXT } from "./text.ts";
+import { FRONTIER_MOST_TOKENS, frontierApply, frontierSize, frontierTokensOf, holdsTask as listsHoldTask, isObject, LISTS, type Change as ListChange, type Item as ListItem, type ListName, type Lists, type PlaceChange, type PlaceWords, type Words } from "../core/frontier";
+import { parseLineRanges } from "../core/ranges";
+import { leftShown } from "../core/words";
+import { oneLine, shorten, TEXT } from "./text";
 
 export type List = ListName;
 /** `round`: the compactions the frontier had passed when the item was added or last edited. `title` names the item in the call's row and in the wake. */
