@@ -46,6 +46,7 @@ Binds every change to the plugin.
 - `plugins/handoff-compaction/`: everything that installs, nothing else — the directory scans only this folder.
 - `plugins/handoff-compaction/hooks/handoff-compaction.ts`: the adapter, the only file that touches `$`.
 - `plugins/handoff-compaction/contract.d.ts`: the plugin's `$.state` per party, each key commented; `plugin.json` names it in `types`.
+- `plugins/handoff-compaction/core/`: the rules that hold in any engine (lists and goals, item titles, sizes, the wake's sections, line ranges, an item's row breaks), pure, with no Claude Code or omp API.
 - `plugins/handoff-compaction/src/`: every decision, pure and unit-tested, the per-session files, the plugin's one source of truth across a reload and a restart, reached only through the `Fs` the adapter hands in (`disk.ts`, `storage.ts`, `ledger-journal.ts`, `restart.ts`); `tests/` holds one vitest file per concern.
 - `types/claude-code.d.ts`: the plugin API (from `/plugin-types`), the truth for every hook's shape; grep it before using an event.
 - `plugins/handoff-compaction/.claude-plugin/`: the manifest; the plugin installs as `handoff-compaction@professor`.
