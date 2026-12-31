@@ -619,9 +619,9 @@ describe('audit r4: readings only, measured landed lines, the milestone nudge, l
     // The wake's folded row draws those sizes as its card, kept in the session's state, so the reloaded plugin draws it the same; Claude Code was asked once, at the measuring, to draw the rows again.
     const card = { before: 64_000, after: 41_000, window: 1_000_000, items: 3, goals: 1, chars: 50, facts: 0, storage: 0, skills: [] };
     expect([await draw(f), await draw(await begin({ state }))]).toEqual([wakeRow(props, card), wakeRow(props, card)]);
-    // A resume brings back only what was kept with the conversation: the cards alone (each party's facts and values are in its folder), never the kept copies, whose originals a resumed chat does not draw. A reloaded plugin that could not read the tables writes nothing over them, however much it installs.
+    // A resume brings back only what was kept with the conversation: the call rows and the cards (each party's facts and values are in its folder), never the kept copies, whose originals a resumed chat does not draw. A reloaded plugin that could not read the tables writes nothing over them, however much it installs.
     const kept = new Map([...state].filter(([, held]) => held.lasts === 'transcript')), cards = state.get(cardsKey);
-    expect([[...kept.keys()], await draw(await begin({ state: kept }, 'resume'))]).toEqual([[cardsKey], wakeRow(props, card)]);
+    expect([[...kept.keys()], await draw(await begin({ state: kept }, 'resume'))]).toEqual([[JSON.stringify({ plugin: 'handoff-compaction', key: 'calls' }), cardsKey], wakeRow(props, card)]);
     expect([(await installAgent(await begin({ state, stateGet: (ref) => (ref.key === 'cards' ? Promise.reject(new Error('state read failed')) : undefined) }))).messages.length > 0, state.get(cardsKey)]).toEqual([true, cards]);
     expect(f.invalidated).toEqual(['ui.render']);
   });

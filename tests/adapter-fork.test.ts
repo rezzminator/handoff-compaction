@@ -44,6 +44,20 @@ const compact = (f: Fake, messages: unknown[] = END, instructions?: string) => f
 const answer = (f: Fake) => f.dispatch('turn.complete', { reason: 'answer', answer: 'done', durationMs: 1, isAborted: false, turnId: 't1' }, async () => ({ text: 'done' }));
 const picked = (all: Record<string, unknown>[], event: string, keys: string[]) => all.filter((r) => r.event === event).map((r) => Object.fromEntries(keys.map((key) => [key, r[key]])));
 
+describe('a handoff_compaction call of main while its fork writes', () => {
+  it('wins over the fork\'s reply, written against the older frontier, so no item is stored twice', async () => {
+    const f: Fake = await begin({ fork: async () => { await call(f, FORKED); return ANSWER; } });
+    await step(f, 51_000);
+    await call(f);
+    const out = await compact(f);
+    expect(out.messages.at(-2).text as string).toContain(`=== frontier ===\n${FRONTIER}\n=== end of frontier ===`);
+    const all = await rows(f);
+    expect(picked(all, 'stored', ['writer'])).toEqual([{ writer: undefined }, { writer: undefined }]);
+    expect(picked(all, 'fork', ['outcome', 'overtaken'])).toEqual([{ outcome: 'applied', overtaken: true }]);
+    expect(await logged(f, 'info', 'fork')).toEqual(["/compact: main's own handoff_compaction call came while the fork wrote; its frontier installs and the fork's is dropped."]);
+  });
+});
+
 describe('a /compact typed in an idle main chat', () => {
   it('forks with the stored lists and the typed text, stores the reply as a call and installs it, the stored frontier kept', async () => {
     const f = await begin({ fork: () => ANSWER });

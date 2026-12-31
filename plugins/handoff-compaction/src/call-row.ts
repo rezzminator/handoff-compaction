@@ -216,19 +216,20 @@ function indexRow(item: Shown, key: string, numberWidth: number, titleWidth: num
   ] };
 }
 
-/** An opened item, a card bordered in its change's colour (dim for one the call left alone): its head a toggle that closes it, with its number, name and what the call did to it in a word; who a step waits on; its text set as rows (item-page.ts `pageOf`), a code span coloured; under an edited one its change (`changeLine`). A removed one is dim. */
+/** An opened item, a card bordered in its change's colour (dim for one the call left alone): its head a toggle that closes it, with its number, name and what the call did to it in a word; who a step waits on; its text set as rows (item-page.ts `pageOf`), a code span coloured; under an edited one its change (`changeLine`), then the text it had, whole and dim. A removed one is dim. */
 function card(item: Shown, key: string, list: ListName): RowNode {
   const { title, body } = namedItem(item), gone = item.mark === '-', did = item.mark === undefined ? undefined : item.mark === '+' ? 'added' : item.mark === '~' ? 'edited' : list === 'goals' ? 'closed' : 'removed';
   const change = item.mark === '~' && item.was !== undefined ? changeLine(item.was, item.text) : undefined;
-  const para = (p: Para): RowNode => {
-    const spans: RowNode = { type: 'Text', props: gone ? DIM : {}, children: p.spans.map((s) => (s.code === true && !gone ? text(s.text, { color: 'suggestion' }) : s.text)) };
+  const para = (p: Para, dim = gone): RowNode => {
+    const spans: RowNode = { type: 'Text', props: dim ? DIM : {}, children: p.spans.map((s) => (s.code === true && !dim ? text(s.text, { color: 'suggestion' }) : s.text)) };
     return p.bullet ? { type: 'Box', props: { flexDirection: 'row' }, children: [{ type: 'Box', props: { flexShrink: 0 }, children: [quiet('· ')] }, spans] } : spans;
   };
   return { type: 'Box', props: { flexDirection: 'row' }, children: [{ type: 'Box', props: { flexDirection: 'column', borderStyle: 'round', paddingX: 1, width: CARD_WIDTH, flexShrink: 1, ...(item.mark === undefined ? { borderDimColor: true } : { borderColor: MARK_COLOR[item.mark] }) }, children: [
     { type: 'Button', props: { key, plain: true }, children: [{ type: 'Text', props: ONE_ROW, children: joined([item.id === undefined ? undefined : quiet(String(item.id)), title === undefined ? undefined : text(title, gone ? DIM : { bold: true }), did === undefined ? undefined : text(did, { color: MARK_COLOR[item.mark!] }), item.id === undefined && title === undefined && did === undefined ? quiet('item') : undefined], '  ') }] },
     ...(item.waits === undefined ? [] : [text(`⧖ waits on ${item.waits}`, { color: 'warning' })]),
-    ...pageOf(body).map(para),
+    ...pageOf(body).map((p) => para(p)),
     ...(change === undefined ? [] : [change]),
+    ...(item.mark === '~' && item.was !== undefined ? [quiet('before'), ...pageOf(item.was).map((p) => para(p, true))] : []),
   ] }] };
 }
 

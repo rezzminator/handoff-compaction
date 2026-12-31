@@ -286,6 +286,16 @@ describe('callRow: what a handoff_compaction call draws in place of its argument
     ]);
   });
 
+  it('draws under an edited item\'s change the text it had, whole and dim, a row a clause', () => {
+    const was = `The first rule was long: ${'w'.repeat(150)}. Run \`npm test\` after it.`;
+    const card = under('findings', [foldKey(input, 'findings'), itemKey(input, 'findings', 7)], { items: { findings: [{ id: 7, text: 'Shorter now.', was }] } });
+    expect(card.slice(card.indexOf('   │ {dim:before}'), card.indexOf('   ╰'))).toEqual([
+      '   │ {dim:before}',
+      `   │ {dim:The first rule was long: ${'w'.repeat(150)}.}`,
+      '   │ {dim:Run npm test after it.}',
+    ]);
+  });
+
   it('draws an opened item as a card bordered in its change\'s colour: its number, name and what the call did, who it waits on, its text a row a clause with code coloured, an edited one\'s change; a removed one dim; the turn-over line opens every item but one clicked since', () => {
     const open = (list: 'decisions' | 'done' | 'remaining' | 'findings' | 'goals', ...ids: (number | 'all')[]): string[] => under(list, [foldKey(input, list), ...ids.map((id) => (id === 'all' ? allKey(input, list) : itemKey(input, list, id)))]);
     expect([open('decisions', 2), open('done', 1), open('remaining', 'all', 4), open('findings', 8), open('goals', 2)]).toEqual([
@@ -307,6 +317,8 @@ describe('callRow: what a handoff_compaction call draws in place of its argument
         '   │ <done:1>{1row:{dim:1}  {bold:Cache fix}  {warning:edited}}</>',
         '   │ Cause found and fixed in cache.go',
         '   │ {dim:Cause found}{success: and fixed in cache.go}',
+        '   │ {dim:before}',
+        '   │ {dim:Cause found}',
         '   ╰',
       ],
       [
@@ -362,6 +374,8 @@ describe('callRow: what a handoff_compaction call draws in place of its argument
         '   │ <findings:7>{1row:{dim:7}  {warning:edited}}</>',
         '   │ new',
         '   │ {error:old}{dim: → }{success:new}',
+        '   │ {dim:before}',
+        '   │ {dim:old}',
         '   ╰',
         '   <findings:8>{dim:▌}{dim: 8  }short</>',
         '   <findings:all>{dim,underline:open all 3}</>',
@@ -574,6 +588,22 @@ describe('the adapter draws a handoff_compaction call as what it did', () => {
   const draw = (component: string, props: Record<string, unknown>): Promise<unknown> => f!.dispatch('ui.render', { surface: 'terminal', component, requestId: 'tu-1', props }, async () => ENGINE);
   const shown = async (props: Record<string, unknown>): Promise<string[]> => paint((await draw('ToolUse', props)) as RowNode);
 
+  it('keeps each call row\'s items with the conversation: a resumed chat opens a list and reads what the call held', async () => {
+    const state = new Map<string, { value: unknown; version: number; lasts?: string }>(), input = { goals: { add: ['ship it'] }, done: { add: [{ title: 'Parser merge', text: 'parser merged; 41 tests pass' }] }, next: 'run the gate' };
+    f = fakeEngine({ state });
+    await f.dispatch('session.start', { reason: 'startup' }, async () => ({}));
+    const answered = await f.dispatch('tool.call', { tool: FORWARD, tool_use_id: 'tu-1', ...input }, async () => ({ result: 'not ours' })) as { result: string };
+    f.cleanup();
+    f = fakeEngine({ state: new Map([...state].filter(([, held]) => held.lasts === 'transcript')) });
+    await f.dispatch('session.start', { reason: 'resume' }, async () => ({}));
+    const props = { tool_use_id: 'tu-1', tool: FORWARD, input, output: answered.result, isRunning: false, isErrored: false, isInterrupted: false };
+    await draw('ToolUse', props);
+    f.presses.get(foldKey(input, 'done'))!();
+    expect((await shown(props)).filter((line) => line.startsWith('             '))).toEqual([
+      '              <done:1>{success:▌}{dim: 1  }{bold:Parser merge}</>{1row:  {dim:parser merged; 41 tests pass}}',
+    ]);
+  });
+
   it('draws the real result of a call with the skills its wake drops as of the call, then the tokens its request wrote once Claude Code measured them, opens a list and an item on a click and folds them on a second, draws a call this process never answered from its arguments, and leaves every other row to the engine', async () => {
     let window = 1_000_000;
     f = fakeEngine({ window: () => window });
@@ -639,6 +669,9 @@ describe('the adapter draws a handoff_compaction call as what it did', () => {
       '              │ parser merged',
       '              │ {dim:· }44 tests pass',
       '              │ {dim:parser merged; }{error:41}{dim: → }{success:44}{dim: tests pass}',
+      '              │ {dim:before}',
+      '              │ {dim:parser merged}',
+      '              │ {dim:· }{dim:41 tests pass}',
       '              ╰',
     ]);
     expect(await opensDone('tu-3', { done: { remove: [1] }, next: 'run the gate' })).toEqual([

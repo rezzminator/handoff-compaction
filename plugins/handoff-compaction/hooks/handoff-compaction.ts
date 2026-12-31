@@ -10,11 +10,11 @@ import { storageApply, storageHeld } from '../src/storage'; import { keptOrders 
 import { newLedger, markStart, addEntry, deliveryOf, enteredOf, holdSubmitted, runStartOf, dropRunStart, resolveSpawn, attributeSkill, shellsOf, factsFor, promptsAfter, isUserOrigin, keyOf, originKind, rowText, type PartyKey } from '../src/ledger'; import { changeTasks, saveSnapshot, markKept, anyMarked, keptRecord, noteEnds, noteOwnerEnd, noteTasks, restoreTasks, snapshotTaken, wakingText, type MarkSeam, type TaskStore } from '../src/tasks'; import { restartFacts, restartKeep, restartParty, restartSession, restartShells, restartReplyOf, restartTranscript } from '../src/restart';
 import { KeptCopies, splitAtCall } from '../src/kept';
 import { PLUGIN_VERSION, buildWake, forkWake, mechanicalWake, landedLine, recentFiles, type AgentRow, type Landing } from '../src/wake'; import { briefFiles, readBriefFiles } from '../src/brief-files'; import { copyRow, RAISE_TEXT, rowKey, WAKE_OPENING, wakeHead, wakeRow } from '../src/wake-row';
-import { callItems, callKey, callPlaces, callResultRow, callRow, callTitles, withToggles } from '../src/call-row';
+import { callItems, callKey, callPlaces, callResultRow, callRow, callTitles, withToggles } from '../src/call-row'; import { packCalls, unpackCalls } from '../src/call-tables';
 import { planFrom, planRead, PLAN_ROWS, type WakePlan } from '../src/plan';
 import { askAborted, forwardAborted, IGNORED_CALL, ignoredCall, callWaits, decide, replyStep, installWarnings, turnEndDoor, passedOverLine, readingTokens, knownTrigger } from '../src/decide';
 import { callCompacts, compactedSize, compactionPoint, compactsFrom, contextLimit, contextSizeLine, DEFAULT_TOOL, judgeSavedWake, k, noticeFor, nudgeLevel, resultPrompts, withPrompts } from '../src/nudge'; import { frontierTokens, oversized, replacedSave, rewriteApply, rewriteReceipt, rewriteWake } from '../src/frontier-rewrite'; import { oversizedLine, replacedSavedLine, replacedUnsavedLine } from '../src/frontier-rewrite-text';
-import { completeRequest, forkEndLine, forkIdle, forkPrompt, forkReply, forkRow, forkStartLine, forkTrailing, type ForkFailure, type ForkRowInput } from '../src/fork';
+import { completeRequest, forkEndLine, FORK_OVERTAKEN_LINE, forkIdle, forkPrompt, forkReply, forkRow, forkStartLine, forkTrailing, type ForkFailure, type ForkRowInput } from '../src/fork';
 import { heldShown, Parties, type Judging } from '../src/parties'; import { lacksTool, noteOffer, NOT_OFFERED } from '../src/tool-offer'; import { SUBAGENT_SUFFIX } from '../src/base-prompt';
 import { afterEstimate, askPointOf, charsPerToken, floorHeld, ignoredMarks, partyMarks, startWarnings, apiChars, atTurnStart, fixedTokens, type Marks } from '../src/window';
 import { unseenCompaction } from '../src/unseen';
@@ -595,7 +595,7 @@ async function nudged(st: State, $: EngineInterface, key: PartyKey, result: Tool
 /** Main's frontier written by a fork at a /compact the user typed in an idle main chat (fork.ts): the stored lists and the text typed after /compact asked of `$.model.fork`, its reply stored through the handoff_compaction door (`answerForward`), one `fork` row; a fork Claude Code refuses (`nothing-to-fork`, `no-fork`) is asked of the plugin's own `$.model.complete` instead, the transcript as text before the same prompt, its reply through the same door (`route: 'complete'`); a failure is said on screen and in errors.jsonl, `own.wake` telling that main holds a frontier its mechanical wake can carry. */
 async function forkFrontier(st: State, $: EngineInterface, e: SessionCompactInput, tokens: number | undefined, signal?: AbortSignal): Promise<{ outcome: 'applied'; trailing: number } | { outcome: ForkFailure; own?: { wake: boolean } }> {
   const party = st.parties.get('main'); await untilAborted(party.calling ?? Promise.resolve(), signal, "main's handoff_compaction call"); // a call another hook is applying: this ask's abort ends the wait
-  const held = party.held ?? emptyHeld(), trailing = forkTrailing(e.messages), effort = st.config.mainForkEffort;
+  const held = party.held ?? emptyHeld(), storedAsAsked = party.stored, trailing = forkTrailing(e.messages), effort = st.config.mainForkEffort;
   const prompt = forkPrompt({ held, storage: held.storage, tool: st.toolNames.handoff_compaction ?? DEFAULT_TOOL, ...(e.instructions !== undefined ? { instructions: e.instructions } : {}) });
   dbg(st, $, 'fork-prompt', { party: 'main', sizes: prompt.sizes, trailing });
   say(st, $, forkStartLine(tokens), 'info', { event: 'fork-start', where: 'forkFrontier', party: 'main', tokens: tokens ?? null });
@@ -616,6 +616,7 @@ async function forkFrontier(st: State, $: EngineInterface, e: SessionCompactInpu
   }
   if (!reply.isAnswered) return ended({ outcome: reply.reason, ...('usage' in reply ? { usage: reply.usage } : {}), ...('status' in reply ? { status: reply.status ?? null } : {}), ...('error' in reply && reply.error !== undefined ? { error: String(reply.error) } : {}) });
   const read = forkReply(reply.text), answer = { usage: reply.usage, replyChars: reply.text.length }; if (!read.ok) return ended({ outcome: 'no-json', ...answer, error: read.error });
+  await untilAborted(party.calling ?? Promise.resolve(), signal, "main's handoff_compaction call"); if (party.stored !== storedAsAsked) return (say(st, $, FORK_OVERTAKEN_LINE, 'info', { ...forkRow({ ...base, ...answer, outcome: 'applied', ms: (await $.clock.now()) - at, overtaken: true }), where: 'forkFrontier' }), { outcome: 'applied', trailing }); // main called while the reply was written: the call wins, as the reply would store its items again
   const before = party.stored, receipt = await answerForward(st, $, { input: read.args }, 'fork', undefined, { since, at }); if (party.stored === undefined || party.stored === before) return ended({ outcome: 'store-failed', ...answer, error: receipt.split('\n', 1)[0]! });
   const ms = (await $.clock.now()) - at; say(st, $, forkEndLine('applied', ms, false, own === undefined ? undefined : { refused: own, woke: false }), 'info', { ...forkRow({ ...base, ...answer, outcome: 'applied', ms, notes: read.notes }), where: 'forkFrontier' });
   return { outcome: 'applied', trailing };
@@ -870,7 +871,7 @@ async function keepRestart(st: State, $: EngineInterface): Promise<void> {
 function tablesOf(st: State, $: EngineInterface): Promise<boolean> {
   return st.tablesRead.get(() => (async () => {
     const calls = (await $.state.get({ plugin: 'handoff-compaction', key: 'calls' })).value, cards = (await $.state.get({ plugin: 'handoff-compaction', key: 'cards' })).value, copies = (await $.state.get({ plugin: 'handoff-compaction', key: 'copies' })).value;
-    for (const [at, measure] of Object.entries(calls ?? {})) if (!st.calls.has(at)) st.calls.set(at, measure);
+    for (const [at, measure] of unpackCalls(calls)) if (!st.calls.has(at)) st.calls.set(at, measure);
     for (const [at, card] of Object.entries(cards ?? {})) if (!st.cards.has(at)) st.cards.set(at, card);
     st.copies.restore(copies);
     dbg(st, $, 'tables-read', { calls: st.calls.size, cards: st.cards.size }); return true;
@@ -880,12 +881,11 @@ function tablesOf(st: State, $: EngineInterface): Promise<boolean> {
     return false;
   })).catch(() => false);
 }
-/** How many calls and cards the session's tables keep, the newest: a call row older than that draws as after a resume, a wake row its one line. */
-const TABLE_MAX = 200, ITEMS_MAX = 20; // ITEMS_MAX: how many of those calls keep their lists' items, the newest: an older call's opened list draws what its arguments name
-/** Writes the session's row tables to `$.state`, from a hook that is not drawing (a write while `ui.render` draws is refused); none after a failed read. The cards are kept with the conversation (`lasts`), so a resumed chat draws its wake's card: a resume draws from the last compaction boundary on, where no kept copy has its original above it, so the copies are not, and the call rows say their skills are not known. */
+const TABLE_MAX = 200; // how many calls and cards the session's tables keep, the newest: a call row older than that draws as after a resume, a wake row its one line
+/** Writes the session's row tables to `$.state`, from a hook that is not drawing (a write while `ui.render` draws is refused); none after a failed read. The call rows (call-tables.ts) and the cards are kept with the conversation (`lasts`), so a resumed chat draws them as before; a resume draws from the last compaction boundary on, where no kept copy has its original above it, so the copies are not. */
 async function keepTables(st: State, $: EngineInterface): Promise<void> {
   if (!(await tablesOf(st, $))) return;
-  await $.state.set({ plugin: 'handoff-compaction', key: 'calls' }, Object.fromEntries([...st.calls].slice(-TABLE_MAX).map(([at, measure], i, all) => { const { items, places, storage, ...rest } = measure; return [at, i < all.length - ITEMS_MAX ? rest : measure]; })));
+  await $.state.set({ plugin: 'handoff-compaction', key: 'calls' }, packCalls([...st.calls].slice(-TABLE_MAX)), { lasts: 'transcript' });
   await $.state.set({ plugin: 'handoff-compaction', key: 'copies' }, st.copies.snapshot());
   await $.state.set({ plugin: 'handoff-compaction', key: 'cards' }, Object.fromEntries([...st.cards].slice(-TABLE_MAX)), { lasts: 'transcript' });
 }

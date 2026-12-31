@@ -159,7 +159,7 @@ export type ForkRoute = 'fork' | 'complete';
 
 export type ForkRowInput = {
   route?: ForkRoute; refused?: ForkFailure; outcome: 'applied' | ForkFailure; ms: number; effort?: string; usage?: ForkUsage;
-  promptChars: number; replyChars?: number; trailing: number; notes?: readonly string[]; status?: number | null; error?: string;
+  promptChars: number; replyChars?: number; trailing: number; notes?: readonly string[]; status?: number | null; error?: string; /** A call of main's own was applied while the reply was written: the reply is dropped. */ overtaken?: true;
 };
 
 /** The `fork` decision row: how the fork at a typed /compact ended, its wall time, the effort sent and the reply's usage whole. */
@@ -170,12 +170,15 @@ export function forkRow(input: ForkRowInput): Record<string, unknown> {
     usage: u === undefined ? null : { input: u.input_tokens ?? null, cacheRead: u.cache_read_input_tokens ?? null, cacheWritten: u.cache_creation_input_tokens ?? null, output: u.output_tokens ?? null },
     promptChars: input.promptChars, replyChars: input.replyChars ?? null, trailing: input.trailing,
     ...(input.notes !== undefined && input.notes.length > 0 ? { notes: [...input.notes] } : {}),
-    ...(input.status !== undefined ? { status: input.status } : {}), ...(input.error !== undefined ? { error: input.error } : {}),
+    ...(input.status !== undefined ? { status: input.status } : {}), ...(input.error !== undefined ? { error: input.error } : {}), ...(input.overtaken === true ? { overtaken: true } : {}),
   };
 }
 
 /** The line said when a fork starts, or, with `refused`, when the plugin's own request starts after Claude Code refused the fork. */
 export const forkStartLine = (tokens: number | undefined, refused?: ForkFailure): string => `handoff-compaction: /compact${tokens === undefined ? '' : ` at ${num(tokens)} tokens`}: ${refused === undefined ? "a fork is writing main's frontier." : `Claude Code refused the fork (${refused}); the plugin's own request is writing main's frontier.`}`;
+
+/** The line said when main's own call was applied while the fork wrote: a reply written against the older frontier would store its items again. */
+export const FORK_OVERTAKEN_LINE = "handoff-compaction: /compact: main's own handoff_compaction call came while the fork wrote; its frontier installs and the fork's is dropped.";
 
 /**
  * The line said when a fork ends: the frontier written, or why not, that Claude Code's own compaction ran instead and,
