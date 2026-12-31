@@ -79,7 +79,9 @@ export function readPatch(patch: string, held: Frontier, rewrite = false): Patch
     open?.put(open.lines.join('\n').trim());
     open = undefined;
   };
-  const write = (first: string, put: (text: string) => void): void => void (open = { lines: [first], put });
+  const write = (first: string, put: (text: string) => void): void => {
+    open = { lines: [first], put };
+  };
   const of = (name: ListName): Entry[] => entries.get(name) ?? entries.set(name, []).get(name)!;
   const touch = (name: ListName, id: number): Touched | undefined => {
     const known = of(name).find((e): e is Touched => 'parts' in e && e.item.id === id);
@@ -114,7 +116,10 @@ export function readPatch(patch: string, held: Frontier, rewrite = false): Patch
   };
   const item = (name: ListName, line: RegExpExecArray): void => {
     const id = Number(line[1]), behind = line[3] !== undefined, text = line[4] ?? '', letter = line[2]?.toLowerCase();
-    if (name === 'goals' && CLOSED.test(text)) return write(text.replace(CLOSED, ''), (result) => void of(name).push({ close: { id, result } }));
+    if (name === 'goals' && CLOSED.test(text)) {
+      write(text.replace(CLOSED, ''), (result) => void of(name).push({ close: { id, result } }));
+      return;
+    }
     if (letter !== undefined) {
       // A line may hold several of an item's sentences, as the frontier shows them.
       const [first = '', ...more] = text.split(new RegExp(`\\s+(?=\\[${id}[a-z]\\]\\s)`, 'i'));
@@ -145,7 +150,8 @@ export function readPatch(patch: string, held: Frontier, rewrite = false): Patch
     // A held key may hold a colon itself.
     const key = Object.keys(held.places).filter((k) => text === k || text.startsWith(`${k}: `)).sort((a, b) => b.length - a.length)[0] ?? /^(.*?):\s/.exec(text)?.[1]?.trim();
     const value = key === undefined || text === key ? undefined : text.slice(text.indexOf(':', key.length) + 1).trim();
-    const places = (out.places ??= {});
+    out.places ??= {};
+    const places = out.places;
     // `- key: place` is a wake's own line of a place: with the place it already has, it takes it out.
     if (minus && (value === undefined || value === held.places[key ?? ''])) places[key ?? text] = null;
     else if (key !== undefined && value) places[key] = value;
@@ -157,7 +163,11 @@ export function readPatch(patch: string, held: Frontier, rewrite = false): Patch
       close();
       list = next !== null ? 'next' : ((head?.[1] ?? head?.[3] ?? '').toLowerCase() as typeof list);
       const words = next?.[1] ?? head?.[2]?.trim() ?? '';
-      if (list === 'next') write(words, (text) => void (text !== '' && (out.next = text)));
+      if (list === 'next') {
+        write(words, (text) => {
+          if (text !== '') out.next = text;
+        });
+      }
       else if (list !== undefined && list !== 'places' && words !== '') said.set(list, words);
       continue;
     }
