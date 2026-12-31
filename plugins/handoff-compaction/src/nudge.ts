@@ -1,11 +1,11 @@
-import { FIRST_FRONTIER_ARGS, FIRST_FRONTIER_BRIEF, PROMPTS_CLOSING, PROMPTS_RESULT_CLOSING, promptLine, promptsHeading, promptsOlder, promptsResultHeading } from './goals-text';
+import { FIRST_ARGS, HELD_ARGS, noticeText, promptLine, PROMPTS_CLOSING, promptsHeading, REWRITE_ARGS, sizeLine } from '../core/notice';
+import { FIRST_FRONTIER_BRIEF, PROMPTS_RESULT_CLOSING, promptsOlder, promptsResultHeading } from './goals-text';
 import type { Parties, PartyState } from './parties';
 import { DEFAULTS, grownBy, mostFor, tokensIn } from '../core/sizes';
 import { storageDir } from './storage';
 import { LISTS } from '../core/frontier';
 import { PROMPT_CHARS } from '../core/limits';
 import type { Held } from './lists';
-import { REWRITE_NOTICE_ARGS } from './frontier-rewrite-text';
 
 /** The tool's name as the installed copy registered it; a `-dev` copy's differs. */
 export const DEFAULT_TOOL = 'mcp__handoff-compaction__handoff_compaction';
@@ -63,27 +63,16 @@ export type NudgeInput = {
   ceiling?: number;
   /** The size the party's notices say its context stays under (`mostContext`); the shipped one when absent. */
   most?: number;
-  /** The party's frontier is over-sized (frontier-rewrite.ts `oversized`): the call is asked for whole (`REWRITE_NOTICE_ARGS`); false when absent. */
+  /** The party's frontier is over-sized (frontier-rewrite.ts `oversized`): the call is asked for whole (`REWRITE_ARGS`); false when absent. */
   rewrite?: boolean;
 };
 
 /** What a frontier call sends, the same words in every notice of a cycle: a party holding a frontier its changes, one holding none its first, a sub-agent's with its brief's rules; then the party's storage folder when it has one. What goes where is the base prompt's (base-prompt.ts). */
 const args = (party: 'main' | 'subagent', held: boolean, storage?: string, rewrite = false): string =>
-  `${rewrite ? REWRITE_NOTICE_ARGS : held ? 'with only what changed since your last frontier' : `${FIRST_FRONTIER_ARGS}${party === 'main' ? '' : FIRST_FRONTIER_BRIEF}`}${storage === undefined ? '' : `; your storage folder is ${storage}/`}`;
+  `${rewrite ? REWRITE_ARGS : held ? HELD_ARGS : `${FIRST_ARGS}${party === 'main' ? '' : FIRST_FRONTIER_BRIEF}`}${storage === undefined ? '' : `; your storage folder is ${storage}/`}`;
 
 /** The first two notices close on the only case a party may answer otherwise: its very next message ends the work. Later notices carry none. */
 const FINISH_RULE = { main: 'If your very next message is the final reply, pass it in the call as reply.', subagent: 'Only if your very next message is the final report, send that instead.' };
-
-/** A notice's words by its count, each firmer than the one before: the first lets the party pick the moment within the step in hand, and says how small a step is; each later one is the order itself. `most` is the size the notices say the context stays under. Every sentence was tried live: change none unmeasured. */
-function nudgeBody(notice: number, size: string, most: string, call: string): string {
-  const open = 'what is unfinished goes in remaining, and you go on from it right after';
-  switch (notice) {
-    case 1: return `context ${size}. A context here stays under ${most}. Compact at the end of the step in hand, which is the one edit or check you are in the middle of, never the whole piece of work: then, before you read or start anything else, call ${call}. The work need not be finished: ${open}.`;
-    case 2: return `context ${size}, of ${most} at most, and one notice unanswered. Your next call is ${call}. Finish nothing first: ${open}.`;
-    case 3: return `context ${size}, of ${most} at most, and 2 notices unanswered. Before any other call or text, call ${call}. That only a few calls are left, or that there is still room, is no reason to wait: ${open}.`;
-    default: return `context ${size}, of ${most} at most, and ${notice - 1} notices unanswered. Stop where you are, finished or not, and call ${call}, and nothing else: all other work waits for the wake.`;
-  }
-}
 
 /** The size a notice names when none is given: the shipped start's (core/sizes.ts `mostFor`), 250k. */
 const DEFAULT_MOST = mostFor(tokensIn(DEFAULTS.start, 0), Number.POSITIVE_INFINITY);
@@ -119,10 +108,10 @@ const missingTool = (tool: string): string => `Only if ${tool} is missing from y
  * ceiling; none names the window or shows a list: a party holding a frontier still has its wake's numbered lists in its context.
  */
 export function nudgeText({ tokens, tool = DEFAULT_TOOL, party = 'main', notice = 1, last = false, storage, held = false, ceiling, rewrite = false, most = DEFAULT_MOST }: NudgeInput): string {
-  const size = k(tokens), call = `${tool} ${args(party, held, storage, rewrite)}`, count = Math.max(1, Math.floor(notice));
+  const size = k(tokens), call = `${tool} ${args(party, held, storage, rewrite)}`;
   const said = last
     ? `context ${size}${ceiling === undefined ? '' : `, the plugin's limit ${k(ceiling)}`}. Last notice: call ${tool} now, before your next reply or tool call; a reply you have ready goes in it as reply. Without it the plugin compacts this context itself${ceiling === undefined ? '' : ` at ${k(ceiling)}`}, with no frontier from you: you wake on its recorded facts alone, and every finding, edit and open question you have not stored is gone. Send it ${args(party, held, storage, rewrite)}.`
-    : [nudgeBody(count, size, k(most), call), ...(count > 2 ? [] : [FINISH_RULE[party]])].join(' ');
+    : noticeText(Math.max(1, Math.floor(notice)), size, k(most), call, FINISH_RULE[party]);
   return `handoff-compaction: ${said} ${missingTool(tool)}`;
 }
 
@@ -226,7 +215,7 @@ export function contextSizeLine(parties: Parties, key: string, tokens: number | 
   const party = parties.get(key), percent = Math.floor((tokens / marks.maxContext) * 100);
   if (percent <= (party.percentShown ?? -1)) return undefined;
   party.percentShown = percent;
-  return `[Context-size: ${k(tokens)} of ${k(mostContext(party, marks, tokens))}]`;
+  return sizeLine(k(tokens), k(mostContext(party, marks, tokens)));
 }
 
 export type Notice = {

@@ -10,6 +10,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { grown, reaches } from "../core/sizes.ts";
+import { FIELDS } from "../core/tool.ts";
 import { applyCall, emptyFrontier, isEmpty, KEEP, oversized, type Applied, type Change, type Frontier, type Stored } from "./apply.ts";
 import { COMMANDS_KEPT } from "../core/limits.ts";
 import { CLOCK, factsOf, factsText, keptSaid, sinceClear, textOf, TYPED } from "./facts.ts";
@@ -62,24 +63,24 @@ const listSchema = (description: string, ops: "remove" | "close", waits = {}, be
 export const PARAMETERS = {
 	type: "object",
 	properties: {
-		goals: listSchema(TEXT.goals, "close"),
-		next: { type: "string", description: TEXT.next },
-		decisions: listSchema(TEXT.decisions, "remove"),
-		done: listSchema(TEXT.done, "remove"),
-		remaining: listSchema(TEXT.remaining, "remove", { waits: { type: "string" } }, { before: { type: "integer" } }),
-		blocked: listSchema(TEXT.blocked, "remove"),
-		findings: listSchema(TEXT.findings, "remove"),
-		orders: listSchema(TEXT.orders, "remove"),
-		places: { type: "object", description: TEXT.places, additionalProperties: { type: ["string", "null"] } },
+		goals: listSchema(FIELDS.goals, "close"),
+		next: { type: "string", description: FIELDS.next },
+		decisions: listSchema(FIELDS.decisions, "remove"),
+		done: listSchema(FIELDS.done, "remove"),
+		remaining: listSchema(FIELDS.remaining, "remove", { waits: { type: "string" } }, { before: { type: "integer" } }),
+		blocked: listSchema(FIELDS.blocked, "remove"),
+		findings: listSchema(FIELDS.findings, "remove"),
+		orders: listSchema(FIELDS.orders, "remove"),
+		places: { type: "object", description: FIELDS.places, additionalProperties: { type: ["string", "null"] } },
 		load_files: {
 			type: "array",
-			description: TEXT.load_files,
+			description: FIELDS.load_files,
 			items: { type: "object", properties: { path: { type: "string" }, lines: { type: "string" }, why: { type: "string" } }, required: ["path"] },
 		},
-		keep_skills: { type: "array", description: TEXT.keep_skills, items: { type: "string" } },
+		keep_skills: { type: "array", description: FIELDS.keep_skills, items: { type: "string" } },
 		model: { type: "string", description: TEXT.model },
-		now: { type: "boolean", description: TEXT.now },
-		rewrite: { type: "boolean", description: TEXT.rewrite },
+		now: { type: "boolean", description: FIELDS.now },
+		rewrite: { type: "boolean", description: FIELDS.rewrite },
 	},
 	required: ["keep_skills"],
 };

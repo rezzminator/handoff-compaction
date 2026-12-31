@@ -13,6 +13,7 @@ import { briefMessages, fitTail, keptTexts, messageTokens, splitAtCall, tokensOf
 import { ordersSection } from './orders';
 import type { Item } from '../core/frontier';
 import { COMMANDS_KEPT, FILES_MAX } from '../core/limits';
+import { CARRIED_HEADING, FILES_HEADING, NOT_CARRIED_HEADING, SKILLS_HEADING } from '../core/words';
 import { num, unchangedNote, type StorageEntry } from './lists';
 import { notificationText } from './notification';
 import { storageSection } from './storage';
@@ -296,7 +297,7 @@ function renderFacts<M extends WakeMessage>(input: Shared<M>, facts: WakeFacts, 
   const from = (s: WakeFacts['skills'][number]): string => `${s.source ?? 'unknown source'}${s.path === undefined ? '' : `, ${s.path}`}`;
   const skills = skillSplit(facts.skills, facts.unattributedSkills, input.pins ?? [], input.keep ?? []), listed = skills.listed;
   const carriedSkills = skills.carried.map((s) => `### ${s.skill} (${from(s)}, ${skills.kept.includes(s.skill) ? 'named in your keep_skills' : 'pinned'})\n${s.text}`);
-  if (carriedSkills.length > 0) sections.push(section(['## Skills in force, as loaded', ...carriedSkills].join('\n')));
+  if (carriedSkills.length > 0) sections.push(section([SKILLS_HEADING, ...carriedSkills].join('\n')));
   for (const s of listed) notCarried.push(`- ${s.skill} (${from(s)})${s.description === undefined ? '' : `: ${s.description}`}`);
   for (const s of skills.skipped) notCarried.push(`- ${s.skill}: over the ${num(SKILLS_MAX_CHARS)}-character room for skills; call Skill ${s.skill}${s.path === undefined ? '' : ` or Read ${s.path}`} if it applies to you.`);
   for (const s of skills.unattributed) notCarried.push(`- ${s.skill}: loaded in this session by an unidentified party; call Skill ${s.skill} if it applies to you.`);
@@ -305,7 +306,7 @@ function renderFacts<M extends WakeMessage>(input: Shared<M>, facts: WakeFacts, 
   const work = facts.work;
   if (work !== undefined && work.files.length > 0) {
     const more = work.files.length - FILES_MAX;
-    sections.push(section(['## Files touched, newest first (R read, E edited, W written)', ...work.files.slice(0, FILES_MAX).map((f) => `${f.tag} ${f.path}`), ...(more > 0 ? [`(${more} older not listed)`] : [])].join('\n')));
+    sections.push(section([FILES_HEADING, ...work.files.slice(0, FILES_MAX).map((f) => `${f.tag} ${f.path}`), ...(more > 0 ? [`(${more} older not listed)`] : [])].join('\n')));
   }
   if (work?.commands !== undefined && work.commands.length > 0) {
     const kept = trim >= 3 ? [] : work.commands.slice(0, COMMANDS_KEPT); // newest first; fitted from the newest, the older left out named
@@ -341,11 +342,11 @@ function renderFacts<M extends WakeMessage>(input: Shared<M>, facts: WakeFacts, 
       filesCarried.push(f.path);
       carried.push(`### ${f.path}${f.lines === undefined ? '' : ` lines ${f.lines}`}${f.why === undefined ? '' : ` — ${f.why}`}\n${f.content}`);
     }
-    if (carried.length > 0) sections.push(section(['## Files you asked to carry', ...carried].join('\n')));
+    if (carried.length > 0) sections.push(section([CARRIED_HEADING, ...carried].join('\n')));
   }
   const storage = input.storage === undefined ? undefined : storageSection(input.storage.dir, input.storage.entries);
   if (storage !== undefined) sections.push(section(storage));
-  if (dropped.length > 0) sections.push({ text: ['## Files not carried', ...dropped].join('\n'), content: false });
+  if (dropped.length > 0) sections.push({ text: [NOT_CARRIED_HEADING, ...dropped].join('\n'), content: false });
 
   if (recent.length > 0) {
     // each already cut to LOAD_FILE_MAX_LINES (frontier.ts `sliceFile`); one that could not be read is named in place

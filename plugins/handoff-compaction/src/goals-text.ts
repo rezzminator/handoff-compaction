@@ -1,6 +1,6 @@
-// The model-facing words of the goals frontier, its field descriptions excepted (frontier-schema.ts), (goals.ts, lists.ts): the result lines a call's goals give, the wake's headings, the waits
-// state, the orders heading and the notice's words on a first frontier. Wording only, no logic: a lab tunes the goals
-// frontier by swapping this one file whole (scripts/bench/wording.mjs).
+// Claude Code's own words of the goals frontier (goals.ts, lists.ts): the notes a call's goals give, the wake's goal
+// line, the waits state, what a notice adds for a sub-agent and the prompts block of a call's result. The words omp
+// says too are core/'s (words.ts, tool.ts, notice.ts). Wording only, no logic.
 
 import { waitsOn } from '../core/items';
 
@@ -30,10 +30,7 @@ export const goalNotes = {
 /** How an objective a call still sent was taken. */
 export const OBJECTIVE_TAKEN = { edited: (id: number): string => `taken as an edit of goal [${id}]`, added: 'taken as a new goal' } as const;
 
-/** The notice's words on a first frontier. */
-export const FIRST_FRONTIER_ARGS = 'with goals, next and what the rest of the work needs added to orders, decisions, done, remaining and findings';
-
-/** What a sub-agent's notice adds to them: its next wake carries the frontier in its brief's place. */
+/** What a sub-agent's notice adds to a first frontier's words: its next wake carries the frontier in its brief's place. */
 export const FIRST_FRONTIER_BRIEF = ', the rules of your brief that still bind in orders, in its words';
 
 /** A mechanical wake's words when no frontier was written. */
@@ -42,11 +39,7 @@ export const NO_FRONTIER_WRITTEN = 'No goal or next step was written.';
 /** The result's line over the size threshold with no list item but goals. */
 export const shorterLine = (chars: string, warnAt: string): string => `Frontier is ${chars} characters, over ${warnAt}: in your next handoff_compaction call send shorter goals and next.`;
 
-/** The notice's block of the user's prompts since the party's last frontier call: the heading with their count, one line a prompt, the line saying older ones are not shown, the closing line. */
-export const promptsHeading = (n: number): string => `The user's messages since your last frontier call (${n}):`;
-export const promptLine = (text: string): string => `- "${text}"`;
+/** A prompts block's line saying older ones are not shown, and the heading and closing of the one a call's result ends on. */
 export const promptsOlder = (n: number): string => `(${n} older not shown)`;
-export const PROMPTS_CLOSING = "Each one's outcome goes in this call.";
-
 export const promptsResultHeading = (n: number): string => `The user's messages since your previous frontier call (${n}):`;
 export const PROMPTS_RESULT_CLOSING = 'Is each one\'s outcome in the frontier you just sent? One that is missing goes in your next frontier call.';

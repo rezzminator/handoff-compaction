@@ -87,6 +87,16 @@ function foreignImports(list: readonly File[], within: readonly string[], node =
     .map((spec) => `${f.path} imports ${spec}`));
 }
 const CORE = `${PLUGIN}/core`, OMP = `${PLUGIN}/omp`;
+/** Gate 7: the pieces of string literals, between their substitutions and at least 25 characters long, that files of both lists hold. */
+function saidTwice(one: readonly File[], other: readonly File[]): string[] {
+  const said = (list: readonly File[]): Set<string> => new Set(enumerated(list).flatMap((f) =>
+    [...f.text.matchAll(/'((?:\\.|[^'\\\n])*)'|"((?:\\.|[^"\\\n])*)"|`((?:\\.|[^`\\])*)`/g)]
+      .flatMap((m) => (m[1] ?? m[2] ?? m[3]!).replace(/\\(['"`])/g, '$1').split(/\$\{(?:[^{}]|\{[^{}]*\})*\}/))
+      .map((piece) => piece.replace(/^[\s.,:]+|[\s.,:]+$/g, ''))
+      .filter((piece) => piece.length >= 25)));
+  const there = said(other);
+  return [...said(one)].filter((piece) => there.has(piece));
+}
 
 const pluginTs = files(PLUGIN, (p) => p.endsWith('.ts'));
 const sources = files(`${PLUGIN}/src`, (p) => p.endsWith('.ts'));
@@ -171,6 +181,14 @@ describe('layout gates (D22)', () => {
   });
   it('(6) core/ imports only itself: no engine, nothing of hooks/, src/ or omp/; omp/ imports core/, itself and Node', () => {
     expect([foreignImports(files(CORE), [CORE]), foreignImports(files(OMP), [CORE, OMP], true)]).toEqual([[], []]);
+  });
+
+  it('(7) names a sentence both adapters hold, however each quotes it', () => {
+    const cc = [{ path: 'a.ts', text: "const a = `${n}. The frontier's sentence, said twice: ${x}`;" }], omp = [{ path: 'b.ts', text: "const b = 'The frontier\\'s sentence, said twice';\nconst c = 'omp alone says this sentence';" }];
+    expect(saidTwice(cc, omp)).toEqual(["The frontier's sentence, said twice"]);
+  });
+  it('(7) a sentence both adapters say is held once, in core/', () => {
+    expect(saidTwice([...files(`${PLUGIN}/hooks`, (p) => p === ADAPTER), ...sources], files(OMP))).toEqual([]);
   });
 
   it('(5) names a file over its line limit', () => {

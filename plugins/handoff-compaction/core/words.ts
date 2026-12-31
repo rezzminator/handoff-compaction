@@ -29,5 +29,10 @@ export const placeNotHeldNote = (key: string): string => `places["${key}"] is no
 /** The orders' wake heading. */
 export const ORDERS_HEADING = '## Standing orders — each binds until the user lifts it or the goal it was given for is closed';
 export const GOALS_HEADING = '## Goals';
+/** The wake's sections of recorded facts and carried texts. */
+export const FILES_HEADING = '## Files touched, newest first (R read, E edited, W written)';
+export const CARRIED_HEADING = '## Files you asked to carry';
+export const NOT_CARRIED_HEADING = '## Files not carried';
+export const SKILLS_HEADING = '## Skills in force, as loaded';
 /** What a wake says once, after lists that show a tag. */
 export const UNCHANGED_NOTE = 'An item tagged [N rounds unchanged] has passed N compactions with no change: keep it only while it is still true and still needed, and a standing order while it binds.';
