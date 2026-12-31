@@ -2,7 +2,7 @@
 // and the label an untitled item opens with taken as its title. No word is changed, dropped or reordered: only the
 // separator a row break replaces (a semicolon, a space, a line break) and a code span's backticks leave. Pure.
 
-import { TITLE_MAX_CHARS } from './lists';
+import { TITLE_MAX_CHARS } from '../core/items';
 
 /** One row of an item's page: `bullet`, a clause that followed a semicolon; `code`, a span that stood in backticks. */
 export type Para = { bullet: boolean; spans: { text: string; code?: true }[] };

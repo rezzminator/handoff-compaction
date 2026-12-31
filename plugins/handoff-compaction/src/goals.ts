@@ -1,6 +1,7 @@
 // The goals frontier: what a goal's close does to the lists (`closeGoals`), how a call's legacy `objective` is taken
 // (`objectiveChange`), and the frontier rendered for the wake and the card (`renderFrontier`). The goals list
 // itself is a list like the others (lists.ts); every word a model reads here is goals-text.ts's.
+import { titled } from '../core/items';
 import { closedDone, closedLine, goalHeading, GOALS_HEADING, goalNotes, NO_RESULT, OBJECTIVE_TAKEN } from './goals-text';
 import { itemLines, kind, placeLines, type Close, type Held, type Item, type Left, type ListName } from './lists';
 
@@ -23,7 +24,7 @@ export function closeGoals(held: Held, closes: readonly Close[], round = 0, adde
     const result = close.result ?? NO_RESULT;
     leave('goals', goal);
     lists.goals = { ...lists.goals, items: lists.goals.items.filter((g) => g.id !== goal.id) };
-    const done: Item = { id: lists.done.next_id, text: closedDone(goal.id, goal.text, result), ...(round > 0 ? { round } : {}), ...(addedAt !== undefined ? { added: addedAt } : {}) };
+    const done: Item = { id: lists.done.next_id, text: closedDone(goal.id, goal.text, result), ...(round > 0 ? { round } : {}), ...(addedAt !== undefined ? { added: addedAt } : {}), ...(goal.title !== undefined ? { title: goal.title } : {}) };
     lists.done = { next_id: lists.done.next_id + 1, items: [...lists.done.items, done] };
     out.lines.push(closedLine(goal.id, goal.text, result));
   }
@@ -55,7 +56,7 @@ const BLOCK: readonly { list: Exclude<ListName, 'orders' | 'goals'>; heading: st
 export function renderFrontier(held: Held, waits?: (item: Item) => string): string {
   const goals = held.lists.goals.items;
   return [
-    ...(goals.length === 0 ? [] : [[GOALS_HEADING, ...goals.map((g) => goalHeading(g.id, g.text))].join('\n')]),
+    ...(goals.length === 0 ? [] : [[GOALS_HEADING, ...goals.map((g) => goalHeading(g.id, titled(g.text, g.title)))].join('\n')]),
     ...BLOCK.flatMap(({ list, heading }) => [
       ...(list !== 'done' || held.places === undefined ? [] : [`## Places\n${placeLines(held.places).join('\n')}`]),
       ...(held.lists[list].items.length === 0 ? [] : [`## ${heading}\n${itemLines(held.lists[list], held.rounds, list === 'remaining' ? waits : undefined).join('\n')}`]),

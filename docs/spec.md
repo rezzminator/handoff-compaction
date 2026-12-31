@@ -348,13 +348,17 @@ stays.
 - In `remaining`, an `add` or `edit` entry may carry `"waits"`: an agent's id or
   name, or `user` ([The wake](#the-wake) prints its live state).
 - An `add` or `edit` entry of any list may carry `"title"`, two or three words
-  naming the item for the person reading the call's row; it is kept with the
-  item on disk, on one line, without a closing colon or period, cut at 32
-  characters (`titleOf`, `TITLE_MAX_CHARS`, `lists.ts`). An edit that sends
-  none keeps it, one that sends it blank clears it, and an edit of the title
-  alone leaves the item's round as it was; a title that is no text is ignored
-  with a note. No text the plugin hands a model (wake, result, fork prompt)
-  carries a title. A plain text is still read as an item with no title.
+  naming the item; it is kept with the item on disk, on one line, without a
+  closing colon or period, cut at 32 characters (`titleOf`, `TITLE_MAX_CHARS`,
+  `core/items.ts`). An edit that sends none keeps it, one that sends it blank
+  clears it, and an edit of the title alone leaves the item's round as it was;
+  a title that is no text is ignored with a note. The wake, the fork prompt and
+  the saved replaced frontier show the title before the item's text (`[2]
+  Parser merge: 41 tests pass`), unless the text already says it; an `add` that
+  sends back a held item's text, with or without that title before it, is
+  skipped as already held. A result line carries no title. A plain text is
+  still read as an item with no title. A closed goal's done item takes the
+  goal's title.
 - A call that still sends `objective`, a text no schema names now, is taken
   and never refused: with no open goal it adds one, with one it edits that
   goal, with several it adds one; one note says which.
@@ -454,8 +458,8 @@ stays.
   cut-off call's map is applied as changes. An `edit`, `remove` or `close` has nothing to act on
   and is named in the result; a list sent without `add` is kept. The frontier
   replaced is saved whole first, and the result and next wake name its file. An
-  item sent again with the text it had (compared without case and spacing)
-  keeps its title.
+  item sent again with the text it had, or as the wake showed it, its title
+  before it (compared without case and spacing), keeps its title.
 - `storage` (optional): `{add, remove}`, markdown files the party keeps for a
   later step and reads or edits itself with Read and Edit, by the absolute
   path the wake gives. `add` takes `{name, description, value}` entries: a

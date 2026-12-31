@@ -1,6 +1,7 @@
 // The frontier as the plugin holds it: numbered lists the model changes by item number, and one text. goals.ts closes
 // goals and renders the frontier. An item's number is per list, starts at 1, never shifts and is never reused; the model sends only changes, and a list or text
 // it leaves out stays as it is. Pure: the files that keep a party's lists are disk.ts's.
+import { plain, sameItem, titled, titleOf, UNCHANGED_TAG, unchangedTag, unnumbered, untagged } from '../core/items';
 import type { ModelSwitch } from './model-switch';
 import { goalNotes, shorterLine } from './goals-text';
 
@@ -13,13 +14,6 @@ export type TextName = (typeof TEXTS)[number];
 
 /** `round`: the party's count of installed compactions (`Held.rounds`) when the item was added or last edited; absent is 0. `added`: when the item was added, ISO 8601 UTC from the adapter's clock, kept through an edit; absent on an item stored before it was kept, and none is invented. It lives only in the files on disk: no text the plugin hands a model or draws on the user's card carries it.  `waits`: on a remaining step, the agent id or name, or `user`, it waits on. */
 export type Item = { id: number; text: string; round?: number; added?: string; waits?: string; title?: string };
-/** The most characters of an item's `title`: two or three words fit, and a row's title column stays narrow. */
-export const TITLE_MAX_CHARS = 32;
-/** An item's `title` as kept: the two or three words its writer named it by, for the person reading the call's row (call-row.ts); no text the plugin hands a model carries it. On one line, without a closing colon or period, cut at TITLE_MAX_CHARS; undefined for anything that leaves no word. */
-export function titleOf(v: unknown): string | undefined {
-  const t = typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().replace(/\s*[:.]+$/, '') : '';
-  return t === '' ? undefined : t.length > TITLE_MAX_CHARS ? `${t.slice(0, TITLE_MAX_CHARS - 1).trimEnd()}…` : t;
-}
 /** A list as it is held and kept on disk: its live items in shown order, and the next free number. */
 export type List = { next_id: number; items: Item[] };
 /** A value that left a list: removed, or replaced by an edit. */
@@ -33,19 +27,9 @@ export type Held = { next?: string; lists: Record<ListName, List>; storage: Stor
 export const emptyList = (): List => ({ next_id: 1, items: [] });
 export const emptyHeld = (): Held => ({ lists: Object.fromEntries(LISTS.map((name) => [name, emptyList()])) as Record<ListName, List>, storage: [] });
 
-/** Text as a match reads it: one space for every run of whitespace, lower case. A model sending an item again rejoins lines and re-cases words; the words stay its own. */
-export const plain = (text: string): string => text.replace(/\s+/g, ' ').trim().toLowerCase();
-
-/** What a wake ends an item with once it has passed `n` compactions with no change; nothing before its first. */
-export const unchangedTag = (n: number): string => (n < 1 ? '' : ` [${n} round${n === 1 ? '' : 's'} unchanged]`);
-const TAG = /\s*\[\d+ rounds? unchanged\]/;
-/** An item's text as sent, without a tag the model copied back from a wake. */
-const untagged = (text: string): string => text.replace(new RegExp(`${TAG.source}\\s*$`), '');
-/** An item's text without the number the model wrote before it (`[9] Parser merged`): the list numbers its items itself. An edit's text loses only its own number. */
-const unnumbered = (text: string, id?: number): string => text.replace(/^\s*\[(\d+)\]\s+(?=\S)/, (whole, n: string) => (id === undefined || Number(n) === id ? '' : whole));
 /** What a wake says once, after lists that show a tag; '' when none of `shown` does. */
 export const unchangedNote = (...shown: (string | undefined)[]): string =>
-  shown.some((text) => text !== undefined && TAG.test(text)) ? ' An item tagged [N rounds unchanged] has passed N compactions with no change: keep it only while it is still true and still needed, and a standing order while it binds.' : '';
+  shown.some((text) => text !== undefined && UNCHANGED_TAG.test(text)) ? ' An item tagged [N rounds unchanged] has passed N compactions with no change: keep it only while it is still true and still needed, and a standing order while it binds.' : '';
 
 export const kind = (v: unknown): string => (v === null ? 'null' : Array.isArray(v) ? 'array' : typeof v);
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -160,7 +144,7 @@ function readChange(name: ListName, change: unknown): { adds: Add[]; removes: { 
 /**
  * One call's change to one list: removes and edits aim at the numbers the model saw, then the adds take the next free
  * numbers. A number both removed and edited is removed; a number that is not live, a blank text or a malformed entry is
- * skipped; an added text equal to a live item (`plain`) is skipped as `already [n]`; each with one note or line. In
+ * skipped; an added text that is a live item again (`sameItem`) is skipped as `already [n]`; each with one note or line. In
  * `remaining` an add may name a live step to stand `before`; one that is not live puts it last. An item added or edited
  * takes `round`, the party's count of installed compactions, from which its rounds unchanged are counted; an added one
  * takes `addedAt`, the call's time, as its `added`, which an edit keeps. An item keeps its `title` through an edit that
@@ -207,7 +191,7 @@ export function listApply(name: ListName, list: List, change: unknown, round = 0
   const added: number[] = [];
   const skipped: string[] = [];
   for (const a of read.adds) {
-    const same = kept.find((item) => plain(item.text) === plain(a.text));
+    const same = kept.find((item) => sameItem(item, a.text));
     if (same !== undefined) {
       skipped.push(`Skipped in ${name}: already [${same.id}]`);
       continue;
@@ -240,8 +224,8 @@ export function textApply(name: TextName, held: string | undefined, sent: unknow
   return { text: sent, lines: [`${name} replaced`], notes: [], left: held };
 }
 
-/** A list's live items as the wake shows them, each ending with the rounds it has passed unchanged of the party's `rounds` (`unchangedTag`). */
-export const itemLines = (list: List, rounds = 0, waits?: (item: Item) => string): string[] => list.items.map((item) => `[${item.id}] ${item.text}${waits?.(item) ?? ''}${unchangedTag(rounds - (item.round ?? 0))}`);
+/** A list's live items as the wake shows them: each its title and text (`titled`), ending with the rounds it has passed unchanged of the party's `rounds` (`unchangedTag`). */
+export const itemLines = (list: List, rounds = 0, waits?: (item: Item) => string): string[] => list.items.map((item) => `[${item.id}] ${titled(item.text, item.title)}${waits?.(item) ?? ''}${unchangedTag(rounds - (item.round ?? 0))}`);
 
 /** `held` after one more installed compaction: a frontier holding any item has passed one more round; one holding no item counts nothing and is returned as it is. */
 export function roundPassed(held: Held): Held {

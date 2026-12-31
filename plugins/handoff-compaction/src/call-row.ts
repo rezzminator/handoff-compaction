@@ -8,7 +8,8 @@ import { SUBAGENT_CACHE } from './cache-ttl';
 import type { SkillNames } from './carry';
 import { FORWARD_TOOL } from './frontier-schema';
 import { labelOf, pageOf, type Para } from './item-page';
-import { LEFT_SHOWN_CHARS, LISTS, num, TEXTS, titleOf, type Held, type ListName, type TextName } from './lists';
+import { titleOf } from '../core/items';
+import { LEFT_SHOWN_CHARS, LISTS, num, TEXTS, type Held, type ListName, type TextName } from './lists';
 import { k, type ContextLimit } from './nudge';
 import { rowKey, type RowNode } from './wake-row';
 
