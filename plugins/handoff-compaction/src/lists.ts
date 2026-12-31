@@ -2,7 +2,8 @@
 // rules (core/frontier.ts) did: result lines, notes and the values that left a list. goals.ts closes goals and renders
 // the frontier. Pure: the files that keep a party's lists are disk.ts's.
 import { frontierSize as coreFrontierSize, holdsTask as coreHoldsTask, emptyLists, isObject, kind, LISTS, listApply as coreListApply, placesApply as corePlacesApply, readChange, type Close, type FrontierSize, type Item, type List, type ListName, type Lists, type PlaceWords, type Words } from '../core/frontier';
-import { titled, UNCHANGED_TAG, unchangedTag } from '../core/items';
+import { UNCHANGED_TAG } from '../core/items';
+import { itemLine } from '../core/render';
 import { addedLine, editedLine, leftShown, nextKeptLine, placedLine, removedLine, skippedLine, UNCHANGED_NOTE } from '../core/words';
 import type { ModelSwitch } from './model-switch';
 import { goalNotes, shorterLine } from './goals-text';
@@ -97,7 +98,7 @@ export function textApply(name: TextName, held: string | undefined, sent: unknow
 }
 
 /** A list's live items as the wake shows them: each its title and text (`titled`), ending with the rounds it has passed unchanged of the party's `rounds` (`unchangedTag`). */
-export const itemLines = (list: List, rounds = 0, waits?: (item: Item) => string): string[] => list.items.map((item) => `[${item.id}] ${titled(item.text, item.title)}${waits?.(item) ?? ''}${unchangedTag(rounds - (item.round ?? 0))}`);
+export const itemLines = (list: List, rounds = 0, waits?: (item: Item) => string): string[] => list.items.map((item) => itemLine(item, rounds, waits));
 
 /** `held` after one more installed compaction: a frontier holding any item has passed one more round; one holding no item counts nothing and is returned as it is. */
 export function roundPassed(held: Held): Held {

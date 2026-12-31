@@ -1,3 +1,4 @@
+import { parseLineRanges } from '../plugins/handoff-compaction/core/ranges.ts';
 import { describe, expect, it } from 'vitest';
 import {
   LOAD_FILE_MAX_LINES,
@@ -5,7 +6,6 @@ import {
   applyCall,
   loadFileNote,
   parseCall,
-  parseLineRanges,
   experimental,
   receipt,
   sliceFile,

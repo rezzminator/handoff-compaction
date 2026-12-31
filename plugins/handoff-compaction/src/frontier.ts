@@ -1,6 +1,7 @@
 // The handoff_compaction call as read: what the model sent (its schema in frontier-schema.ts), how a call changes the
 // frontier the plugin holds (lists.ts), and what the result says. A call is never refused: whatever cannot be read is one note.
 
+import { parseLineRanges } from '../core/ranges';
 import { k, andList } from './nudge';
 import { goalNotes } from './goals-text';
 import type { WakeFile } from './wake';
@@ -370,19 +371,6 @@ export const EXPERIMENTAL_OPENING = 'handoff-compaction is experimental.';
 export function experimental(text: string, logDir: string | undefined): string {
   const where = logDir === undefined ? 'your reply.' : `${logDir.replace(/\/+$/, '')}/issues.md; it will be taken care of later.`;
   return `${text}\n${EXPERIMENTAL_OPENING} If it gave you any trouble, append a short note of what happened to ${where}`;
-}
-
-export function parseLineRanges(text: string): { from: number; to: number }[] | undefined {
-  const out: { from: number; to: number }[] = [];
-  for (const part of text.split(',')) {
-    const m = /^\s*(\d+)\s*(?:[-:]\s*(\d+))?\s*$/.exec(part);
-    if (!m) return undefined;
-    const from = Number(m[1]);
-    const to = m[2] === undefined ? from : Number(m[2]);
-    if (from < 1 || to < from) return undefined;
-    out.push({ from, to });
-  }
-  return out;
 }
 
 const span = (r: { from: number; to: number }): string => (r.from === r.to ? `${r.from}` : `${r.from}-${r.to}`);

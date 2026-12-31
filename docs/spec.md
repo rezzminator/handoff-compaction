@@ -748,7 +748,7 @@ the surface's width):
    added (green `+`), edited (yellow `~`) and removed or closed (red `-`); a
    list the call left alone draws dim the names of the items it holds. A name
    is the item's title; for an untitled item the label its text opens with (one
-   to four words before a colon and a space, `labelOf`, `item-page.ts`), for a
+   to four words before a colon and a space, `labelOf`, `core/rows.ts`), for a
    goal its own text cut at a title's length, else its number as `[n]`. Names
    are drawn up to 56 characters per kind of change, at least one, then `+N
    more`. Lists that hold nothing and did not change share one dim line `empty`
@@ -800,7 +800,7 @@ change's colour (dim border for an untouched item), at most 100 columns wide
 and narrower where the surface is; its head, a toggle that closes it, holds
 the number, the name and what the call did in a word (`added`, `edited`,
 `removed`, a goal `closed`); then who a step waits on; then its whole text set
-as rows by `pageOf` (`item-page.ts`): a line break in the text is a row break,
+as rows by `pageOf` (`item-page.ts`, its row breaks `core/rows.ts`): a line break in the text is a row break,
 each clause after a semicolon is a bullet row (`· `), a period before a
 capital, a quote or a code span ends a row, nothing inside brackets, a code
 span or double quotes splits, and no word is changed (only the separator a row

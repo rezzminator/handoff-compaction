@@ -7,7 +7,8 @@
 import { SUBAGENT_CACHE } from './cache-ttl';
 import type { SkillNames } from './carry';
 import { FORWARD_TOOL } from './frontier-schema';
-import { labelOf, pageOf, type Para } from './item-page';
+import { CARD_WIDTH, labelOf } from '../core/rows';
+import { pageOf, type Para } from './item-page';
 import { titleOf } from '../core/items';
 import { LISTS, type ListName } from '../core/frontier';
 import { LEFT_SHOWN_CHARS } from '../core/words';
@@ -171,9 +172,8 @@ const NOT_HELD_PLACES = 'its other places are not known: the call came before a 
 /** The characters of an untitled item's opening words its index row's toggle holds. */
 const LEAD_CHARS = 28;
 /** An opened item's card: as wide as a line reads well, narrower where the surface is. */
-const CARD_WIDTH = 100;
 
-/** An item's name and the text under it: its title; else the label its text opens with, the text going on after it (item-page.ts `labelOf`); else none. */
+/** An item's name and the text under it: its title; else the label its text opens with, the text going on after it (core/rows.ts `labelOf`); else none. */
 function namedItem(item: Shown): { title?: string; body: string } {
   if (item.title !== undefined) return { title: item.title, body: item.text };
   const label = labelOf(item.text);

@@ -1,9 +1,10 @@
 // The goals frontier: what a goal's close does to the lists (`closeGoals`), how a call's legacy `objective` is taken
 // (`objectiveChange`), and the frontier rendered for the wake and the card (`renderFrontier`). The goals list
 // itself is a list like the others (lists.ts); every word a model reads here is goals-text.ts's or core/words.ts's.
-import { closeGoals as coreCloseGoals, kind, placeLines, type Close, type Item, type ListName } from '../core/frontier';
+import { closeGoals as coreCloseGoals, kind, type Close, type Item, type ListName } from '../core/frontier';
 import { titled } from '../core/items';
-import { closedLine, GOALS_HEADING } from '../core/words';
+import { frontierBody, itemLine } from '../core/render';
+import { closedLine } from '../core/words';
 import { goalHeading, goalNotes, OBJECTIVE_TAKEN } from './goals-text';
 import { itemLines, leaving, WORDS, type Held, type Left } from './lists';
 
@@ -28,28 +29,11 @@ export function objectiveChange(held: Held, sent: unknown): { change?: Record<st
   return { change: { add: [sent] }, note: goalNotes.objective(OBJECTIVE_TAKEN.added) };
 }
 
-/** The sub-sections of a goal's block, in the order the wake shows them. */
-const BLOCK: readonly { list: Exclude<ListName, 'orders' | 'goals'>; heading: string }[] = [
-  { list: 'remaining', heading: 'Remaining' },
-  { list: 'blocked', heading: 'Blocked' },
-  { list: 'decisions', heading: 'Decisions' },
-  { list: 'findings', heading: 'Findings' },
-  { list: 'done', heading: 'Done' },
-];
-
 /**
  * The frontier rendered from what is held, orders left to orders.ts: the open goals as a numbered list, then
  * remaining, blocked, decisions, findings, places and done, then next; an empty list left out; '' when nothing is held. `waits` says a step's waits as the wake
  * prints it (parties.ts `heldShown`); absent, a step's waits is not shown.
  */
 export function renderFrontier(held: Held, waits?: (item: Item) => string): string {
-  const goals = held.lists.goals.items;
-  return [
-    ...(goals.length === 0 ? [] : [[GOALS_HEADING, ...goals.map((g) => goalHeading(g.id, titled(g.text, g.title)))].join('\n')]),
-    ...BLOCK.flatMap(({ list, heading }) => [
-      ...(list !== 'done' || held.places === undefined ? [] : [`## Places\n${placeLines(held.places).join('\n')}`]),
-      ...(held.lists[list].items.length === 0 ? [] : [`## ${heading}\n${itemLines(held.lists[list], held.rounds, list === 'remaining' ? waits : undefined).join('\n')}`]),
-    ]),
-    ...(held.next === undefined ? [] : [`## Next\n${held.next}`]),
-  ].join('\n\n');
+  return frontierBody(held.lists, held.places ?? {}, held.next, (list, item) => (list === 'goals' ? goalHeading(item.id, titled(item.text, item.title)) : itemLine(item, held.rounds ?? 0, list === 'remaining' ? waits : undefined)));
 }

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { labelOf, pageOf, type Para } from '../plugins/handoff-compaction/src/item-page.ts';
+import { labelOf } from '../plugins/handoff-compaction/core/rows.ts';
+import { pageOf, type Para } from '../plugins/handoff-compaction/src/item-page.ts';
 
 /** A page as one string a row: a bullet row opens `· `, a code span stands in `‹›`. */
 const rows = (page: Para[]): string[] => page.map((p) => `${p.bullet ? '· ' : ''}${p.spans.map((s) => (s.code === true ? `‹${s.text}›` : s.text)).join('')}`);
