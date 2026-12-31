@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { fakeEngine, typePrompt, usage, type Script } from './fakes/engine.ts';
-import { PROMPT_WORDS_KEPT } from '../plugins/handoff-compaction/src/ledger.ts';
+import { PROMPT_WORDS_KEPT } from '../plugins/handoff-compaction/core/limits.ts';
 import { A1, begin as session, cleanup, fromFacts, rows, spawn, step as read, store, transcript } from './fakes/session.ts';
 import { until } from './fakes/until.ts';
 

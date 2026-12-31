@@ -12,5 +12,7 @@ export const FILES_MAX = 15;
 export const COMMANDS_KEPT = 20;
 /** A command's length in a wake, as Claude Code cuts a Stop event's. */
 export const COMMAND_MAX_CHARS = 1_000;
+/** The words of the user's messages a wake keeps whole (said.ts): the knee of 30,809 prompts (2026-06..12), 6 kept at the median, about 3,900 words at p90; 6,000 words adds one at the median. */
+export const PROMPT_WORDS_KEPT = 4_000;
 /** The most characters of a user's message a notice quotes. */
 export const PROMPT_CHARS = 300;

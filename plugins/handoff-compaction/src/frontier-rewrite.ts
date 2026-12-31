@@ -4,26 +4,20 @@
 import { freeName, writeWhole, type Fs } from './disk';
 import type { RewriteSize } from '../core/notice';
 import { REPLACED_EMPTY, rewriteLines } from './frontier-rewrite-text';
-import { tokensOf } from './kept';
-import { FRONTIER_CHARS_PER_TOKEN, LISTS, type ListName } from '../core/frontier';
-import { frontierSize, itemLines, num, type Held } from './lists';
-import { renderFrontier } from './goals';
+import { frontierTokensOf, LISTS, type ListName } from '../core/frontier';
+import { wholeFrontier } from '../core/render';
+import { frontierSize, num, type Held } from './lists';
 import { waitsShown } from './goals-text';
 
 /** The frontier's size in tokens: every live item and next (lists.ts `frontierSize`). */
-export const frontierTokens = (held: Held): number => tokensOf(frontierSize(held).chars, FRONTIER_CHARS_PER_TOKEN);
+export const frontierTokens = (held: Held): number => frontierTokensOf(frontierSize(held).chars);
 
 /** Over the limit: more tokens than `limit`; a limit of 0 turns the flow off. */
 export const oversized = (held: Held | undefined, limit: number): boolean => limit > 0 && held !== undefined && frontierTokens(held) > limit;
 
-/** The replaced frontier as its saved file holds it: orders, then every section as the wake shows it, each list numbered as it was, no rounds tag. */
-export function replacedText(held: Held): string {
-  const untagged: Held = { ...held };
-  delete untagged.rounds;
-  const orders = held.lists.orders.items.length === 0 ? [] : [`## Orders\n${itemLines(held.lists.orders).join('\n')}`];
-  const body = [...orders, renderFrontier(untagged, (item) => (item.waits === undefined ? '' : waitsShown(item.waits)))].filter((part) => part !== '').join('\n\n');
-  return `${body === '' ? REPLACED_EMPTY : body}\n`;
-}
+/** The replaced frontier as its saved file holds it (core/render.ts `wholeFrontier`). */
+export const replacedText = (held: Held): string =>
+  `${wholeFrontier(held.lists, held.places ?? {}, held.next, (item) => (item.waits === undefined ? '' : waitsShown(item.waits))) || REPLACED_EMPTY}\n`;
 
 /** The file a rewrite saves the frontier it replaced to, in the party's folder; each rewrite its own, numbered once taken (`frontier-replaced.2.md`). */
 export const REPLACED_FILE = 'frontier-replaced.md';
@@ -39,8 +33,8 @@ export async function replacedSave(fs: Fs, root: string, held: Held): Promise<st
 function sizes(held: Held): { total: RewriteSize; lists: Partial<Record<ListName | 'places', RewriteSize>> } {
   const size = frontierSize(held);
   return {
-    total: { items: size.items, tokens: num(tokensOf(size.chars, FRONTIER_CHARS_PER_TOKEN)) },
-    lists: Object.fromEntries(size.lists.map((l) => [l.name, { items: l.items, tokens: num(tokensOf(l.chars, FRONTIER_CHARS_PER_TOKEN)) }])) as Partial<Record<ListName | 'places', RewriteSize>>,
+    total: { items: size.items, tokens: num(frontierTokensOf(size.chars)) },
+    lists: Object.fromEntries(size.lists.map((l) => [l.name, { items: l.items, tokens: num(frontierTokensOf(l.chars)) }])) as Partial<Record<ListName | 'places', RewriteSize>>,
   };
 }
 

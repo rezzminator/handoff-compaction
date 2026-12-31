@@ -9,11 +9,12 @@
 // The rules both engines share are core/; what is here and beside it is omp's own.
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { grown, reaches } from "../core/sizes.ts";
+import { grown, lastNotice, reaches } from "../core/sizes.ts";
 import { FIELDS } from "../core/tool.ts";
 import { applyCall, emptyFrontier, isEmpty, KEEP, oversized, type Applied, type Change, type Frontier, type Stored } from "./apply.ts";
 import { COMMANDS_KEPT } from "../core/limits.ts";
-import { CLOCK, factsOf, factsText, keptSaid, sinceClear, textOf, TYPED } from "./facts.ts";
+import { keptSaid } from "../core/said.ts";
+import { CLOCK, factsOf, factsText, sinceClear, textOf, TYPED } from "./facts.ts";
 import { localNames, localRoot, readCarried } from "./files.ts";
 import { modelId, modelsNamed } from "./models.ts";
 import { canvas, fullScreen, keepClicks, keepOrder, loadKit, openIn, ROW, Rows, turnIn, WRITING, type Done, type Kit, type Screen, type Theme, type Wake, type Node } from "./rows.ts";
@@ -25,7 +26,8 @@ import { saveReplaced, wakeText } from "./wake.ts";
 // What professor-newchat.ts, the tests and the spike scripts import of this extension.
 export { applyCall, emptyFrontier, frontierTokens, holdsTask, KEEP, oversized } from "./apply.ts";
 export type { Applied, Change, Frontier, Item, LoadFile, Stored } from "./apply.ts";
-export { factsOf, factsText, keptSaid, TAKEN, textOf } from "./facts.ts";
+export { factsOf, factsText, TAKEN, textOf } from "./facts.ts";
+export { keptSaid } from "../core/said.ts";
 export { localNames, localRoot, readCarried, sliceFile } from "./files.ts";
 export { modelsNamed } from "./models.ts";
 export { canvas, loadKit, openIn, Rows, turnIn } from "./rows.ts";
@@ -174,7 +176,7 @@ function dueAt(tokens: number, window: number, { start, every, most, ceiling }: 
 	if (asked ? tokens < asked.tokens + every : !reaches(tokens, start)) return { size };
 
 	const args = argsFor(held, sub);
-	const text = tokens + every >= ceiling ? TEXT.last(tokens, ceiling, args, held !== undefined && !isEmpty(held)) : TEXT.notice(unanswered + 1, tokens, most, args, sub);
+	const text = lastNotice(tokens, every, ceiling) ? TEXT.last(tokens, ceiling, args, held !== undefined && !isEmpty(held)) : TEXT.notice(unanswered + 1, tokens, most, args, sub);
 	const said = held && !isEmpty(held) && !oversized(held) ? factsOf(branch.slice(called + 1), sub, cwd).said.filter((s) => !s.answer) : [];
 	return { size, notice: said.length > 0 ? text + TEXT.prompts(said.map((s) => s.text)) : text };
 }

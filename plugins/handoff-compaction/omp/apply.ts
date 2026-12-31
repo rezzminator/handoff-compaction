@@ -1,7 +1,7 @@
 // The omp adapter's call: the frontier as omp stores it, one call's change to it by core/frontier.ts's rules, and the
 // lines that say what it did. What is omp's own here: the frontier's stored shape, values sent as the text of their
 // JSON, `next`, `load_files`, `keep_skills`, `model`, and the words for what could not be read.
-import { FRONTIER_CHARS_PER_TOKEN, FRONTIER_MOST_TOKENS, frontierApply, frontierSize, holdsTask as listsHoldTask, isObject, LISTS, type Change as ListChange, type Item as ListItem, type ListName, type Lists, type PlaceChange, type PlaceWords, type Words } from "../core/frontier.ts";
+import { FRONTIER_MOST_TOKENS, frontierApply, frontierSize, frontierTokensOf, holdsTask as listsHoldTask, isObject, LISTS, type Change as ListChange, type Item as ListItem, type ListName, type Lists, type PlaceChange, type PlaceWords, type Words } from "../core/frontier.ts";
 import { parseLineRanges } from "../core/ranges.ts";
 import { leftShown } from "../core/words.ts";
 import { oneLine, shorten, TEXT } from "./text.ts";
@@ -123,8 +123,7 @@ export const emptyFrontier = (): Frontier => ({
 
 const sizeOfFrontier = (f: Frontier) => frontierSize(listsOf(f), f.places, f.next);
 export const itemCount = (f: Frontier) => sizeOfFrontier(f).items;
-/** An estimate. */
-export const frontierTokens = (f: Frontier): number => Math.ceil(sizeOfFrontier(f).chars / FRONTIER_CHARS_PER_TOKEN);
+export const frontierTokens = (f: Frontier): number => frontierTokensOf(sizeOfFrontier(f).chars);
 export const isEmpty = (f: Frontier) => f.next === undefined && LISTS.every((list) => f.lists[list].length === 0);
 export const oversized = (f: Frontier) => frontierTokens(f) > FRONTIER_MOST_TOKENS;
 /** Whether a frontier holds its agent's task by itself. */

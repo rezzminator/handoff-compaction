@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { fakeEngine, usage } from './fakes/engine.ts';
 import { rows } from './fakes/session.ts';
-import { callCompacts, compactsFrom, contextSizeLine, holds, k, lastNudge, noticeFor, nudgeLevel, nudgeStart, nudgeText, resultPrompts, withPrompts } from '../plugins/handoff-compaction/src/nudge.ts';
+import { callCompacts, compactsFrom, contextSizeLine, holds, k, noticeFor, nudgeLevel, nudgeStart, nudgeText, resultPrompts, withPrompts } from '../plugins/handoff-compaction/src/nudge.ts';
 import { Parties } from '../plugins/handoff-compaction/src/parties.ts';
 import { emptyHeld } from '../plugins/handoff-compaction/src/lists.ts';
 import { resolveOptions } from '../plugins/handoff-compaction/src/options.ts';
@@ -26,12 +26,6 @@ describe('nudgeLevel (R29)', () => {
 
   it('never divides by a step below 1', () => {
     expect(nudgeLevel(50_005, 50_000, 0)).toBe(6);
-  });
-});
-
-describe('lastNudge', () => {
-  it('is true once one more step of growth reaches the ceiling', () => {
-    expect([109_999, 110_000, 110_001].map((tokens) => lastNudge(tokens, 10_000, 120_000))).toEqual([false, true, true]);
   });
 });
 

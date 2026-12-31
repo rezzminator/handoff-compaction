@@ -2,6 +2,7 @@
 // everywhere else, so nothing here is read from the context a model sees.
 import { isObject } from "../core/frontier.ts";
 import { COMMAND_MAX_CHARS, COMMANDS_KEPT, FILES_MAX, SKILL_MAX_CHARS } from "../core/limits.ts";
+import { keptSaid } from "../core/said.ts";
 import { holdsTask, skillName, type Frontier } from "./apply.ts";
 import { pathAt } from "./files.ts";
 import { block, cutAt, TEXT } from "./text.ts";
@@ -11,8 +12,6 @@ import type { Block, Carried, Entry, Facts, Job, Phase, Details, Said, Skill, Ty
 export const TYPED = "professor-handoff-typed";
 /** The type of the entry professor-newchat.ts opens a chat with that takes over another's work: that chat's `Facts`. */
 export const TAKEN = "professor-handoff-taken";
-/** The user's newest messages the wake carries whole, in words. */
-const WORDS_KEPT = 4_000;
 
 /** The local time as `2026-12-31 07:22`. */
 export const CLOCK = new Intl.DateTimeFormat("sv", { dateStyle: "short", timeStyle: "short" });
@@ -103,23 +102,6 @@ export function factsOf(branch: readonly Entry[], sub: boolean, cwd: string): Fa
 		}
 	}
 	return { said, parent, task, todos, commands: commands.reverse(), skills: [...skills.values()].reverse(), files: [...files].reverse().map(([path, tag]) => ({ path, tag })) };
-}
-
-/** The newest messages that fit WORDS_KEPT, each whole, the newest always; and every answer to a question however old, a ruling the work rests on. */
-export function keptSaid(said: readonly Said[]): Said[] {
-	let words = 0;
-	let full = false;
-	return said
-		.toReversed()
-		.filter((s) => {
-			if (s.answer) return true;
-			if (full) return false;
-			const first = words === 0;
-			words += s.text.split(/\s+/).filter(Boolean).length;
-			full = words > WORDS_KEPT;
-			return first || !full;
-		})
-		.reverse();
 }
 
 /** The facts as the wake shows them. `id`: the agent's, for its history. `record`: where the chat is read, if not there. `jobs`: left out in a new chat, where nothing runs yet. `local`: the names under `local://`. */

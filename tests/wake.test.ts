@@ -6,7 +6,7 @@ import { buildWake, forkWake, landedLine, mechanicalWake, recentFiles, RECENT_FI
 import { assistant, results, user, type Msg } from './fakes/messages.ts';
 import { wakeRow, type RowNode } from '../plugins/handoff-compaction/src/wake-row.ts';
 import { PLUGIN_VERSION } from '../plugins/handoff-compaction/src/wake.ts';
-import { PROMPT_WORDS_KEPT } from '../plugins/handoff-compaction/src/ledger.ts';
+import { PROMPT_WORDS_KEPT } from '../plugins/handoff-compaction/core/limits.ts';
 import { ATTENTION_HEAD, attentionBlock, MECHANICAL_REWRITE, replacedWakeLine } from '../plugins/handoff-compaction/src/frontier-rewrite-text.ts';
 
 /** A built message as the transcript draws it folded (wake-row.ts): the engine stamps a hook's message `unclassified`. */

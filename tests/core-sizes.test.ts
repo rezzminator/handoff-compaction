@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { asSize, DEFAULTS, grown, sizesFor, tokensIn } from '../plugins/handoff-compaction/core/sizes.ts';
+import { asSize, DEFAULTS, grown, lastNotice, sizesFor, tokensIn } from '../plugins/handoff-compaction/core/sizes.ts';
 
 describe('asSize: a size as a user writes it', () => {
   it('takes tokens, k, m and a share of the window', () => {
@@ -28,6 +28,12 @@ describe('sizesFor: every size from start and ceiling', () => {
   it('never leaves a context less than a tenth of the window', () => {
     expect(sizesFor(200_000, false, { ...DEFAULTS, ceiling: { percent: 100 } })).toMatchObject({ ceiling: 180_000 });
     expect(sizesFor(200_000, false, { ...DEFAULTS, ceiling: { tokens: 500_000 } })).toMatchObject({ ceiling: 180_000 });
+  });
+});
+
+describe('lastNotice', () => {
+  it('is true once one more step of growth reaches the ceiling', () => {
+    expect([109_999, 110_000, 110_001].map((tokens) => lastNotice(tokens, 10_000, 120_000))).toEqual([false, true, true]);
   });
 });
 

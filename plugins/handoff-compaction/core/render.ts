@@ -30,3 +30,10 @@ export function frontierBody(lists: Lists, places: Record<string, string>, next:
     ...(next === undefined ? [] : [`## Next\n${next}`]),
   ].join('\n\n');
 }
+
+/** The whole frontier as the file of a replaced one holds it: the orders, then every section, each list under its numbers, with no rounds tag; '' when nothing is held. */
+export function wholeFrontier(lists: Lists, places: Record<string, string>, next: string | undefined, waits: (item: Item) => string): string {
+  const line = (item: Item): string => itemLine(item, 0, waits);
+  const orders = lists.orders.items.map(line);
+  return [...(orders.length === 0 ? [] : [`## Orders\n${orders.join('\n')}`]), frontierBody(lists, places, next, (_list, item) => line(item))].filter(Boolean).join('\n\n');
+}

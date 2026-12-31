@@ -57,5 +57,8 @@ export function grown(sizes: Sizes, first: number | undefined): Sizes {
   return { start, every, ceiling, most: Math.max(sizes.most, Math.min(start + every, ceiling)) };
 }
 
+/** Whether a notice at `tokens` is the last: the next one waits one `every` of growth, and that reaches the ceiling. */
+export const lastNotice = (tokens: number, every: number, ceiling: number): boolean => tokens + every >= ceiling;
+
 /** Whether `tokens` reach `start`, compared as both are shown, or a text could say that 125k is under 125k. */
 export const reaches = (tokens: number, start: number): boolean => Math.round(tokens / 1000) >= Math.round(start / 1000);

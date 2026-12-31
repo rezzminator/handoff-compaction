@@ -390,7 +390,9 @@ export function frontierSize(lists: Lists, places: Record<string, string>, next:
 }
 
 /** Characters per token of a frontier: measured on 9,256 frontier calls of 30 days (median 1.95, interquartile range 1.64 to 2.14). */
-export const FRONTIER_CHARS_PER_TOKEN = 2;
+const FRONTIER_CHARS_PER_TOKEN = 2;
+/** The tokens so many of a frontier's characters are, an estimate. */
+export const frontierTokensOf = (chars: number): number => Math.ceil(chars / FRONTIER_CHARS_PER_TOKEN);
 /** A frontier over this many tokens is to be rewritten. */
 export const FRONTIER_MOST_TOKENS = 25_000;
 

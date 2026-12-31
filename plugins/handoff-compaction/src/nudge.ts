@@ -1,7 +1,7 @@
 import { FIRST_ARGS, HELD_ARGS, noticeText, promptLine, PROMPTS_CLOSING, promptsHeading, REWRITE_ARGS, sizeLine } from '../core/notice';
 import { FIRST_FRONTIER_BRIEF, PROMPTS_RESULT_CLOSING, promptsOlder, promptsResultHeading } from './goals-text';
 import type { Parties, PartyState } from './parties';
-import { DEFAULTS, grownBy, mostFor, tokensIn } from '../core/sizes';
+import { DEFAULTS, grownBy, lastNotice, mostFor, tokensIn } from '../core/sizes';
 import { storageDir } from './storage';
 import { LISTS } from '../core/frontier';
 import { PROMPT_CHARS } from '../core/limits';
@@ -39,11 +39,6 @@ export function roomAbove(floor: number, { room, every, ceiling }: NudgeMarks): 
   return Math.max(every, Math.min(room, ceiling - 2 * every - floor));
 }
 
-/** Whether a nudge at `tokens` is the party's last: the next one waits one `every` of growth, and that reaches the ceiling. */
-export function lastNudge(tokens: number, every: number, ceiling: number): boolean {
-  return tokens + every >= ceiling;
-}
-
 export type NudgeInput = {
   /** The party's last measured reading. */
   tokens: number;
@@ -53,7 +48,7 @@ export type NudgeInput = {
   party?: 'main' | 'subagent';
   /** The count of nudges the party has received since its last compaction, this one included; 1 when absent. */
   notice?: number;
-  /** No later nudge comes before the ceiling (`lastNudge`). */
+  /** No later nudge comes before the ceiling (core/sizes.ts `lastNotice`). */
   last?: boolean;
   /** The party's storage folder, absolute; absent when the run keeps no files. */
   storage?: string;
@@ -239,7 +234,7 @@ export function noticeFor(parties: Parties, key: string, tokens: number | undefi
   const level = nudgeLevel(tokens, start, marks.every), ignored = parties.ignored(key, ignore) !== undefined;
   const withheld = !parties.compacts(key, tokens, start) ? 'below-start' : ignored ? 'ignored-model' : !parties.nudgeDue(key, tokens, marks.every) ? 'not-due' : undefined;
   if (withheld !== undefined) return { level, withheld };
-  const { nudges: notice, files, held } = parties.get(key), last = lastNudge(tokens, marks.every, marks.ceiling);
+  const { nudges: notice, files, held } = parties.get(key), last = lastNotice(tokens, marks.every, marks.ceiling);
   return { level, sent: { row: { event: 'nudge', party: key, level, notice, last, tokens, start, every: marks.every }, ...(key === 'main' && holds(held) && !rewrite ? { prompts: true as const } : {}), text: nudgeText({ tokens, tool, party: key === 'main' ? 'main' : 'subagent', notice, last, held: holds(held), ceiling: marks.ceiling, most: mostContext(parties.get(key), marks, tokens), ...(rewrite ? { rewrite } : {}), ...(files !== undefined ? { storage: storageDir(files) } : {}) }) } };
 }
 

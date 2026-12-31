@@ -55,4 +55,7 @@ export function sliceLines(text: string, ranges: readonly Range[] | undefined, m
 
 /** The text a slice shows, what lies between two ranges worded by `gap`. */
 export const joinRanges = ({ lines, shown }: Pick<Slice, 'lines' | 'shown'>, gap: (between: Range) => string): string =>
-  shown.flatMap((range, i) => [...(i > 0 ? [gap({ from: shown[i - 1]!.to + 1, to: range.from - 1 })] : []), ...lines.slice(range.from - 1, range.to)]).join('\n');
+  shown.flatMap((range, i) => {
+    const before = shown[i - 1];
+    return [...(before ? [gap({ from: before.to + 1, to: range.from - 1 })] : []), ...lines.slice(range.from - 1, range.to)];
+  }).join('\n');

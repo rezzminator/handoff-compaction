@@ -164,31 +164,6 @@ export function addEntry(ledger: Ledger, entry: EntryInput): Ledger {
   return { ...ledger, nextSeq: ledger.nextSeq + 1, entries: [...kept, { ...entry, seq: ledger.nextSeq } as LedgerEntry] };
 }
 
-/** The words of prompts a party keeps, for its wake and across a plugin reload: the user's messages (main) or its coordinator's (a sub-agent, its brief besides), the newest that fit whole, the owner's ruling. */
-export const PROMPT_WORDS_KEPT = 4000; // the knee of the owner's 30,809 prompts (2026-06..12): 6 kept at the median, about 3,900 words at p90; 6,000 words adds one at the median
-
-/** A text's word count: runs of non-space characters. */
-export const wordsOf = (text: string): number => text.split(/\s+/).filter(Boolean).length;
-
-/** The newest messages that fit PROMPT_WORDS_KEPT, oldest first, each whole: the newest always, even alone over the budget; each older while the running total stays within it; the first that would overflow ends the walk, it and every older one left out. */
-export function newestWithinWords<T extends { text: string }>(said: readonly T[]): T[] {
-  let total = 0;
-  let from = said.length;
-  while (from > 0) {
-    total += wordsOf(said[from - 1]!.text);
-    if (from < said.length && total > PROMPT_WORDS_KEPT) break;
-    from--;
-  }
-  return said.slice(from);
-}
-
-/** The messages kept, oldest first: the newest typed that fit PROMPT_WORDS_KEPT whole, and every answer to a question however old and outside the budget, a ruling the work rests on (the owner's ruling, 2026-10-28). */
-export function keptSaid<T extends { text: string }>(said: readonly T[]): T[] {
-  const answer = (p: T): boolean => 'answer' in p && p.answer !== undefined;
-  const typed = new Set(newestWithinWords(said.filter((p) => !answer(p))));
-  return said.filter((p) => answer(p) || typed.has(p));
-}
-
 /** A prompt as `$.state` keeps it: a ledger entry without its seq and party. */
 export type KeptPrompt = { kind: 'user' | 'received' | 'brief'; at: number; text: string; command?: string; answer?: string; origin?: string; description?: string; subagentType?: string; spawnedBy?: string };
 type PromptEntry = UserEntry | ReceivedEntry | BriefEntry;

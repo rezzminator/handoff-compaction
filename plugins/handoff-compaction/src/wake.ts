@@ -5,7 +5,7 @@ import { backgroundSection } from './tasks';
 import { NO_FRONTIER_WRITTEN } from './goals-text';
 import { SUBAGENT_SUFFIX } from './base-prompt';
 import { andList, DEFAULT_TOOL, k as kilo } from './nudge';
-import { keptSaid, newestWithinWords } from './ledger';
+import { keptSaid, newestWithinWords } from '../core/said';
 import { experimental, EXPERIMENTAL_OPENING } from './frontier';
 import { skillSplit, SKILLS_LISTED_NOTE, SKILLS_MAX_CHARS } from './carry';
 import { DENSE_RATIO, trimmedBelow } from './window';

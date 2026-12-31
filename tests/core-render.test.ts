@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { emptyLists } from '../plugins/handoff-compaction/core/frontier.ts';
-import { frontierBody, itemLine } from '../plugins/handoff-compaction/core/render.ts';
+import { frontierBody, itemLine, wholeFrontier } from '../plugins/handoff-compaction/core/render.ts';
 import { rowsOf } from '../plugins/handoff-compaction/core/rows.ts';
 
 describe('the frontier as a wake writes it', () => {
@@ -13,6 +13,16 @@ describe('the frontier as a wake writes it', () => {
     lists.done = { next_id: 2, items: [{ id: 1, text: 'd' }] };
     lists.remaining = { next_id: 2, items: [{ id: 1, text: 'r' }] };
     expect(frontierBody(lists, { where: 'there' }, 'go', (_list, item) => itemLine(item, 0))).toBe('## Remaining\n[1] r\n\n## Places\n- where: there\n\n## Done\n[1] d\n\n## Next\ngo');
+  });
+});
+
+describe('wholeFrontier: the frontier a rewrite replaced, as its file holds it', () => {
+  it('puts the orders first, under the numbers they had and with no rounds tag', () => {
+    const lists = emptyLists();
+    lists.orders = { next_id: 5, items: [{ id: 4, text: 'Never push.', round: 0 }] };
+    lists.remaining = { next_id: 3, items: [{ id: 2, text: 'Ask.', waits: 'user' }] };
+    expect(wholeFrontier(lists, {}, 'go', (item) => (item.waits ? ` (${item.waits})` : ''))).toBe('## Orders\n[4] Never push.\n\n## Remaining\n[2] Ask. (user)\n\n## Next\ngo');
+    expect(wholeFrontier(emptyLists(), {}, undefined, () => '')).toBe('');
   });
 });
 
