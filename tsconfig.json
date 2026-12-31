@@ -1,7 +1,7 @@
 {
   "compilerOptions": {
     "target": "es2023",
-    "lib": ["es2023"],
+    "lib": ["es2023", "es2024.promise"],
     "module": "esnext",
     "moduleResolution": "bundler",
     "allowImportingTsExtensions": true,
@@ -14,5 +14,5 @@
       "claude-code": ["./types/claude-code.d.ts"]
     }
   },
-  "include": ["plugins/handoff-compaction/core", "plugins/handoff-compaction/src", "plugins/handoff-compaction/contract.d.ts", "tests"]
+  "include": ["plugins/handoff-compaction/core", "plugins/handoff-compaction/omp", "plugins/handoff-compaction/src", "plugins/handoff-compaction/contract.d.ts", "tests"]
 }

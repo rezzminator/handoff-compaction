@@ -1,8 +1,8 @@
 // The frontier's rules, the same in both engines: numbered lists a call changes by item number, goals a call closes,
 // places and next. A number is per list, starts at 1, never shifts and is never reused. What cannot be read is a note,
 // never a refusal; each adapter words its own notes (`Words`) and draws the changes. Nothing here knows an engine.
-import { sameItem, titleOf, unnumbered, untagged } from './items';
-import { closedItem, NO_RESULT } from './words';
+import { sameItem, titleOf, unnumbered, untagged } from './items.ts';
+import { closedItem, NO_RESULT } from './words.ts';
 
 /** The lists, in the order a call's changes are applied and its result lines read. */
 export const LISTS = ['orders', 'goals', 'decisions', 'done', 'remaining', 'blocked', 'findings'] as const;
@@ -91,15 +91,19 @@ export function readChange(list: ListName, change: unknown, words: Words): Read 
   let ops: Record<string, unknown>;
   if (typeof change === 'string') {
     const word = change.trim().toLowerCase();
-    if (word === '') return (say(out.notes, words.blankList(list)), out);
-    if (['add', 'remove', 'edit'].includes(word)) return (say(out.notes, words.onlyOperation(list, word)), out);
+    if (word === '' || ['add', 'remove', 'edit'].includes(word)) {
+      say(out.notes, word === '' ? words.blankList(list) : words.onlyOperation(list, word));
+      return out;
+    }
     say(out.notes, words.takenAsAdd(list, 'text'));
     ops = { add: [change] };
   } else if (Array.isArray(change)) {
     say(out.notes, words.takenAsAdd(list, 'array'));
     ops = { add: change };
-  } else if (!isObject(change)) return (say(out.notes, words.notList(list, change)), out);
-  else if ('text' in change && !['add', 'remove', 'edit', 'close'].some((op) => op in change)) {
+  } else if (!isObject(change)) {
+    say(out.notes, words.notList(list, change));
+    return out;
+  } else if ('text' in change && !['add', 'remove', 'edit', 'close'].some((op) => op in change)) {
     say(out.notes, words.takenAsAdd(list, 'item'));
     ops = { add: [change] };
   } else ops = change;

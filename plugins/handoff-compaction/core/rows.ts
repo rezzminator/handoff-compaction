@@ -1,6 +1,6 @@
 // What both engines' rows share of an item's text as a person reads it: the label it opens with, taken as its title,
 // and where it breaks into rows. No word is changed, dropped or reordered; no word of it reaches a model.
-import { TITLE_MAX_CHARS } from './items';
+import { TITLE_MAX_CHARS } from './items.ts';
 
 /** The widest an item's card is drawn, in columns. */
 export const CARD_WIDTH = 100;
@@ -13,7 +13,8 @@ const ABBREVIATIONS = ['vs', 'etc', 'cf', 'approx', 'no', 'fig'];
 /** The label an untitled item opens with (`Cause found: …`), as its title, and the text after it; undefined when it opens with none. */
 export function labelOf(text: string): { title: string; rest: string } | undefined {
   const m = new RegExp(`^([^:.\\n\`]{2,${TITLE_MAX_CHARS}}):[ \\t]+(\\S[\\s\\S]*)$`).exec(text.trim());
-  return m === null || m[1]!.trim().split(/\s+/).length > LABEL_MAX_WORDS ? undefined : { title: m[1]!.trim(), rest: m[2]! };
+  const [, title, rest] = m ?? [];
+  return title === undefined || rest === undefined || title.trim().split(/\s+/).length > LABEL_MAX_WORDS ? undefined : { title: title.trim(), rest };
 }
 
 const OPENS = '([{', CLOSES = ')]}';
@@ -35,7 +36,7 @@ function cut(text: string, start: number, end: number, nest: boolean): Row[] | u
     bullet = nextBullet;
   };
   for (let i = start; i < end; i++) {
-    const c = text[i]!;
+    const c = text.charAt(i);
     if (nest) {
       if (c === '`') { tick = !tick; continue; }
       if (tick) continue;
@@ -48,7 +49,7 @@ function cut(text: string, start: number, end: number, nest: boolean): Row[] | u
     if (i + 1 >= end || text[i + 1] !== ' ') continue;
     if (c === ';') row(i, i + 2, true);
     else if (c === '.' && /^ +[\p{Lu}"`]/u.test(text.slice(i + 1, end))) {
-      const word = /(\S*)$/.exec(text.slice(from, i))![1]!.replace(/^[^\p{L}\p{N}]+/u, '');
+      const word = (/(\S*)$/.exec(text.slice(from, i))?.[1] ?? '').replace(/^[^\p{L}\p{N}]+/u, '');
       if (word.length > 1 && !word.includes('.') && !/\d$/.test(word) && !ABBREVIATIONS.includes(word.toLowerCase())) row(i + 1, i + 2, false);
     }
   }
@@ -65,5 +66,5 @@ function cut(text: string, start: number, end: number, nest: boolean): Row[] | u
 export function rowsOf(text: string): Row[] {
   const lines = [...text.matchAll(/[^\n]+/g)].map((m) => [m.index, m.index + m[0].length] as const);
   const nested = lines.map(([start, end]) => cut(text, start, end, true));
-  return nested.every((rows) => rows !== undefined) ? nested.flat() : lines.flatMap(([start, end]) => cut(text, start, end, false)!);
+  return nested.every((rows) => rows !== undefined) ? nested.flat() : lines.flatMap(([start, end]) => cut(text, start, end, false) ?? []);
 }
