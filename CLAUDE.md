@@ -2,6 +2,8 @@
 
 A Claude Code function-hooks plugin: the working model, main chat or sub-agent, writes its own frontier at a milestone it picks, sending only changes to numbered lists held on disk, and the plugin installs it with the user's words and standing orders verbatim and the facts it recorded as they happened. `docs/spec.md` is the behavioural spec.
 
+One foundation, two adapters: `core/` holds the rules of both engines, the Claude Code adapter (`hooks/`, `src/`) and the omp extension (`omp/`) stand on it, and this file is about the Claude Code adapter where it does not name `core/` or `omp/`. A rule `core/` holds is never kept beside it in an adapter. Both take two settings every size follows from: `HANDOFF_COMPACTION_START` and `HANDOFF_COMPACTION_CEILING` in Claude Code, `start` and `ceiling` in omp's `extensions/professor-handoff.json` (`/handoff-sizes`).
+
 ## NO CACHE LOST
 
 Binds every change to the plugin.
@@ -72,7 +74,7 @@ Refresh the installed copy with `claude plugin marketplace update` as written, n
 - A new option adds its variable to `OPTION_ENV` (`plugins/handoff-compaction/src/options.ts`), a literal `readOptionVar` line to the adapter and its options-table entry in `docs/reference.md`; `tests/register.test.ts` holds the literals to `OPTION_ENV`. A new option variable or `$` path also joins `ENV_NAMES` or `PATHS` in `scripts/replay/recorder.ts` (`$` paths wrapped there too), and an option `OPTIONS_SINCE_RECORDING` in `tests/fakes/replay-engine.ts`.
 - A version bump moves `plugins/handoff-compaction/.claude-plugin/plugin.json`, `package.json` (and its lockfile), `PLUGIN_VERSION` in `plugins/handoff-compaction/src/wake.ts` and the README badge together; installed copies update only on a new version.
 - The README tests badge states the count `npm test` passes, held by `npm run release:check`.
-- Defaults live in two places only, and agree: `plugins/handoff-compaction/src/options.ts` (`DEFAULT_*`, `MARKED_SUBAGENT_MAX_CONTEXT`) and the options table in `docs/reference.md`; this file names an option, never its default number.
+- Defaults live in code and in the options table of `docs/reference.md`, and agree: `plugins/handoff-compaction/core/sizes.ts` (`DEFAULTS`: the start and ceiling of both adapters) and `plugins/handoff-compaction/src/options.ts` (`DEFAULT_*`, `MARKED_SUBAGENT_MAX_CONTEXT`); this file names an option, never its default number.
 - The README stays a one-minute page for a person: what it is, install, one benchmark table; an option, an argument, an edge case or a caveat goes to `docs/reference.md`, never the README.
 - The README benchmark reports measured runs only; a figure the code has changed since is labelled not re-measured.
 - Public repo: no machine-absolute paths, personal data or private project names in a tracked file.

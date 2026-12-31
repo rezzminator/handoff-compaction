@@ -881,7 +881,7 @@ function tablesOf(st: State, $: EngineInterface): Promise<boolean> {
     return false;
   })).catch(() => false);
 }
-const TABLE_MAX = 200; // how many calls and cards the session's tables keep, the newest: a call row older than that draws as after a resume, a wake row its one line
+const TABLE_MAX = 200; // how many calls and cards the session's tables keep, the newest: a call row older than that draws from its arguments, a wake row its one line
 /** Writes the session's row tables to `$.state`, from a hook that is not drawing (a write while `ui.render` draws is refused); none after a failed read. The call rows (call-tables.ts) and the cards are kept with the conversation (`lasts`), so a resumed chat draws them as before; a resume draws from the last compaction boundary on, where no kept copy has its original above it, so the copies are not. */
 async function keepTables(st: State, $: EngineInterface): Promise<void> {
   if (!(await tablesOf(st, $))) return;

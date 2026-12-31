@@ -62,7 +62,7 @@ function paint(node: RowNode | string | undefined): string[] {
 
 const call = (over: Partial<CallProps> = {}): CallProps => ({ tool: FORWARD, input: { next: 'x' }, isRunning: false, isErrored: false, ...over });
 const NOTHING: RowNode = { type: 'Box', props: { display: 'none' } };
-const NOT_HELD = "{dim:its other items are not known, and a removed or edited item's old text is cut at 80 characters: the call came before a plugin reload or a resume}";
+const NOT_HELD = "{dim:its other items are not known, and a removed or edited item's old text is cut at 80 characters: the conversation does not keep this call's items}";
 const RULE = `{dim,1row:${'─'.repeat(64)}}`;
 
 describe('callRow: what a handoff_compaction call draws in place of its arguments and result', () => {
@@ -475,7 +475,7 @@ describe('the places row', () => {
       '<places>{1row:{dim:▾ }{dim:places     }3    {success:+ parser}  {error:- old spot}}</>',
       '   {success:▌ }{bold:parser    }{suggestion:src/parse.ts:40}',
       '   {error:▌ }{dim:old spot}',
-      '   {dim:its other places are not known: the call came before a plugin reload or a resume}',
+      "   {dim:its other places are not known: the conversation does not keep this call's places}",
     ]);
   });
 
@@ -653,7 +653,7 @@ describe('the adapter draws a handoff_compaction call as what it did', () => {
     f.presses.get(foldKey(later, 'done'))!(); // a call this process never answered holds no items: its opened list draws what its arguments name
     expect((await shown({ ...props, input: later })).filter((line) => line.startsWith('             '))).toEqual([
       '              <done:1>{success:▌}{dim: 1  }{bold:Parser merge}</>{1row:  {dim:parser merged; 41 tests pass}}',
-      '              {dim:its other items are not known, and a removed or edited item\'s old text is cut at 80 characters: the call came before a plugin reload or a resume}',
+      '              {dim:its other items are not known, and a removed or edited item\'s old text is cut at 80 characters: the conversation does not keep this call\'s items}',
     ]);
     f.presses.get(itemKey(input, 'done', 1))!(), f.presses.get(foldKey(input, 'done'))!(); // a second click closes the card, then the list
     expect((await shown(props)).filter((line) => line.startsWith('             '))).toEqual([]);

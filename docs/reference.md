@@ -129,6 +129,16 @@ An example `settings.json`:
 }
 ```
 
+### omp
+
+The same foundation (`plugins/handoff-compaction/core/`) has a second adapter, an extension for omp (`plugins/handoff-compaction/omp/`). Professor's installer puts it into omp; installing this plugin in Claude Code never loads it. It reads no `HANDOFF_COMPACTION_*` variable. Its two settings are `start` and `ceiling`, what `HANDOFF_COMPACTION_START` and `HANDOFF_COMPACTION_CEILING` set here, with the same defaults and size forms, and the same start, nudge step, stated most and sub-agent ceiling following from them; they are kept in `extensions/professor-handoff.json` under omp's agent directory:
+
+```json
+{ "start": "200k", "ceiling": "70%" }
+```
+
+`/handoff-sizes` shows what is set and what follows from it on the current model, `/handoff-sizes start 200k` or `/handoff-sizes ceiling 70%` sets one, and `/frontier` opens the frontier the model holds. A Haiku model, or a window under 40,000 tokens, keeps omp's own compaction. Its tool takes no `reply`, `storage` or `cache_1h`, and it has no `look_back`.
+
 ### Logs
 
 The plugin writes its logs to `~/.local/state/handoff-compaction/logs/`, or to `$PLUGIN_LOG_DIR/handoff-compaction/` when `PLUGIN_LOG_DIR` is set:

@@ -2,6 +2,8 @@
 
 This is the full behaviour of the plugin: every rule, limit and edge case the code holds. Start with the [README](../README.md) to install it; option defaults live only in the reference's [Options](./reference.md#options) table.
 
+The rules of lists and goals, item titles, sizes, the wake's sections, line ranges and an item's row breaks are `core/`, shared with the omp extension ([reference](./reference.md#omp)); this document is the behaviour of the Claude Code adapter.
+
 ## What a compaction keeps
 
 - ✍️ **The model writes the frontier, change by change.** `handoff_compaction`
@@ -698,7 +700,8 @@ A `handoff_compaction` call's own row is drawn the same way (`callRow`,
 what the call did in place of its raw arguments, as an index, and the result
 block under it draws nothing (`statLines`, `callStats`). What Claude Code
 measured of the call's request is kept per call in the session's `$.state`
-(`calls`), so a plugin reload draws the row the same.
+(`calls`), kept with the conversation as the cards are, so a plugin reload and a
+resumed chat draw the row the same.
 
 ```text
 ● handoff_compaction  frontier updated · compacts from 125k, the context is at 41k
@@ -806,19 +809,21 @@ capital, a quote or a code span ends a row, nothing inside brackets, a code
 span or double quotes splits, and no word is changed (only the separator a row
 break replaces and a code span's backticks leave); code spans are coloured.
 Under an edited item's text its change stays on one line (words lost red, an
-arrow, words gained green, between the nearest unchanged words). A removed
+arrow, words gained green, between the nearest unchanged words), and under a
+dim `before` the old text stands whole, set the same way and dim. A removed
 item's card is dim.
 
 Under an index of two or more items the line `open all N` turns every item of
 the list over (opened ones closed, closed ones opened; it then reads `close
 all N`).
 
-The items are held with the call's measures for the newest 20 calls; an older
-call, or one made before a plugin reload, draws what its arguments and its
-result name (an added item with the title and waits it was sent with, a
-removed or edited item's old text cut at 80 characters) and says its other
-items are not known. Which folds are open is held in memory, so a reload or a
-restart folds them. Fold keys: a list's
+The items are held with the call's measures, in at most 90,000 characters of
+the `calls` value, the newest calls first, an item the calls share held once. A
+call whose items no longer fit, or one older than the value holds, draws what
+its arguments and its result name (an added item with the title and waits it
+was sent with, a removed or edited item's old text cut at 80 characters) and
+says its other items are not known. Which folds are open is held in memory, so a
+reload or a restart folds them. Fold keys: a list's
 `handoff-compaction:call:{call key}:{list}` (`foldKey`), an item's the same
 plus `:{item number}` (`itemKey`), the turn-over's plus `:all` (`allKey`); the
 places', storage's and skills' folds take `places`, `storage` or `skills` where
@@ -1149,6 +1154,10 @@ the option off, and sub-agents and ignored models never fork.
   same store door and the same fork wake; the `fork` row has `route:
   "complete"` and `refused:` the refusal, a fork's `route: "fork"`, and the
   screen lines say the frontier came from the plugin's own request.
+- A `handoff_compaction` call of main's own stored while the reply was being
+  written wins: the fork's reply is dropped, as it would store the same items
+  again, and main's frontier installs; the `fork` row says `overtaken: true` and
+  one screen line says so.
 - A failure never holds the `/compact`: an abort, an API error, an empty
   reply, a reply holding no JSON object, a call that threw, a reply the store
   did not take, or a transcript too large for the own request (`too-large`)

@@ -161,14 +161,14 @@ type Mark = '+' | '~' | '-';
 /** An item as a list's opened line draws it; `mark`, what the call did to it; `was`, the text an edited one had. */
 type Shown = { id?: number; text: string; mark?: Mark; was?: string; title?: string; waits?: string };
 const MARK_COLOR = { '+': 'success', '~': 'warning', '-': 'error' } as const;
-const NOT_HELD = `its other items are not known, and a removed or edited item's old text is cut at ${LEFT_SHOWN_CHARS} characters: the call came before a plugin reload or a resume`;
+const NOT_HELD = `its other items are not known, and a removed or edited item's old text is cut at ${LEFT_SHOWN_CHARS} characters: the conversation does not keep this call's items`;
 /** How much of an edit's line is drawn: the unchanged words either side of the change, and each side of the change itself. */
 const CHANGE_CONTEXT = 20, CHANGE_PART = 40;
 /** The characters of names a list's folded line draws for one kind of change, or for the items it holds, before `+N more`; and of an item's text its index row carries, more than the widest surface shows. */
 const NAMES_CHARS = 56, SNIPPET_CHARS = 240;
 /** The widest the name column of an opened place, file or skill stands: a longer name wraps inside it, so the column beside it stays aligned. */
 const NAME_WIDTH = 28;
-const NOT_HELD_PLACES = 'its other places are not known: the call came before a plugin reload or a resume';
+const NOT_HELD_PLACES = "its other places are not known: the conversation does not keep this call's places";
 /** The characters of an untitled item's opening words its index row's toggle holds. */
 const LEAD_CHARS = 28;
 /** An opened item's card: as wide as a line reads well, narrower where the surface is. */

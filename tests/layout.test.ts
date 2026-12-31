@@ -79,6 +79,14 @@ function overLong(list: readonly File[], limit: (path: string) => number): strin
   return enumerated(list).filter((f) => f.text.split('\n').length - (f.text.endsWith('\n') ? 1 : 0) > limit(f.path)).map((f) => f.path);
 }
 const limit = (path: string): number => (path === ADAPTER ? 1155 : path.startsWith(`${PLUGIN}/src/`) ? 500 : 800);
+/** Gate 6: each import of `list` that leaves the folders `within`; with `node`, Node's own modules are inside. A package is outside: it is some engine's. */
+function foreignImports(list: readonly File[], within: readonly string[], node = false): string[] {
+  return enumerated(list).flatMap((f) => [...f.text.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/(?:^(?:(?:import|export)\b[^'"\n]*?\bfrom|\}\s*from|import)\s*|\bimport\(\s*)['"]([^'"\n]+)['"]/gm)]
+    .map((m) => m[1]!)
+    .filter((spec) => (spec.startsWith('.') ? !within.some((dir) => join(f.path, '..', spec).startsWith(`${dir}/`)) : !(node && spec.startsWith('node:'))))
+    .map((spec) => `${f.path} imports ${spec}`));
+}
+const CORE = `${PLUGIN}/core`, OMP = `${PLUGIN}/omp`;
 
 const pluginTs = files(PLUGIN, (p) => p.endsWith('.ts'));
 const sources = files(`${PLUGIN}/src`, (p) => p.endsWith('.ts'));
@@ -151,6 +159,18 @@ describe('layout gates (D22)', () => {
   // A2: a write of 4 MiB or more fails the hook; the adapter writes only through its one file seam (fsOf, the frontier's own small files), so no transcript or wake is ever written whole.
   it('the adapter writes files through one seam alone (A2: every $.fs.write below 4 MiB)', () => {
     expect(readFileSync(join(ROOT, ADAPTER), 'utf8').match(/\$\.fs\.(write|append)\b/g)).toEqual(['$.fs.write']);
+  });
+
+  it('(6) names an import that leaves its part\'s folders', () => {
+    const core = [{ path: `${CORE}/a.ts`, text: "import type { B } from './b.ts';\nimport { c } from '../src/c';\nexport * from '../omp/d.ts';\nimport 'node:fs';\n// from '../hooks/x'\n" }];
+    const omp = [{ path: `${OMP}/a.ts`, text: "import { b } from '../core/b.ts';\nimport fs from 'node:fs';\nimport type { E } from '@oh-my-pi/pi-coding-agent';\nconst f = await import('../hooks/f');\n" }];
+    expect([foreignImports(core, [CORE]), foreignImports(omp, [CORE, OMP], true)]).toEqual([
+      [`${CORE}/a.ts imports ../src/c`, `${CORE}/a.ts imports ../omp/d.ts`, `${CORE}/a.ts imports node:fs`],
+      [`${OMP}/a.ts imports @oh-my-pi/pi-coding-agent`, `${OMP}/a.ts imports ../hooks/f`],
+    ]);
+  });
+  it('(6) core/ imports only itself: no engine, nothing of hooks/, src/ or omp/; omp/ imports core/, itself and Node', () => {
+    expect([foreignImports(files(CORE), [CORE]), foreignImports(files(OMP), [CORE, OMP], true)]).toEqual([[], []]);
   });
 
   it('(5) names a file over its line limit', () => {
