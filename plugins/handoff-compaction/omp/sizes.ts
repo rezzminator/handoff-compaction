@@ -14,7 +14,6 @@ export type Config = { start: Written; ceiling: Written };
 /** A smaller window has no room for this: such a model keeps omp's own compaction, as Haiku does. */
 const WINDOW_LEAST = 40_000;
 
-
 export const isSetting = (key: string): key is keyof Settings => Object.hasOwn(DEFAULTS, key);
 
 /** The user's sizes, a default for each he did not set. `raw`: the file as it stands, absent when it cannot be read. */

@@ -1,3 +1,4 @@
+import { FRONTIER_MOST_TOKENS } from '../core/frontier';
 import { asSize, DEFAULTS, SIZE_FORMS, tokensIn, type Settings, type Size } from '../core/sizes';
 import { callAborted } from './bounded';
 import { absent } from './disk';
@@ -52,7 +53,7 @@ export const DEFAULT_SUBAGENT_CALL_COMPACTS: readonly string[] = [];
 /** The frontier's size, in characters of every live item, place and next, past which the result of a call whose lists hold no item asks for a shorter goals and next (lists.ts `sizeLines`): 1.5 times the 8,000 a whole-rewrite frontier stayed near, a design budget to tune, never a measured size. */
 export const DEFAULT_FRONTIER_WARN_CHARS = 12_000;
 /** The frontier's size in tokens past which the wake and the notices ask for a whole rewrite, a `rewrite: true` call (frontier-rewrite.ts `oversized`): a design budget to tune, never a measured size; 0 turns the flow off. */
-export const DEFAULT_FRONTIER_MAX_TOKENS = 25_000;
+export const DEFAULT_FRONTIER_MAX_TOKENS = FRONTIER_MOST_TOKENS;
 /** The debug log (`debug.jsonl`): a row at every step. */
 export const DEFAULT_DEBUG = true;
 /** A /compact the user types in an idle main chat gets a frontier written by a fork of main (fork.ts): off, Claude Code's own summary runs, as for every other /compact. */

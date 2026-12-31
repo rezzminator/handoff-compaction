@@ -1,7 +1,8 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { descriptionOf, keepLines, keepOutcome, pinned, pinnedBy, skillSplit, skillsNamed, FRONTMATTER_KEEP, SKILL_MAX_CHARS } from '../plugins/handoff-compaction/src/carry.ts';
+import { descriptionOf, keepLines, keepOutcome, pinned, pinnedBy, skillSplit, skillsNamed, FRONTMATTER_KEEP } from '../plugins/handoff-compaction/src/carry.ts';
+import { SKILL_MAX_CHARS } from '../plugins/handoff-compaction/core/limits.ts';
 import { fakeEngine, usage, type Script } from './fakes/engine.ts';
 
 // What a wake carries whole and what it lists: a skill's text only when pinned; every other skill by name.

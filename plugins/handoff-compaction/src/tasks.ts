@@ -3,6 +3,7 @@
 // journal: a new process's commands are gone, as its snapshot is.
 // A save `$.state` refuses is marked in a file, so a plugin reload never reads the older record as current.
 
+import { COMMAND_MAX_CHARS } from '../core/limits';
 import type { Fs } from './disk';
 import type { PartyKey } from './ledger';
 
@@ -204,9 +205,6 @@ export async function noteEnds(store: TaskStore, text: string): Promise<void> {
 export async function noteOwnerEnd(store: TaskStore, party: PartyKey): Promise<void> {
   if (store.log()?.open.some((c) => c.endsWithOwner === true && c.party === party) === true) await changeTasks(store, (log) => ownerEnded(log, party));
 }
-
-/** A started command's length in a wake, as Claude Code cuts a Stop event's. */
-const COMMAND_MAX_CHARS = 1_000;
 
 type SectionFacts = {
   shells?: { at: number; tasks: readonly { id: string; type: string; status: string; description: string; command?: string }[]; crons: readonly { id: string; schedule: string; recurring: boolean; prompt: string }[] };

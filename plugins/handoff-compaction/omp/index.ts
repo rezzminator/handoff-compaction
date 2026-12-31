@@ -11,7 +11,8 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { grown, reaches } from "../core/sizes.ts";
 import { applyCall, emptyFrontier, isEmpty, KEEP, oversized, type Applied, type Change, type Frontier, type Stored } from "./apply.ts";
-import { CLOCK, COMMANDS_SHOWN, factsOf, factsText, keptSaid, sinceClear, textOf, TYPED } from "./facts.ts";
+import { COMMANDS_KEPT } from "../core/limits.ts";
+import { CLOCK, factsOf, factsText, keptSaid, sinceClear, textOf, TYPED } from "./facts.ts";
 import { localNames, localRoot, readCarried } from "./files.ts";
 import { modelId, modelsNamed } from "./models.ts";
 import { canvas, fullScreen, keepClicks, keepOrder, loadKit, openIn, ROW, Rows, turnIn, WRITING, type Done, type Kit, type Screen, type Theme, type Wake, type Node } from "./rows.ts";
@@ -306,7 +307,7 @@ async function compactionOf({ firstKeptEntryId, tokensBefore }: Preparation, own
 		unread,
 		said: [keptSaid(said).length, said.length],
 		files: facts.files.map(({ path, tag }) => `${tag} ${path}`),
-		commands: facts.commands.slice(0, COMMANDS_SHOWN).map((c) => c.intent ?? shorten(oneLine(c.command), 80)),
+		commands: facts.commands.slice(0, COMMANDS_KEPT).map((c) => c.intent ?? shorten(oneLine(c.command), 80)),
 		todos: facts.todos,
 		jobs: jobs.map((j) => `${j.id}  ${j.label}`),
 		kept: facts.skills.filter((s) => held.skills.includes(s.name)).map((s) => s.name),

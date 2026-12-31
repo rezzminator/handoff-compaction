@@ -2,6 +2,8 @@
 // input Claude Code could not parse: its brackets are balanced and it is read again. Hand-written: the plugin's sandbox
 // loads no dependency, and the slips are few and known.
 
+import { isObject } from '../core/frontier';
+
 const CLOSER: Record<string, string> = { '{': '}', '[': ']' };
 const BARE_OP = /^(add|remove|edit)\s*:/;
 /** An operation named by the tool-call tag a model leaks when it writes a list's object as nested parameters: `<parameter name="add">[…]</parameter>`. */
@@ -92,8 +94,6 @@ export function repairJson(key: string, text: string): { own: unknown; beside: R
   const { [key]: mine, ...beside } = whole as Record<string, unknown>;
   return { own: mine, beside };
 }
-
-const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
 /**
  * A call whose whole input Claude Code could not parse as JSON: it hands the tool `{__unparsedToolInput: {raw, len}}` in

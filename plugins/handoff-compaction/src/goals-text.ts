@@ -2,11 +2,13 @@
 // state, the orders heading and the notice's words on a first frontier. Wording only, no logic: a lab tunes the goals
 // frontier by swapping this one file whole (scripts/bench/wording.mjs).
 
+import { waitsOn } from '../core/items';
+
 /** A goal's wake line. */
 export const goalHeading = (id: number, text: string): string => `[${id}] ${text}`;
 /** A step's waits as the wake prints it: the state of the agent it names, or the user. */
 export const waitsShown = (waits: string, state?: string): string =>
-  waits.trim().toLowerCase() === 'user' ? ' (waiting on the user)' : ` (waits on ${waits}${state === undefined ? '' : `: ${state}`})`;
+  waits.trim().toLowerCase() === 'user' ? ' (waiting on the user)' : waitsOn(waits, state);
 /** The state of an agent the agent list no longer holds, and of one when the list could not be read. */
 export const WAITS_GONE = 'gone, not in the agent list';
 export const WAITS_UNKNOWN = 'state unknown, the agent list could not be read';

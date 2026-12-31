@@ -5,7 +5,8 @@ import { parseLineRanges } from '../core/ranges';
 import { k, andList } from './nudge';
 import { goalNotes } from './goals-text';
 import type { WakeFile } from './wake';
-import { kind, LISTS, type Close, type ListName } from '../core/frontier';
+import { isObject, kind, LISTS, type Close, type ListName } from '../core/frontier';
+import { LOAD_FILE_MAX_LINES } from '../core/limits';
 import { listApply, missingOf, placesApply, textApply, TEXTS, type Held, type Left, type ListCount, type TextName } from './lists';
 import { closeGoals, objectiveChange } from './goals';
 import { repairJson, unparsedCall } from './repair';
@@ -13,10 +14,6 @@ import { callWaits } from './decide';
 import { keepNamesOf, type KeepName } from './carry';
 
 // Format caps: design budgets on what the model may send, never a measured size.
-/** Lines one load file carries: a plan, a spec or a module in hand reads whole, and a longer one names where to Read the rest. */
-export const LOAD_FILE_MAX_LINES = 250;
-/** The most characters one file the plugin picked carries at a mechanical install: 250 lines of 160. A file of few, enormous lines is cut here, where the line cap never bites. */
-export const LOAD_FILE_MAX_CHARS = 40_000;
 /** A load file's `why`: one line saying what it is for; a longer one is cut to it. */
 export const WHY_MAX_CHARS = 200;
 
@@ -75,7 +72,6 @@ const flagOf = (field: string, v: unknown, fallback?: boolean): { on?: boolean; 
 export const isAbsolutePath = (p: string): boolean => /^(\/|[A-Za-z]:[\\/]|\\\\)/.test(p);
 /** `path` in `dir`: the session's directory, its trailing separators and the path's leading `./` dropped. */
 const inDir = (dir: string, path: string): string => `${dir.replace(/[\\/]+$/, '')}/${path.replace(/^(\.[\\/])+/, '')}`;
-const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
 const FOLD = /<\/(\w+)>\s*<parameter name="(\w+)">/g;
 

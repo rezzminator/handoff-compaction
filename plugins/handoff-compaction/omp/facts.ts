@@ -1,6 +1,7 @@
 // What happened in the chat, read from omp's raw branch, and how the wake shows it: a shake empties the calls it cut
 // everywhere else, so nothing here is read from the context a model sees.
 import { isObject } from "../core/frontier.ts";
+import { COMMAND_MAX_CHARS, COMMANDS_KEPT, FILES_MAX, SKILL_MAX_CHARS } from "../core/limits.ts";
 import { holdsTask, skillName, type Frontier } from "./apply.ts";
 import { pathAt } from "./files.ts";
 import { block, cutAt, TEXT } from "./text.ts";
@@ -12,10 +13,6 @@ export const TYPED = "professor-handoff-typed";
 export const TAKEN = "professor-handoff-taken";
 /** The user's newest messages the wake carries whole, in words. */
 const WORDS_KEPT = 4_000;
-const SKILL_MOST = 20_000;
-const FILES_SHOWN = 15;
-export const COMMANDS_SHOWN = 20;
-const COMMAND_CHARS = 1_000;
 
 /** The local time as `2026-12-31 07:22`. */
 export const CLOCK = new Intl.DateTimeFormat("sv", { dateStyle: "short", timeStyle: "short" });
@@ -137,13 +134,13 @@ export function factsText(facts: Facts, f: Frontier, now: { id: string; record?:
 		...block(TEXT.task, now.sub && facts.task && !holdsTask(f) ? [facts.task] : []),
 		...messages(TEXT.parentHead, facts.parent),
 		...messages(TEXT.userHead, facts.said),
-		...block(TEXT.filesHead, facts.files.slice(0, FILES_SHOWN).map(({ path, tag }) => `${tag} ${path}`)),
-		...block(TEXT.commandsHead, facts.commands.slice(0, COMMANDS_SHOWN).map((c) => `### ${c.intent ?? TEXT.noIntent}\n${cutAt(c.command, COMMAND_CHARS)}`)),
+		...block(TEXT.filesHead, facts.files.slice(0, FILES_MAX).map(({ path, tag }) => `${tag} ${path}`)),
+		...block(TEXT.commandsHead, facts.commands.slice(0, COMMANDS_KEPT).map((c) => `### ${c.intent ?? TEXT.noIntent}\n${cutAt(c.command, COMMAND_MAX_CHARS)}`)),
 		...block(TEXT.todosHead, facts.todos.flatMap((p) => [`### ${p.name}`, ...p.tasks.map((t) => `- [${t.status}] ${t.content}`)])),
 		...block(TEXT.jobsHead, now.jobs?.length === 0 ? [TEXT.none] : (now.jobs ?? []).map((j) => `- ${j.id} ${j.type}: ${j.label}`)),
 		...block(TEXT.carriedHead, now.carried.flatMap((c) => (c.text === undefined ? [] : [TEXT.marked("file", { path: c.path, lines: c.lines, why: c.why }, c.text)]))),
 		...block(TEXT.notCarriedHead, now.carried.flatMap((c) => (c.problem === undefined ? [] : [`- ${c.path}: ${c.problem}`]))),
-		...block(TEXT.skillsHead, inForce.map((s) => TEXT.marked(s.command ? "command" : "skill", { name: s.name, path: s.path }, cutAt(s.text, SKILL_MOST)))),
+		...block(TEXT.skillsHead, inForce.map((s) => TEXT.marked(s.command ? "command" : "skill", { name: s.name, path: s.path }, cutAt(s.text, SKILL_MAX_CHARS)))),
 		...block(TEXT.skillsGoneHead, dropped.map((s) => (s.command ? TEXT.commandGone(s.name, now.record ?? `history://${now.id}`) : TEXT.skillGone(s.name)))),
 		...block(TEXT.localHead, now.local.map((name) => `- ${name}`)),
 	].join("\n\n");

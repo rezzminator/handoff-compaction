@@ -1,7 +1,8 @@
 import { SUBAGENT_SUFFIX } from '../plugins/handoff-compaction/src/base-prompt.ts';
 import { describe, expect, it } from 'vitest';
 import type { BuiltMessage } from '../plugins/handoff-compaction/src/kept.ts';
-import { buildWake, COMMANDS_KEPT, forkWake, landedLine, mechanicalWake, recentFiles, RECENT_FILES_KEPT, wakeBudget, type WakeFacts } from '../plugins/handoff-compaction/src/wake.ts';
+import { COMMANDS_KEPT } from '../plugins/handoff-compaction/core/limits.ts';
+import { buildWake, forkWake, landedLine, mechanicalWake, recentFiles, RECENT_FILES_KEPT, wakeBudget, type WakeFacts } from '../plugins/handoff-compaction/src/wake.ts';
 import { assistant, results, user, type Msg } from './fakes/messages.ts';
 import { wakeRow, type RowNode } from '../plugins/handoff-compaction/src/wake-row.ts';
 import { PLUGIN_VERSION } from '../plugins/handoff-compaction/src/wake.ts';

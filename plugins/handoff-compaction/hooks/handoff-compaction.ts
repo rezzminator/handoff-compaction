@@ -2,7 +2,7 @@ import type { EngineInterface, RenderElement, On, PluginOptions, Register, Sessi
 import { autoUpdateStart } from '../src/auto-update'; import { precomputeNotice, precomputeOff } from '../src/precompute';
 import { installPingSend, type InstallPingIo } from '../src/install-ping';
 import { bounded, callAborted, chainsSettled, fsAborted, HookAborted, hookAborted, OneRun, unlessAborted, untilAborted, Once, throwIfAborted } from '../src/bounded'; import { type HookDoors } from '../src/hook-run';
-import { applyCall, experimental, isAbsolutePath, parseCall, loadFileNote, readLoadFiles, receipt, LOAD_FILE_MAX_CHARS, toolInput, type FileCheck, type LoadFile } from '../src/frontier';
+import { applyCall, experimental, isAbsolutePath, parseCall, loadFileNote, readLoadFiles, receipt, toolInput, type FileCheck, type LoadFile } from '../src/frontier'; import { LOAD_FILE_MAX_CHARS } from '../core/limits';
 import { descriptionOf, keepLines, keepOutcome, pinnedBy, skillSplit, skillsNamed } from '../src/carry';
 import { emptyHeld, frontierSize, missingOf, num, sizeLines, type Held } from '../src/lists';
 import { absent, loadParty, partyRoot, STATE_DIR, notSaved, NO_FOLDER, COPY_MEANS, UNREAD_MEANS, type FileProblem, type Fs } from '../src/disk'; import { stateRetentionArgv, STATE_RETENTION_DAYS } from '../src/state-retention'; import { renameFolders } from '../src/rename';

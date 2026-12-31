@@ -1,7 +1,8 @@
 // The documents a sub-agent's brief names. A brief that hands its rules to a file ("build per /flight/spec.md") leaves
 // that file's text to the party's context, which a compaction drops. Every wake reads them in again: `briefFiles` picks them, `readBriefFiles` reads them at
 // install within one budget. Pure but for the `read` the adapter hands in.
-import { LOAD_FILE_MAX_CHARS, sliceFile } from './frontier';
+import { LOAD_FILE_MAX_CHARS } from '../core/limits';
+import { sliceFile } from './frontier';
 import type { WakeFile } from './wake';
 import type { FileTag } from './work';
 

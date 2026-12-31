@@ -28,6 +28,10 @@ export const unchangedTag = (n: number): string => (n < 1 ? '' : ` [${n} round${
 /** The tag `unchangedTag` writes, as it is found in a text. */
 export const UNCHANGED_TAG = /\s*\[\d+ rounds? unchanged\]/;
 const TAG_AT_END = new RegExp(`${UNCHANGED_TAG.source}\\s*$`);
+/** What a wake ends a step with that waits on an agent, with the state the engine knows of it. */
+export const waitsOn = (on: string, state?: string): string => ` (waits on ${on}${state === undefined ? '' : `: ${state}`})`;
+/** The waits a wake ends a step with, as they are found in a text; ` (waiting on the user)` is Claude Code's. */
+export const WAITS_SHOWN = /\s*\((?:waits on ([^():]+)(?::[^()]*)?|(waiting on the user))\)$/;
 /** An item's text as sent, without a tag the model copied back from a wake. */
 export const untagged = (text: string): string => text.replace(TAG_AT_END, '');
 

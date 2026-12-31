@@ -7,6 +7,7 @@
 // fork of main spawned while it is active follows it, as the fork shares main's cached prefix. Pure: the adapter holds
 // and writes what each function returns, writes its rows as debug rows and says its line.
 
+import { isObject } from '../core/frontier';
 import type { Bounded } from './bounded';
 
 /** Main's switch as the plugin holds it and keeps it in `state.json`'s `modelSwitch` (disk.ts). `pending`: asked, not begun, waiting for main's next compaction; `armed` once one was known before main's next request, which begins it. `active`: begun, each main request given `model` while Claude Code names `from`; `took` once one was answered by a model other than `from`; `answered`, the id that answered main's newest request since it took; `was`, the model answering the party when this switch began in place of an earlier one that took (that one's `answered`, else its `model`), kept until the first answer settles the switch. `forks`: each fork that follows a switch, by agent id, kept while the conversation lives (a finished fork can be resumed), past the switch's end too. */
@@ -284,7 +285,6 @@ export function switchAnswered(held: ModelSwitch | undefined, given: string, ans
 
 /** `state.json`'s `modelSwitch` (or the old layout's `model-switch.json`) as read: the switch it holds (none for `{}`), or undefined when it holds no switch (a bad `pending`, `active` or `forks` entry). An arm is kept: main's next request, in this process or after a restart, is still the first after that compaction, as any request since would have begun the switch. An earlier file's `at` (`request`, `compaction`) says no such thing and reads as waiting for a compaction. */
 export function switchRead(value: unknown): { modelSwitch?: ModelSwitch } | undefined {
-  const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
   const name = (v: unknown): v is string => typeof v === 'string' && v.trim() !== '';
   if (!isObject(value)) return undefined;
   const { pending, active, forks } = value, out: ModelSwitch = {};

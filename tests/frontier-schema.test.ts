@@ -1,7 +1,8 @@
 // The handoff_compaction tool as registered (frontier-schema.ts): its name, and every field's schema and description, exact.
 import { describe, expect, it } from 'vitest';
 import { FORWARD_INPUT_SCHEMA, FORWARD_TOOL, FORWARD_TOOL_DESCRIPTION } from '../plugins/handoff-compaction/src/frontier-schema.ts';
-import { LOAD_FILE_MAX_LINES, WHY_MAX_CHARS } from '../plugins/handoff-compaction/src/frontier.ts';
+import { LOAD_FILE_MAX_LINES } from '../plugins/handoff-compaction/core/limits.ts';
+import { WHY_MAX_CHARS } from '../plugins/handoff-compaction/src/frontier.ts';
 
 const list = (description: string) => ({ type: 'object', additionalProperties: false, description, properties: { add: { type: 'array' }, remove: { type: 'array', items: { type: 'integer' } }, edit: { type: 'array', items: { type: 'object', required: ['id'] } } } });
 const WORDS = {

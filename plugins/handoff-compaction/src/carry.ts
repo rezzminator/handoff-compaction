@@ -6,14 +6,13 @@
 
 import { andList } from './nudge';
 import { kind } from '../core/frontier';
+import { SKILL_MAX_CHARS } from '../core/limits';
 
 /** The frontmatter key that pins a skill or command whole in every wake: `handoff-compaction-keep: true`. */
 export const FRONTMATTER_KEEP = 'handoff-compaction-keep';
 /** The HANDOFF_COMPACTION_KEEP_SKILLS name that pins every skill and command. */
 export const KEEP_ALL = '*';
 
-/** One skill's carried text: Claude Code's own 5,000 tokens a skill after compaction, at its 4 characters a token; a design budget in characters, never a measured token count. */
-export const SKILL_MAX_CHARS = 20_000;
 /** All carried skills together: Claude Code's own 25,000 tokens for skills after compaction, at its 4 characters a token; a design budget in characters, never a measured token count. */
 export const SKILLS_MAX_CHARS = 100_000;
 /** What ends a skill cut to SKILL_MAX_CHARS, Claude Code's own marker, verbatim. */

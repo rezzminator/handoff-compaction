@@ -3,17 +3,14 @@ import { createReadStream } from "node:fs";
 import { readdir, stat } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { LOAD_FILE_MAX_CHARS, LOAD_FILE_MAX_LINES } from "../core/limits.ts";
 import { parseLineRanges } from "../core/ranges.ts";
 import type { LoadFile } from "./apply.ts";
 import type { Ctx } from "./index.ts";
 import { codeOf, cutAt, FILE_READ, TEXT } from "./text.ts";
 import type { Carried } from "./types.ts";
 
-const FILE_LINES = 250;
-/** Where a carried file of few, enormous lines is cut. */
-const FILE_CHARS = 40_000;
-
-/** The lines of a file a call asked for, at most FILE_LINES of them; what lies between two ranges is named. `part`: `text` is only the file's start. */
+/** The lines of a file a call asked for, at most LOAD_FILE_MAX_LINES of them; what lies between two ranges is named. `part`: `text` is only the file's start. */
 export function sliceFile(text: string, ranges?: string, part = false): { text: string } | { problem: string } {
 	if (text.includes("\0")) return { problem: TEXT.noText };
 	const lines = text.replace(/\n$/, "").split("\n");
@@ -27,7 +24,7 @@ export function sliceFile(text: string, ranges?: string, part = false): { text: 
 	let rest = 0;
 	for (const { from, to } of wanted)
 		for (let n = Math.max(from, last + 1); n <= Math.min(to, lines.length); n++) {
-			if (shown === FILE_LINES) {
+			if (shown === LOAD_FILE_MAX_LINES) {
 				left++;
 				rest ||= n;
 			} else {
@@ -39,7 +36,7 @@ export function sliceFile(text: string, ranges?: string, part = false): { text: 
 		}
 	if (shown === 0) return { problem: past.join("; ") };
 	if (left > 0) out.push(TEXT.more(left, rest));
-	return { text: [cutAt(out.join("\n"), FILE_CHARS), ...past.map((p) => `[${p}]`), ...(part ? [TEXT.readPart] : [])].join("\n") };
+	return { text: [cutAt(out.join("\n"), LOAD_FILE_MAX_CHARS), ...past.map((p) => `[${p}]`), ...(part ? [TEXT.readPart] : [])].join("\n") };
 }
 
 /** Where `path` points: under the chat's `local://` folder when `local` gives it, the home folder, or `cwd`. */

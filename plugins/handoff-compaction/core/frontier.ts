@@ -1,7 +1,7 @@
 // The frontier's rules, the same in both engines: numbered lists a call changes by item number, goals a call closes,
 // places and next. A number is per list, starts at 1, never shifts and is never reused. What cannot be read is a note,
 // never a refusal; each adapter words its own notes (`Words`) and draws the changes. Nothing here knows an engine.
-import { sameItem, titleOf, unnumbered, untagged } from './items.ts';
+import { sameItem, titleOf, unnumbered, untagged, WAITS_SHOWN } from './items.ts';
 import { closedItem, NO_RESULT } from './words.ts';
 
 /** The lists, in the order a call's changes are applied and its result lines read. */
@@ -74,8 +74,6 @@ const say = (notes: string[], note: string | undefined): void => void (note === 
 
 /** The keys an item may carry, and the one list each list-bound key is for. */
 const ITEM_KEYS: Record<string, ListName | undefined> = { text: undefined, title: undefined, before: 'remaining', waits: 'remaining' };
-/** The waits a wake writes after a step, copied back with its text. */
-const WAITS_SHOWN = /\s*\((?:waits on ([^():]+)(?::[^()]*)?|(waiting on the user))\)$/;
 
 /** An item's text as sent, without what a model copies back from a wake: its number, its tag and, on a step, its waits. */
 function copied(list: ListName, sent: string, id?: number): { text: string; waits?: string } {

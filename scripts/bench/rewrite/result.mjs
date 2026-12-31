@@ -14,7 +14,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const [scratch, out, ...rest] = process.argv.slice(2);
 const arg = (name) => { const i = rest.indexOf(`--${name}`); return i < 0 ? undefined : rest[i + 1]; };
 const LISTS = ['orders', 'decisions', 'done', 'remaining', 'blocked', 'findings'];
-const CHARS_PER_TOKEN = 2; // frontier-rewrite.ts FRONTIER_CHARS_PER_TOKEN
+const CHARS_PER_TOKEN = 2; // core/frontier.ts FRONTIER_CHARS_PER_TOKEN
 
 /** Characters of a frontier as lists.ts `frontierSize` counts them: every item text, the objective and next. */
 function size(lists, objective, next) {

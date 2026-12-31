@@ -19,6 +19,13 @@ export const NO_RESULT = '(no result given)';
 export const placedLine = (set: number, removed: number): string => `Places: ${[...(set > 0 ? [`${set} set`] : []), ...(removed > 0 ? [`${removed} removed`] : [])].join(', ')}`;
 export const nextKeptLine = (next: string): string => `next kept: ${next}`;
 
+/** Notes on a change that had nothing to act on; `at` is its place in the call. */
+export const notLiveNote = (at: string, id: number): string => `${at}: [${id}] is not a live item: skipped.`;
+export const alsoRemovedNote = (at: string, id: number): string => `${at}: [${id}] is also removed: removed.`;
+export const sameNote = (at: string, id: number): string => `${at}: [${id}] already reads so: unchanged.`;
+export const addedLastNote = (at: string, id: number): string => `${at}.before: [${id}] is not a live step: added last.`;
+export const placeNotHeldNote = (key: string): string => `places["${key}"] is not held: nothing removed.`;
+
 /** The orders' wake heading. */
 export const ORDERS_HEADING = '## Standing orders — each binds until the user lifts it or the goal it was given for is closed';
 export const GOALS_HEADING = '## Goals';

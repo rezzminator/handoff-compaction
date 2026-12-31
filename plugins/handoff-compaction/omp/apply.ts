@@ -22,9 +22,9 @@ export type Frontier = {
 	files?: LoadFile[];
 	model?: { id: string; from: string };
 };
-/** One thing a call did, kept as data so that a row can be drawn from it without reading text. */
 /** A list change as omp keeps it: its items hold their round. */
 type ItemChange = Omit<ListChange, "old" | "new"> & { old?: Item; new?: Item };
+/** One thing a call did, kept as data so that a row can be drawn from it without reading text. */
 export type Change = ItemChange | PlaceChange | { list: "next"; op: "add" | "remove" | "edit"; old?: string; new?: string };
 /** What a call leaves in the session. `tokens`: the context when it was made. `call`: its id, unless a side turn made it. */
 export type Stored = { frontier: Frontier; changes: Change[]; rewrote: boolean; tokens?: number; call?: string };

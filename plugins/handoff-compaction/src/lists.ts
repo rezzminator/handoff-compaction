@@ -4,7 +4,7 @@
 import { frontierSize as coreFrontierSize, holdsTask as coreHoldsTask, emptyLists, isObject, kind, LISTS, listApply as coreListApply, placesApply as corePlacesApply, readChange, type Close, type FrontierSize, type Item, type List, type ListName, type Lists, type PlaceWords, type Words } from '../core/frontier';
 import { UNCHANGED_TAG } from '../core/items';
 import { itemLine } from '../core/render';
-import { addedLine, editedLine, leftShown, nextKeptLine, placedLine, removedLine, skippedLine, UNCHANGED_NOTE } from '../core/words';
+import { addedLastNote, addedLine, alsoRemovedNote, editedLine, leftShown, nextKeptLine, notLiveNote, placedLine, placeNotHeldNote, removedLine, sameNote, skippedLine, UNCHANGED_NOTE } from '../core/words';
 import type { ModelSwitch } from './model-switch';
 import { goalNotes, shorterLine } from './goals-text';
 
@@ -50,10 +50,10 @@ export const WORDS: Words = {
   editText: (at, sent) => `${at}.text ${typeof sent === 'string' ? 'is blank' : `must be a text; got ${kind(sent)}`}: skipped.`,
   noClose: goalNotes.noClose,
   badClose: (at, sent) => goalNotes.badClose(at, isObject(sent) ? `id ${kind(sent.id)}` : kind(sent)),
-  notLive: (at, id) => `${at}: [${id}] is not a live item: skipped.`,
-  alsoRemoved: (at, id) => `${at}: [${id}] is also removed: removed.`,
-  same: (at, id) => `${at}: [${id}] already reads so: unchanged.`,
-  addedLast: (at, id) => `${at}.before: [${id}] is not a live step: added last.`,
+  notLive: notLiveNote,
+  alsoRemoved: alsoRemovedNote,
+  same: sameNote,
+  addedLast: addedLastNote,
   notOpen: goalNotes.notOpen,
   noResult: goalNotes.noResult,
 };
@@ -118,7 +118,7 @@ export type PlacesOutcome = { places?: Record<string, string>; lines: string[]; 
 const PLACE_WORDS: PlaceWords = {
   notPlaces: (sent) => `places must be an object of {key: place}; got ${kind(sent)}: nothing changed.`,
   emptyKey: () => 'places holds an empty key: skipped.',
-  notHeld: (key) => `places["${key}"] is not held: nothing removed.`,
+  notHeld: placeNotHeldNote,
   notPlace: (key, sent) => `places["${key}"] ${typeof sent !== 'string' ? `must be a text or null; got ${kind(sent)}` : 'is blank'}: skipped.`,
 };
 

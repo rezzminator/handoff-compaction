@@ -1,14 +1,13 @@
 // What the omp adapter puts before a model: `TEXT`, and the small formatting it and the modules share. The sentences
 // Claude Code's adapter says too are core/words.ts's; the rest is omp's own.
-import { unchangedTag } from "../core/items.ts";
 import { FRONTIER_MOST_TOKENS } from "../core/frontier.ts";
-import { addedLine, closedItem, closedLine, editedLine, nextKeptLine, NO_RESULT, ORDERS_HEADING, placedLine, removedLine, skippedLine, UNCHANGED_NOTE } from "../core/words.ts";
+import { waitsOn } from "../core/items.ts";
+import { PROMPT_CHARS } from "../core/limits.ts";
+import { addedLastNote, addedLine, alsoRemovedNote, closedLine, editedLine, nextKeptLine, notLiveNote, ORDERS_HEADING, placedLine, placeNotHeldNote, removedLine, sameNote, skippedLine, UNCHANGED_NOTE } from "../core/words.ts";
 
 export const NAME = "handoff_compaction";
 /** What is read of a carried file, in bytes. */
 export const FILE_READ = 8_000_000;
-/** The most characters of a message of the user's that the call's note quotes. */
-const PROMPT_CHARS = 300;
 /** The most models a note names for a name that may mean several. */
 const MODELS_SHOWN = 10;
 
@@ -71,19 +70,17 @@ export const TEXT = {
 	removed: removedLine,
 	edited: editedLine,
 	closed: closedLine,
-	closedItem,
-	noResult: NO_RESULT,
 	placed: placedLine,
 	next_: { add: "next set", edit: "next replaced", remove: "next removed" },
 	nextKept: nextKeptLine,
 	already: skippedLine,
 	unread: (at: string, wanted: string) => `${at} is not ${wanted}: skipped.`,
-	notLive: (at: string, id: number) => `${at}: [${id}] is not a live item: skipped.`,
-	alsoGone: (at: string, id: number) => `${at}: [${id}] is also removed: removed.`,
-	same: (at: string, id: number) => `${at}: [${id}] already reads so: unchanged.`,
-	addedLast: (at: string, id: number) => `${at}.before: [${id}] is not a live step: added last.`,
+	notLive: notLiveNote,
+	alsoGone: alsoRemovedNote,
+	same: sameNote,
+	addedLast: addedLastNote,
 	goalsRemove: "goals.remove: a goal leaves only by close, with its result: nothing removed.",
-	placeGone: (key: string) => `places["${key}"] is not held: nothing removed.`,
+	placeGone: placeNotHeldNote,
 	noField: (key: string) => `${key} is no field: not stored.`,
 	switches: (id: string) => `model: you continue on ${id} from your next compaction on.`,
 	alreadyOn: (id: string) => `model: you are already on ${id}: no switch.`,
@@ -109,8 +106,7 @@ export const TEXT = {
 	].join("\n"),
 	shown: "[handoff-compaction] Old tool output was cut from this chat, your earlier frontier calls with it. This is your frontier with every change they made:",
 	unchanged: UNCHANGED_NOTE,
-	tag: unchangedTag,
-	waits: (on: string) => ` (waits on ${on})`,
+	waits: (on: string) => waitsOn(on),
 
 	ordersHead: ORDERS_HEADING,
 	task: "## Your task message",

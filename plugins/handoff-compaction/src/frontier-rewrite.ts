@@ -7,21 +7,16 @@ import { freeName, writeWhole, type Fs } from './disk';
 import { applyCall, type Applied, type ParsedCall } from './frontier';
 import { REPLACED_EMPTY, rewriteLines, rewriteNotes, type RewriteSize } from './frontier-rewrite-text';
 import { tokensOf } from './kept';
-import { LISTS, type ListName } from '../core/frontier';
+import { FRONTIER_CHARS_PER_TOKEN, isObject, LISTS, type ListName } from '../core/frontier';
 import { frontierSize, itemLines, num, placesApply, TEXTS, type Held, type Left } from './lists';
 import { renderFrontier } from './goals';
 import { goalNotes, OBJECTIVE_TAKEN, waitsShown } from './goals-text';
-
-/** Characters per token of a frontier: measured on 9,256 frontier calls of 30 days (median 1.95, interquartile range 1.64 to 2.14), wake size against measured context agreeing. shortcut: one ratio for every frontier; measure per party once the plugin reads a frontier's real token count. */
-export const FRONTIER_CHARS_PER_TOKEN = 2;
 
 /** The frontier's size in tokens: every live item and next (lists.ts `frontierSize`). */
 export const frontierTokens = (held: Held): number => tokensOf(frontierSize(held).chars, FRONTIER_CHARS_PER_TOKEN);
 
 /** Over the limit: more tokens than `limit`; a limit of 0 turns the flow off. */
 export const oversized = (held: Held | undefined, limit: number): boolean => limit > 0 && held !== undefined && frontierTokens(held) > limit;
-
-const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
 /** An item as a rewrite sends it: a text, or the object with its text, title and waits. */
 type Sent = string | { text: string; waits?: unknown; title?: unknown };

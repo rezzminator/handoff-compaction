@@ -12,6 +12,7 @@ import { DENSE_RATIO, trimmedBelow } from './window';
 import { briefMessages, fitTail, keptTexts, messageTokens, splitAtCall, tokensOf, type BuiltMessage, type Sibling, type WakeMessage } from './kept';
 import { ordersSection } from './orders';
 import type { Item } from '../core/frontier';
+import { COMMANDS_KEPT, FILES_MAX } from '../core/limits';
 import { num, unchangedNote, type StorageEntry } from './lists';
 import { notificationText } from './notification';
 import { storageSection } from './storage';
@@ -35,10 +36,6 @@ export const PLUGIN_VERSION = '6.0.0';
 /** An image the user attached: a built wake message holds only text (`session.compact`'s messages), so each is named, never silently gone. */
 const IMAGE = /\[Image #\d+\]/g;
 const IMAGE_NOTE = '$& (image not carried: the wake cannot hold images)';
-/** The most commands the wake carries, newest first: the recipes a woken party reruns sit in its last few, a glance, not a history. */
-export const COMMANDS_KEPT = 20;
-/** The most files the Files section lists, newest touch first: a path list stays a glance, as the old carry's trail did. */
-export const FILES_MAX = 15;
 /** The files a mechanical wake re-reads from disk, newest touch first: Claude Code's own compaction restores its 5 most recent files because it fires uninvited, and so does a wake no frontier chose. */
 export const RECENT_FILES_KEPT = 5;
 /** The agents section's row cap: a design budget, enough for a coordinator's fleet, never the size of one. */

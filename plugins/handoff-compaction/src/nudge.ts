@@ -3,6 +3,7 @@ import type { Parties, PartyState } from './parties';
 import { DEFAULTS, grownBy, mostFor, tokensIn } from '../core/sizes';
 import { storageDir } from './storage';
 import { LISTS } from '../core/frontier';
+import { PROMPT_CHARS } from '../core/limits';
 import type { Held } from './lists';
 import { REWRITE_NOTICE_ARGS } from './frontier-rewrite-text';
 
@@ -125,8 +126,8 @@ export function nudgeText({ tokens, tool = DEFAULT_TOOL, party = 'main', notice 
   return `handoff-compaction: ${said} ${missingTool(tool)}`;
 }
 
-/** The most prompts a notice lists, and the longest one it shows whole. */
-export const PROMPTS_LISTED = 12, PROMPT_CHARS = 300;
+/** The most prompts a notice lists. */
+export const PROMPTS_LISTED = 12;
 
 /** The lines of a prompts block, none with no prompt: the heading, "older not shown" when more than PROMPTS_LISTED, the newest PROMPTS_LISTED oldest first each cut to PROMPT_CHARS, the closing. */
 function promptsBlock(prompts: readonly string[], heading: (n: number) => string, closing: string): string[] {
