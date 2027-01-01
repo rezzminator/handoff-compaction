@@ -8,6 +8,7 @@ Every release of handoff-compaction, named sub-agent-compact before 1.0.0. Versi
 
 - **A `handoff_compaction` call sends its changes as plain lines.** One text, `changes`, takes the place of an object for each list: `+` adds an item, `- 2` removes one, `[2]` rewrites it, and `[2b]` changes one sentence of it and leaves the rest. A call that still sends the lists as fields is read as before.
 - **A notice shows the model its frontier as it stands**, each sentence with its letter, so it changes what is out of date right there. An over-sized frontier, which is to be rewritten, is not shown.
+- The omp extension installs from the enabled plugin. Existing handoffs and settings stay in place.
 
 ## [6.0.0] — 2026-12-29
 

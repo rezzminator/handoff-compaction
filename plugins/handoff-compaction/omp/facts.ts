@@ -10,7 +10,7 @@ import type { Block, Carried, Entry, Facts, Job, Phase, Details, Said, Skill, Ty
 
 /** The type of the entry that keeps a slash command as the user typed it: `Typed`. */
 export const TYPED = "professor-handoff-typed";
-/** The type of the entry professor-newchat.ts opens a chat with that takes over another's work: that chat's `Facts`. */
+/** The entry the chat starter (omp/newchat.ts) uses when taking over another chat's work: that chat's `Facts`. */
 export const TAKEN = "professor-handoff-taken";
 
 /** The local time as `2026-12-31 07:22`. */

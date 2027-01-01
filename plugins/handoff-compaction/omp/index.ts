@@ -1,7 +1,6 @@
 // Handoff compaction for omp: the extension. The model holds its frontier, numbered lists, and sends only changes to
 // them; code builds every text from what is held, so no compaction makes a model write a summary.
-// pfm installs this folder beside core/ and loads it through {omp home}/extensions/professor-handoff.ts; edit the source
-// in the handoff-compaction plugin, never the installed copy.
+// The omp loader starts this entry point beside core/.
 //
 // The frontier is a custom entry of the session, the newest on the branch wins: branches, resumes and restarts follow it.
 // What happened in the chat is read from the raw branch: a shake empties the calls it cut everywhere else.
@@ -25,7 +24,7 @@ import { k, messageOf, NAME, oneLine, shorten, TEXT } from "./text";
 import type { Block, Entry, Job, Message, Model, Typed } from "./types";
 import { saveReplaced, wakeText } from "./wake";
 
-// What professor-newchat.ts, the tests and the spike scripts import of this extension.
+// What the chat starter (omp/newchat.ts), the tests and the spike scripts import of this extension.
 export { applyCall, emptyFrontier, frontierTokens, holdsTask, KEEP, oversized } from "./apply";
 export type { Applied, Change, Frontier, Item, LoadFile, Stored } from "./apply";
 export { factsOf, factsText, TAKEN, textOf } from "./facts";
@@ -40,8 +39,8 @@ export { NAME, TEXT } from "./text";
 export type { Block, Carried, Entry, Facts, Job, Message } from "./types";
 export { frontierText, saveReplaced, wakeText } from "./wake";
 
-/** professor-effort.ts writes this entry after a level it set itself: the user's choice is still `auto`. */
-export const EFFORT = "professor-effort";
+/** Thinking Harder's omp/index.ts writes this entry after a level it set itself: the user's choice is still `auto`. */
+export const EFFORT = "thinking-harder";
 /** The type of the entry that records what the model was shown of its size: `Shown`. */
 const SHOWN = "professor-handoff-shown";
 /** omp gives a hook 30 seconds, then has a model write a summary. */

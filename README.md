@@ -40,6 +40,8 @@ Or inside Claude Code: `/plugin install handoff-compaction --marketplace rezzmin
 
 Coming from forward-compaction? It [moves over by itself](docs/reference.md#renamed-from-forward-compaction).
 
+The plugin also ships an [omp extension](docs/reference.md#omp).
+
 ## How it works
 
 1. From 125k tokens on, Claude is told how full its context is and, every 25k, asked more firmly for the handoff; the notices name 250k as the most it may reach. A ceiling too low for that brings them sooner: on a 200k window the main chat is first asked at 70k.

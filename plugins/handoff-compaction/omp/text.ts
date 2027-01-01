@@ -22,7 +22,7 @@ export const messageOf = (error: unknown) => (error instanceof Error ? error.mes
 export const block = (head: string, rows: readonly string[]): string[] => (rows.length > 0 ? [[head, ...rows].join("\n")] : []);
 
 export const TEXT = {
-	/** The same for every model, size and agent: the main chat and its sub-agents read it from one cache (professor-cache.ts). */
+	/** The same for every model, size and agent: the omp cache extension (omp/cache.ts) lets main and sub-agents share it. */
 	tool: [
 		"handoff_compaction replaces omp's own compaction here. Your frontier, the numbered lists you write with this tool, is all you keep once a compaction drops what you have read: you wake to it and the recorded facts, and go on from its `next`, within its `orders`. Which agents and jobs still run stands in the wake alone.",
 		`${WHEN_TO_CALL} With \`now\` or \`rewrite\` it always compacts. A call that compacts is the last thing you write: no text and no other call in that message. It is installed at once, and you go on from the wake.`,
