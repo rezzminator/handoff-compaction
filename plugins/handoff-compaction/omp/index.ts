@@ -20,6 +20,7 @@ import { keptSaid } from "../core/said";
 import { CLOCK, factsOf, factsText, sinceClear, textOf, TYPED } from "./facts";
 import { localNames, localRoot, readCarried } from "./files";
 import { modelId, modelsNamed } from "./models";
+import { panel, shows } from "./panel";
 import { canvas, fullScreen, keepClicks, keepOrder, liveOf, loadKit, openIn, ROW, Rows, turnIn, WRITING, type Done, type Kit, type Live, type Screen, type Theme, type Wake, type Node } from "./rows";
 import { asSize, DEFAULTS, isSetting, readConfig, SIZE_FORMS, sizesFor, sizesText, type Sizes } from "./sizes";
 import { k, messageOf, NAME, oneLine, shorten, TEXT } from "./text";
@@ -45,6 +46,8 @@ export { frontierText, saveLeft, saveReplaced, wakeText } from "./wake";
 export const EFFORT = "thinking-harder";
 /** The type of the entry that records what the model was shown of its size: `Shown`. */
 const SHOWN = "professor-handoff-shown";
+/** omp's own list of steps. */
+const TODO = "todo";
 /** omp gives a hook 30 seconds, then has a model write a summary. */
 const WAKE_MS = 20_000;
 /** A model at 40 tokens a second writes 24,000 in this time, its thinking and a frontier. */
@@ -54,6 +57,7 @@ export const PARAMETERS = {
 	type: "object",
 	properties: {
 		changes: { type: "string", description: FIELDS.changes },
+		message_for_user: { type: "string", description: TEXT.message },
 		load_files: {
 			type: "array",
 			description: FIELDS.load_files,
@@ -222,6 +226,7 @@ export type Ctx = {
 	ui: {
 		notify(message: string, type: "info" | "warning"): void;
 		setStatus(key: string, text: string | undefined): void;
+		setWidget(key: string, view: ((ui: { size(): { rows: number } }, theme: Theme) => Node) | undefined, options: { placement: "aboveEditor" }): void;
 		custom<T>(view: (ui: { size(): { rows: number } }, theme: Theme, keys: unknown, done: (result: T) => void) => Node, options: { overlay: true; fullscreen: true; mouse: "click" }): Promise<T>;
 	};
 	getApprovalMode(): string | undefined;
@@ -386,11 +391,24 @@ export default async function (pi: Api) {
 	const sizesOf = ({ model, agent: { kind } }: Ctx) => model && sizesFor(model, kind === "sub", config);
 	/** The model has the tool. */
 	let given = false;
+	/** It had omp's todo tool, whose list the frontier is now. */
+	let todo = false;
 
 	/** The raw branch: in the entries omp hands a hook, a shake has emptied the calls it cut. */
 	const marksNow = (ctx: Ctx): Marks => {
 		marks = marksOf(ctx.sessionManager.getBranchView?.() ?? ctx.sessionManager.getBranch(), marks);
 		return marks;
+	};
+
+	/** What the user turned over by a click, each under the id of its row. */
+	const flipped = new Set<string>();
+	const turned = kit?.signal(0);
+	/** Puts the frontier as it stands into the panel, or takes the panel away. */
+	const watch = (ctx: Ctx) => {
+		if (!kit || !turned || ctx.mode !== "tui" || ctx.agent.kind === "sub") return;
+		const ui = kit;
+		const { held } = marksNow(ctx);
+		ctx.ui.setWidget(NAME, shows(held) ? ({ size }, theme) => panel(ui, theme, size, held, flipped, turned) : undefined, { placement: "aboveEditor" });
 	};
 
 	/** Gives the tool to a model that can use it and takes it from one that cannot. omp tells no extension that the model changed. */
@@ -400,9 +418,13 @@ export default async function (pi: Api) {
 		// A changed size changes nothing the model has: its tools stay as they are cached.
 		if (given === (sizes !== undefined)) return sizes;
 		given = sizes !== undefined;
-		const others = pi.getActiveTools().filter((name) => name !== NAME);
-		if (sizes) register(sizes);
-		await pi.setActiveTools(sizes ? [...others, NAME] : others);
+		const active = pi.getActiveTools();
+		const others = active.filter((name) => name !== NAME && name !== TODO);
+		if (sizes) {
+			todo = active.includes(TODO);
+			register(sizes);
+		}
+		await pi.setActiveTools(sizes ? [...others, NAME] : todo || active.includes(TODO) ? [...others, TODO] : others);
 		return sizes;
 	};
 
@@ -475,7 +497,7 @@ export default async function (pi: Api) {
 		const now = marksNow(ctx);
 		const before = now.held ?? emptyFrontier();
 		const applied = applyCall(before, args, !shown && !numbersShown(now));
-		const { frontier, changes, lines, unread, rewrote, model } = applied;
+		const { frontier, changes, lines, unread, rewrote, model, told: said } = applied;
 		if (model !== undefined && ctx.model) {
 			const from = modelId(ctx.model);
 			const ids = modelsNamed(model, ctx.models.list(), ctx.model.provider).map(modelId);
@@ -500,8 +522,9 @@ export default async function (pi: Api) {
 			unread.push(problem);
 			ctx.ui.notify(problem, "warning");
 		}
-		const details: Stored = { frontier, changes, rewrote, tokens: tokensOf(ctx), call };
+		const details: Stored = { frontier, changes, rewrote, tokens: tokensOf(ctx), call, ...(said !== undefined && { told: said }) };
 		pi.appendEntry(KEEP, details);
+		watch(ctx);
 		return { ...applied, details };
 	};
 
@@ -581,8 +604,6 @@ export default async function (pi: Api) {
 		}, 0);
 	};
 
-	/** What the user turned over by a click, each under the id of its row. */
-	const flipped = new Set<string>();
 	/** The frontier before the call being written. */
 	let base: Frontier | undefined;
 	/** The model that writes it has the numbers from before threads. */
@@ -610,9 +631,8 @@ export default async function (pi: Api) {
 		else fullScreen(ui, ctx, calls, end < 0 ? calls.length - 1 : Math.max(0, calls.findLastIndex((c) => c.i <= end))).catch((error: unknown) => warn(ctx, messageOf(error)));
 	};
 	let rows: Pick<Parameters<Api["registerTool"]>[0], "renderCall" | "renderResult"> = {};
-	if (kit) {
+	if (kit && turned) {
 		const ui = kit;
-		const turned = ui.signal(0);
 		redraw = () => turned.set(turned.peek() + 1);
 		const row = (id: string, expanded: boolean, theme: Theme, draw: (rows: Rows) => void, written = false) => {
 			// The key that opens every row starts afresh, whatever a click had opened.
@@ -720,6 +740,7 @@ export default async function (pi: Api) {
 			if (kit && ctx.mode === "tui") {
 				keepClicks(kit);
 				keepOrder(pi.pi.InteractiveMode?.prototype);
+				watch(ctx);
 			}
 			if (undrawn !== undefined) ctx.ui.notify(`Handoff rows are drawn plain: ${undrawn}`, "warning");
 			undrawn = undefined;
@@ -787,12 +808,13 @@ export default async function (pi: Api) {
 	});
 
 	for (const event of ["session_switch", "session_clear", "session_branch", "session_tree"])
-		pi.on(event, () => {
+		pi.on(event, (_event, ctx) => {
 			wanted = undefined;
 			refused = undefined;
 			undo = undefined;
 			asking?.stop.abort();
 			if (installing) installing.moved = true;
+			watch(ctx);
 		});
 
 	pi.on("tool_result", async (event: { toolName: string; content: Block[] }, ctx) => {
@@ -861,6 +883,7 @@ export default async function (pi: Api) {
 		const wake: Wake = { ...shown, compaction: entry.id, before: entry.tokensBefore, after: entry.tokensAfter };
 		// omp's own call for this keeps a row of a running turn back until the turn ends.
 		ctx.sessionManager.appendCustomMessageEntry?.(ROW, `Handoff compaction: ${k(wake.before)} → ${k(wake.after ?? 0)}`, true, wake, "agent", undefined, true);
+		watch(ctx);
 	});
 
 	// Read from the branch alone, so every later request gets the same bytes and stays cached.

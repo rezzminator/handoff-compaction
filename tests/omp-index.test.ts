@@ -4,7 +4,8 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { installedOf } from '../plugins/handoff-compaction/core/installed.ts';
 import { leftOf } from '../plugins/handoff-compaction/core/left.ts';
-import { applyCall, emptyFrontier, frontierTokens, KEEP, liveOf, marksOf, Rows, saveLeft, settled, upgraded, wakeText, type Entry, type Frontier, type Kit, type Sight, type Stored, type Theme, type Wake } from '../plugins/handoff-compaction/omp/index.ts';
+import { drawPanel, shows } from '../plugins/handoff-compaction/omp/panel.ts';
+import extension, { applyCall, emptyFrontier, frontierTokens, KEEP, liveOf, marksOf, Rows, saveLeft, settled, upgraded, wakeText, type Entry, type Frontier, type Kit, type Sight, type Stored, type Theme, type Wake } from '../plugins/handoff-compaction/omp/index.ts';
 
 describe('the numbers a frontier had before threads', () => {
   const flat = { frontier: { rounds: 2, lists: { goals: [{ id: 1, text: 'Ship it' }], remaining: [{ id: 3, text: 'Ask' }] }, places: {}, next: 'Ask' }, changes: [] } as unknown as Stored;
@@ -131,5 +132,76 @@ describe('a call being written', () => {
     expect(settled({ changes: '', __partialJson: raw })).toEqual({ changes });
     expect(settled({ changes: '', __partialJson: '{"changes":"## T1\nx 3: a\n- 1' })).toEqual({ changes: '## T1\nx 3: a' });
     expect(settled({ changes: '## T1\n- 1' })).toEqual({ changes: '## T1' });
+  });
+});
+
+describe('what the model writes to the user', () => {
+  const told = applyCall(TWO, { changes: '', message_for_user: ' It is the cache.\n\nMay I **push**? ' }, false);
+
+  it('is held until the next one takes its place, or an empty one takes it away', () => {
+    expect(told).toMatchObject({ unread: [], told: 'It is the cache.\n\nMay I **push**?', frontier: { threads: TWO.threads, message: { text: 'It is the cache.\n\nMay I **push**?' } } });
+    const kept = applyCall(told.frontier, { changes: '## T1\nx 3: wired' }, false);
+    expect([kept.told, kept.frontier.message]).toEqual([undefined, told.frontier.message]);
+    expect(applyCall(kept.frontier, { changes: '', message_for_user: 'Pushed.' }, false).frontier.message?.text).toBe('Pushed.');
+    expect(applyCall(kept.frontier, { changes: '', message_for_user: '' }, false).frontier).not.toHaveProperty('message');
+    expect(applyCall(kept.frontier, { changes: '', message_for_user: ['x'] }, false)).toMatchObject({ unread: [expect.stringContaining('message_for_user')], frontier: { message: told.frontier.message } });
+  });
+
+  it('is in the wake, so that the model knows what still stands there', () => {
+    expect(wakeText('Head.', told.frontier, '')).toContain('still shows him\nIt is the cache.');
+    expect(wakeText('Head.', TWO, '')).not.toContain('still shows him');
+  });
+});
+
+describe('the panel', () => {
+  const panel = (f: Frontier, height = 50, open: string[] = []) => {
+    const rows = new Rows(plain, theme, 90, (key, _kind, first) => open.includes(key) !== first);
+    drawPanel(rows, f, height);
+    return rows.lines.map((l) => l.text.trim());
+  };
+  const long = applyCall(TWO, { changes: `## T1\nx 3: wired\n${Array.from({ length: 7 }, (_, i) => `+ todo Step ${i + 1}: do part ${i + 1}`).join('\n')}`, message_for_user: Array.from({ length: 20 }, (_, i) => `line ${i + 1}`).join('\n') }, false).frontier;
+
+  it('shows the message, then the thread in hand with its last ticked step and its next five, the others closed', () => {
+    const lines = panel(long);
+    expect(lines[0]).toMatch(/^FOR YOU/);
+    const steps = lines.slice(lines.indexOf('STEPS') + 1);
+    expect(steps[0]).toContain('Parser · 1/8');
+    expect(steps[1]).toContain('✓ Wire');
+    expect(steps.slice(2, 7).map((l) => l.slice(2, 8))).toEqual(['Step 1', 'Step 2', 'Step 3', 'Step 4', 'Step 5']);
+    expect(steps[7]).toBe('… 2 more');
+    expect(steps[8]).toContain('Docs · 0/0');
+    expect(steps).toHaveLength(9);
+  });
+
+  it('cuts a long message until it is clicked, and shows less on a low terminal', () => {
+    expect(panel(long).filter((l) => l.startsWith('line'))).toHaveLength(12);
+    expect(panel(long)).toContain('… 8 more lines, click to read');
+    expect(panel(long, 50, ['message']).filter((l) => l.startsWith('line'))).toHaveLength(20);
+    const low = panel(long, 20);
+    expect([low.filter((l) => l.startsWith('line')).length, low.filter((l) => l.startsWith('☐')).length]).toEqual([5, 2]);
+  });
+
+  it('is gone with the last open step and no message', () => {
+    expect([shows(undefined), shows(emptyFrontier()), shows(TWO), shows(applyCall(emptyFrontier(), { changes: '', message_for_user: 'Hi' }, false).frontier)]).toEqual([false, false, true, true]);
+    expect(shows(applyCall(TWO, { changes: '## T1\nclosed: done\n## T2\nclosed: done' }, false).frontier)).toBe(false);
+  });
+});
+
+describe("omp's todo tool", () => {
+  it('is away while the model has ours, and back with a model that has not', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'agent-'));
+    const on: Record<string, ((event: unknown, ctx: unknown) => unknown)[]> = {};
+    let active = ['read', 'todo', 'bash'];
+    const pi = new Proxy({ pi: { getAgentDir: () => dir }, on: (e: string, h: never) => (on[e] ??= []).push(h), getActiveTools: () => active, setActiveTools: async (names: string[]) => void (active = names) } as Record<string, unknown>, { get: (o, key) => o[key as string] ?? (() => {}) });
+    await extension(pi as never);
+    const start = async (id: string) => {
+      const ctx = { cwd: dir, mode: 'rpc', agent: { kind: 'main', id: 'Main' }, model: { provider: 'anthropic', id, name: id, contextWindow: 1_000_000 }, ui: { notify() {}, setStatus() {} }, sessionManager: { getBranch: () => [] } };
+      for (const handler of on.before_agent_start!) await handler({}, ctx);
+      return active;
+    };
+    expect(await start('claude-sonnet-5-6')).toEqual(['read', 'bash', 'handoff_compaction']);
+    expect(await start('claude-haiku-4-5')).toEqual(['read', 'bash', 'todo']);
+    expect(await start('claude-sonnet-5-6')).toEqual(['read', 'bash', 'handoff_compaction']);
+    rmSync(dir, { recursive: true, force: true });
   });
 });

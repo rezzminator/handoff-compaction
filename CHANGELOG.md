@@ -11,6 +11,7 @@ Every release of handoff-compaction, named sub-agent-compact before 1.0.0. Versi
 - **What leaves the handoff stays findable.** Each item removed, replaced, ticked off or gone with its finished thread is kept whole in one file, and the wake names it: `history/items.jsonl` in Claude Code, `local://left-the-frontier.md` in omp.
 - **A long finished step is cut at a compaction.** Over 200 characters, it keeps its title and first sentence and ends in ` …`; the whole text is in that same file, and the wake says so.
 - In omp, the row of a call being written stands open, each item it changes whole, and closes when the call ends. On a frontier taller than the screen it follows the item being written.
+- **In omp, a panel above the prompt box shows what the model needs from you, its answers to your questions, and the steps of its threads.** It takes the place of omp's todo list, whose `todo` tool is taken away while the model has `handoff_compaction`.
 - In omp, a compaction's row ends on the size of the frontier and of the context, each before and now.
 - A call's row shows each thread with its lists, a parked one folded to one line.
 - **A notice shows the model its frontier as it stands**, each sentence with its letter, so it changes what is out of date right there. An over-sized frontier, which is to be rewritten, is not shown.

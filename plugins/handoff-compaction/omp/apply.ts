@@ -11,10 +11,10 @@ import { oneLine, shorten, TEXT } from "./text";
 export { holdsTask, isEmpty, mixed } from "../core/frontier";
 export type { Change, Item };
 export type LoadFile = { path: string; lines?: string; why?: string };
-/** `skills`, `files` and `model` are for the next compaction; `model`: the `provider/id` to continue on, asked for while on `from`. */
-export type Frontier = Threads & { skills: string[]; files?: LoadFile[]; model?: { id: string; from: string } };
-/** What a call leaves in the session. `tokens`: the context when it was made. `call`: its id, unless a side turn made it. */
-export type Stored = { frontier: Frontier; changes: Change[]; rewrote: boolean; tokens?: number; call?: string };
+/** `message`: what the panel shows the user, and since when. `skills`, `files` and `model` are for the next compaction; `model`: the `provider/id` to continue on, asked for while on `from`. */
+export type Frontier = Threads & { skills: string[]; files?: LoadFile[]; model?: { id: string; from: string }; message?: { text: string; at: string } };
+/** What a call leaves in the session. `tokens`: the context when it was made. `call`: its id, unless a side turn made it. `told`: what it wrote to the user. */
+export type Stored = { frontier: Frontier; changes: Change[]; rewrote: boolean; tokens?: number; call?: string; told?: string };
 
 /** The type of the entry that stores a call: `Stored`. */
 export const KEEP = "professor-handoff";
@@ -37,7 +37,7 @@ export const emptyFrontier = (): Frontier => ({ ...emptyThreads(), skills: [] })
 export const itemCount = (f: Frontier) => frontierSize(f).items;
 export const frontierTokens = (f: Frontier): number => frontierTokensOf(frontierSize(f).chars);
 export const oversized = (f: Frontier) => frontierTokens(f) > FRONTIER_MOST_TOKENS;
-const FIELDS = new Set(["changes", "load_files", "keep_skills", "model", "now", "rewrite", "i"]);
+const FIELDS = new Set(["changes", "message_for_user", "load_files", "keep_skills", "model", "now", "rewrite", "i"]);
 
 export type Applied = {
 	frontier: Frontier;
@@ -51,6 +51,8 @@ export type Applied = {
 	rewrote: boolean;
 	/** The model to continue on, as the call names it. */
 	model?: string;
+	/** What the call wrote to the user. */
+	told?: string;
 };
 
 /** One call's change to the frontier, which is left as it was. Never throws and never refuses. `was`: the model still has the numbers of a frontier from before threads. */
@@ -98,6 +100,13 @@ export function applyCall(before: Frontier, rawArgs: unknown, was = false): Appl
 			if (typeof name === "string") frontier.skills.push(...(skillName(name) ? [skillName(name)] : []));
 			else unread.push(TEXT.unread(`keep_skills[${i}]`, "a name"));
 	}
+	const message = sent.message_for_user;
+	let told: string | undefined;
+	if (typeof message === "string") {
+		told = message.trim() || undefined;
+		if (told === undefined) delete frontier.message;
+		else if (told !== before.message?.text) frontier.message = { text: told, at: new Date().toISOString() };
+	} else if (message !== undefined && message !== null) unread.push(TEXT.unread("message_for_user", "a text"));
 	const model = typeof sent.model === "string" && sent.model.trim() ? sent.model.trim() : undefined;
 	if (model === undefined && sent.model !== undefined && sent.model !== null) unread.push(TEXT.unread("model", "a name"));
 	for (const key of Object.keys(sent)) if (!FIELDS.has(key)) unread.push(TEXT.noField(`"${key}"`));
@@ -106,7 +115,7 @@ export function applyCall(before: Frontier, rawArgs: unknown, was = false): Appl
 	const did = rewrote ? [TEXT.rewritten([itemCount(before), frontierTokens(before)], [itemCount(frontier), frontierTokens(frontier)])] : resultLines(changes);
 	if (frontier.next !== undefined && frontier.next === before.next) did.push(TEXT.nextKept(frontier.next));
 	if (oversized(frontier)) did.push(TEXT.over(frontierTokens(frontier)));
-	return { frontier, changes, lines: [...did, ...unread], unread, now, rewrote, model };
+	return { frontier, changes, lines: [...did, ...unread], unread, now, rewrote, model, told };
 }
 
 /** A call as it was stored before threads: flat lists, and each change under its list's own number. */

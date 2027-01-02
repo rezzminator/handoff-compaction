@@ -25,10 +25,15 @@ export const TEXT = {
 	tool: [
 		"handoff_compaction replaces omp's own compaction here. Your frontier, the threads and numbered lists you write with this tool, is all you keep once a compaction drops what you have read: you wake to it and the recorded facts, and go on from its `next`, within its `orders`. Which agents and jobs still run stands in the wake alone.",
 		`${WHEN_TO_CALL} With \`now\` or \`rewrite\` it always compacts. A call that compacts is the last thing you write: no text and no other call in that message. It is installed at once, and you go on from the wake.`,
+		"Your frontier is also the list the user watches. Before work of three steps or more, open its thread with its goals and todo. As each step ends, tick it beside your next tool call: `x 12: what came out of it` under its thread's heading. Such a call holds only the lines that changed; going through every list is for a call that compacts.",
 		`${WHAT_TO_SEND} A long text a later step needs goes into a \`local://\` file, named in \`places\`.`,
 		"A sub-agent's task message is gone once its frontier holds a goal and a next: it puts the rules in orders, in their words, and edits them when its parent changes them.",
 	].join("\n\n"),
 	model: "The model to continue on, as the user names it, only when he asks for it (a sub-agent: when its task message does).",
+
+	message: "What the user reads in the panel above his prompt box while you work; your other text and your calls scroll past him too fast to read. In plain words that need nothing of what scrolled past: the answer to each question he asked, then what you need from him, each as a question with what you recommend. Send it as soon as you have it, beside your next tool call. It stays until you send another, which takes its whole place: keep in it what still holds, leave out what he has answered; \"\" empties it. Your final reply still says all of it. A sub-agent leaves it out.",
+	/** In the wake: what the panel says. */
+	messageHead: "## What your message_for_user still shows him",
 
 	size: (tokens: number, most: number) => sizeLine(k(tokens), k(most)),
 	args: (held: boolean, sub: boolean) => held ? HELD_ARGS : `${FIRST_ARGS}${sub ? ", the rules of your task message that still bind in orders, in its words" : ""}`,

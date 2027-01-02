@@ -16,7 +16,7 @@ export const frontierText = (f: Frontier): string => frontierBody(f, (item) => i
 export function wakeText(head: string, f: Frontier, facts: string, unread: readonly string[] = [], switched = "", sub?: string): string {
 	const orders = block(TEXT.ordersHead, f.orders.map((item) => itemLine(item, f.rounds)));
 	const tagged = itemsOf(f).some((item) => f.rounds > item.round);
-	return [[head, ...(tagged ? [TEXT.unchanged] : []), ...(holdsCut(f) ? [restNote(`local://${leftFile(sub)}`)] : [])].join(" "), switched, ...orders, facts, ...block(TEXT.unreadHead, unread.map((line) => `- ${line}`)), ...(oversized(f) ? [TEXT.oversized] : []), frontierText(f)].filter(Boolean).join("\n\n");
+	return [[head, ...(tagged ? [TEXT.unchanged] : []), ...(holdsCut(f) ? [restNote(`local://${leftFile(sub)}`)] : [])].join(" "), switched, ...orders, facts, ...block(TEXT.messageHead, f.message ? [f.message.text] : []), ...block(TEXT.unreadHead, unread.map((line) => `- ${line}`)), ...(oversized(f) ? [TEXT.oversized] : []), frontierText(f)].filter(Boolean).join("\n\n");
 }
 
 /** Saves a frontier a rewrite replaced, whole and under its numbers, never over an earlier one; gives its `local://` name. */

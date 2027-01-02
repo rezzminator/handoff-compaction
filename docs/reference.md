@@ -171,7 +171,11 @@ The same foundation (`plugins/handoff-compaction/core/`) has a second adapter, a
 { "start": "200k", "ceiling": "70%" }
 ```
 
-`/handoff-sizes` shows what is set and what follows from it on the current model, `/handoff-sizes start 200k` or `/handoff-sizes ceiling 70%` sets one, and `/frontier` opens the frontier the model holds. While a call is being written, its row opens the list and the item the model writes just then and closes them when it goes on to the next. What leaves the frontier is kept in `local://left-the-frontier.md`, which the wake lists. A Haiku model, or a window under 40,000 tokens, keeps omp's own compaction. Its tool takes no `reply`, `storage` or `cache_1h`, and it has no `look_back`.
+`/handoff-sizes` shows what is set and what follows from it on the current model, `/handoff-sizes start 200k` or `/handoff-sizes ceiling 70%` sets one, and `/frontier` opens the frontier the model holds. While a call is being written, its row stands open with each item it changes, and closes when the call ends.
+
+Above the prompt box a panel shows what the model wrote to you with `message_for_user`, a field only omp's tool has: the answers to your questions and what it needs from you, until it writes another. Under it stand the threads with open work, the one in hand with its last finished step and its next five; a click opens a thread, or the rest of a long message. The panel takes the place of omp's todo list, so omp's `todo` tool is taken from a model that has this one.
+
+What leaves the frontier is kept in `local://left-the-frontier.md`, which the wake lists. A Haiku model, or a window under 40,000 tokens, keeps omp's own compaction. Its tool takes no `reply`, `storage` or `cache_1h`, and it has no `look_back`.
 
 ### Logs
 

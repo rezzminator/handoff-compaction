@@ -73,11 +73,11 @@ export type Wake = Sight & {
 };
 
 /** Text without what moves a terminal's cursor. */
-const clean = (text: string) => text.replace(/\t/g, "  ").replace(/(?!\n)\p{Cc}(\[[\d;]*[A-Za-z])?/gu, "");
+export const clean = (text: string) => text.replace(/\t/g, "  ").replace(/(?!\n)\p{Cc}(\[[\d;]*[A-Za-z])?/gu, "");
 const count = (n: number, one: string) => `${num(n)} ${one}${n === 1 ? "" : "s"}`;
 
 /** What an item is called, and its text after that: its title, the label its text opens with, or its first words. */
-function nameOf(item: Pick<Item, "text" | "title">): { name: string; rest: string } {
+export function nameOf(item: Pick<Item, "text" | "title">): { name: string; rest: string } {
 	// A model often starts an order with "User:", which would name every one of them the same.
 	const text = oneLine(clean(item.text)).replace(/^(the )?user:\s+(?=\S)/i, "");
 	if (item.title) return { name: clean(item.title), rest: text };
@@ -379,6 +379,7 @@ export class Rows {
 		this.head("Handoff", this.tally(done), `${this.style(color, word)}${this.style("dim", " · ")}${this.size(tokens, sizes)}`);
 		this.frontier(done);
 		this.rule();
+		if (done.told !== undefined) this.more("for you", this.style("text", oneLine(clean(done.told)).replaceAll("**", "")), clean(done.told).replaceAll("**", "").split("\n").filter((line) => line.trim()));
 		if (typeof outcome === "object") this.say("failed", this.style("warning", clean(outcome.failed)));
 		this.unread(unread);
 		if (frontier.files?.length) this.more("load", this.style("text", count(frontier.files.length, "file")), frontier.files.map((file) => [file.path, file.lines, file.why].filter(Boolean).join("  ")));
