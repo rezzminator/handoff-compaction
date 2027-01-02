@@ -57,6 +57,8 @@ export type Wake = Sight & {
 	before: number;
 	/** omp's estimate. */
 	after?: number;
+	/** The tokens of the frontier the compaction before this one installed. */
+	was?: number;
 	most?: number;
 	unread: string[];
 	said: [shown: number, all: number];
@@ -453,7 +455,9 @@ export class Rows {
 		if (wake.kept.length + wake.dropped.length > 0) this.say("skills", [wake.kept.length > 0 && this.style("success", `kept ${wake.kept.join(", ")}`), wake.dropped.length > 0 && this.style("dim", `dropped ${wake.dropped.join(", ")}`)].filter(Boolean).join(dot));
 		for (const { path, lines, problem } of wake.carried) this.say("loaded", `${this.style("mdCode", clean(path))}${lines ? this.style("dim", `  ${lines}`) : ""}${problem ? this.style("warning", `  not carried: ${clean(problem)}`) : ""}`);
 		if (wake.local.length > 0) this.more("local://", this.style("text", count(wake.local.length, "file")), wake.local);
-		this.say("size", `${this.held(frontier)}${dot}${this.style("dim underline", "/frontier opens it full screen")}`, { act: full });
+		const change = (from: string | undefined, to: string) => `${from === undefined ? "" : `${this.style("muted", from)}${this.style("dim", " → ")}`}${this.style("success strong", to)}`;
+		this.say("frontier", `${change(wake.was === undefined ? undefined : num(wake.was), num(frontierTokens(frontier)))}${this.style("dim", " tokens")}${dot}${this.style("muted", count(items, "item"))}${dot}${this.style("dim underline", "/frontier opens it full screen")}`, { act: full });
+		this.say("context", `${change(k(before), after)}${this.style("dim", " tokens")}`);
 	}
 }
 

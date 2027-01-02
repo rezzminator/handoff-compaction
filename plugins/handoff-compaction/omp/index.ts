@@ -14,7 +14,7 @@ import { heldBlock } from "../core/notice";
 import { letteredFrontier } from "../core/patch";
 import { grown, lastNotice, reaches } from "../core/sizes";
 import { FIELDS } from "../core/tool";
-import { applyCall, emptyFrontier, isEmpty, KEEP, mixed, oversized, upgraded, type Applied, type Change, type Frontier, type Stored } from "./apply";
+import { applyCall, emptyFrontier, frontierTokens, isEmpty, KEEP, mixed, oversized, upgraded, type Applied, type Change, type Frontier, type Stored } from "./apply";
 import { COMMANDS_KEPT } from "../core/limits";
 import { keptSaid } from "../core/said";
 import { CLOCK, factsOf, factsText, sinceClear, textOf, TYPED } from "./facts";
@@ -283,7 +283,7 @@ const localOf = (ctx: Ctx) => localRoot(ctx.localProtocolOptions.getArtifactsDir
 const warn = (ctx: Ctx, cause: string) => ctx.ui.notify(`Handoff compaction failed: ${cause}`, "warning");
 
 /** The compaction omp stores: the wake, and from where on the chat stays word for word. */
-async function compactionOf({ firstKeptEntryId, tokensBefore }: Preparation, own: Own | undefined, switched: boolean, unread: string[], { branch, held: last = emptyFrontier() }: Marks, most: number | undefined, ctx: Ctx, signal: AbortSignal) {
+async function compactionOf({ firstKeptEntryId, tokensBefore }: Preparation, own: Own | undefined, switched: boolean, unread: string[], { branch, cleared, held: last = emptyFrontier() }: Marks, most: number | undefined, ctx: Ctx, signal: AbortSignal) {
 	const { id, kind } = ctx.agent;
 	const sub = kind === "sub";
 	const held = foldFinished(last);
@@ -306,11 +306,13 @@ async function compactionOf({ firstKeptEntryId, tokensBefore }: Preparation, own
 	const summary = wakeText(head, held, recorded, unread, switched && ctx.model ? TEXT.switched(modelId(ctx.model), sub) : "");
 	const details: Made = { by: KEEP, call, facts: [summary.indexOf(recorded), recorded.length] };
 	const said = sub && facts.said.length === 0 ? facts.parent : facts.said;
+	const row = branch.findLastIndex((e) => e.type === "custom_message" && e.customType === ROW);
 	const shown: Omit<Wake, "compaction"> = {
 		why: call !== undefined ? "call" : reply === undefined ? "none" : typed ? "typed" : "end",
 		before: tokensBefore,
 		most,
 		frontier: held,
+		was: row > cleared ? frontierTokens(upgraded(branch[row]?.details as Wake).frontier) : undefined,
 		changes: made?.changes ?? [],
 		rewrote: made?.rewrote ?? false,
 		unread,

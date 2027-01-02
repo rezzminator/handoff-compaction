@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { foldFinished } from '../plugins/handoff-compaction/core/frontier.ts';
 import { leftOf } from '../plugins/handoff-compaction/core/left.ts';
-import { applyCall, emptyFrontier, KEEP, liveOf, marksOf, Rows, saveLeft, settled, upgraded, type Entry, type Frontier, type Kit, type Sight, type Stored, type Theme } from '../plugins/handoff-compaction/omp/index.ts';
+import { applyCall, emptyFrontier, frontierTokens, KEEP, liveOf, marksOf, Rows, saveLeft, settled, upgraded, type Entry, type Frontier, type Kit, type Sight, type Stored, type Theme, type Wake } from '../plugins/handoff-compaction/omp/index.ts';
 
 describe('the numbers a frontier had before threads', () => {
   const flat = { frontier: { rounds: 2, lists: { goals: [{ id: 1, text: 'Ship it' }], remaining: [{ id: 3, text: 'Ask' }] }, places: {}, next: 'Ask' }, changes: [] } as unknown as Stored;
@@ -48,9 +48,27 @@ describe('the file of what left a frontier', () => {
   });
 });
 
+const plain = { visibleWidth: (t: string) => t.length, truncate: (t: string, w: number) => t.slice(0, w), wrap: (t: string, w: number) => t.match(new RegExp(`.{1,${w}}`, 'g')) ?? [''] } as unknown as Kit;
+const theme: Theme = { style: (_, t) => t, bg: (_, t) => t, symbols: { symbol: () => '' } };
+
+describe('the end of a compaction row', () => {
+  const now = frontierTokens(TWO);
+  const ends = (more: Partial<Wake>, measured?: number) => {
+    const rows = new Rows(plain, theme, 90, () => false);
+    const wake: Wake = { why: 'call', compaction: 'c', before: 178_000, after: 41_000, frontier: TWO, changes: [], rewrote: false, unread: [], said: [0, 0], files: [], commands: [], todos: [], jobs: [], kept: [], dropped: [], carried: [], local: [], ...more };
+    rows.wake(wake, measured, () => {});
+    return rows.lines.slice(-2).map((l) => l.text.trim().split(' · ')[0]);
+  };
+
+  it('tells the size of the frontier and of the context, before and now', () => {
+    expect(ends({ was: 9_840 }, 42_300)).toEqual([`frontier   9,840 → ${now} tokens`, 'context    178k → 42k tokens']);
+  });
+  it('tells only the size now on a first compaction, and omp\'s estimate until a request measured the context', () => {
+    expect(ends({})).toEqual([`frontier   ${now} tokens`, 'context    178k → ≈41k tokens']);
+  });
+});
+
 describe('a call being written', () => {
-  const plain = { visibleWidth: (t: string) => t.length, truncate: (t: string, w: number) => t.slice(0, w), wrap: (t: string, w: number) => t.match(new RegExp(`.{1,${w}}`, 'g')) ?? [''] } as unknown as Kit;
-  const theme: Theme = { style: (_, t) => t, bg: (_, t) => t, symbols: { symbol: () => '' } };
   const drawn = (sight: Sight, at?: string, room?: number) => {
     const rows = new Rows(plain, theme, 90, (_key, kind, changed) => kind !== 'item' || changed);
     rows.writing(sight, false, at, room);
