@@ -3,7 +3,8 @@ import { FRONTIER_FILE, HISTORY_FILE, loadParty, notSaved, PartyFiles, partyRoot
 import type { FileProblem, Fs } from '../plugins/handoff-compaction/src/disk.ts';
 import { memFs } from './fakes/fs.ts';
 import { held as heldBy } from './fakes/held.ts';
-import { emptyHeld, leftOf } from '../plugins/handoff-compaction/src/lists.ts';
+import { leftOf } from '../plugins/handoff-compaction/core/left.ts';
+import { emptyHeld } from '../plugins/handoff-compaction/src/lists.ts';
 import { until } from './fakes/until.ts';
 
 const R = '/h/.local/state/handoff-compaction/proj/s1';

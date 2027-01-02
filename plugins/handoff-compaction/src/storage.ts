@@ -15,10 +15,10 @@ export function storageName(sent: string): string | undefined {
   return base === '' ? undefined : `${base}.md`;
 }
 
-/** The storage section of the facts: the folder once, then one line per entry. */
-export function storageSection(dir: string, entries: readonly StorageEntry[]): string | undefined {
-  if (entries.length === 0) return undefined;
-  return [`## Storage — files in ${dir}/`, ...entries.map((e) => (e.description === '' ? e.name : `${e.name} — ${e.description}`))].join('\n');
+/** The storage section of the facts: the folder once, then one line per entry, and `left`, the file of what left the frontier (disk.ts HISTORY_FILE), when it holds something. */
+export function storageSection(dir: string, entries: readonly StorageEntry[], left?: string): string | undefined {
+  if (entries.length === 0 && left === undefined) return undefined;
+  return [entries.length === 0 ? '## Storage' : `## Storage — files in ${dir}/`, ...(left === undefined ? [] : [`What left your frontier: ${left}`]), ...entries.map((e) => (e.description === '' ? e.name : `${e.name} — ${e.description}`))].join('\n');
 }
 
 /** The result's storage line, on every call: the listed files by name, which the call's transcript row draws (call-row.ts). */

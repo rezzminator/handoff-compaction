@@ -1,7 +1,8 @@
 // How a person sees a call and a compaction: the rows drawn in omp. No word of this file reaches a model.
 import { TITLE_MAX_CHARS } from "../core/items";
 import { CARD_WIDTH, DID, labelOf, rowsOf, seen, type Mark, type Seen, type SeenList, type SeenThread } from "../core/rows";
-import { frontierTokens, itemCount, KEEP, type Frontier, type Item, type Stored } from "./apply";
+import { listOf } from "../core/frontier";
+import { frontierTokens, itemCount, KEEP, type Change, type Frontier, type Item, type Stored } from "./apply";
 import type { Ctx } from "./index";
 import type { Sizes } from "./sizes";
 import { k, messageOf, num, oneLine } from "./text";
@@ -441,6 +442,24 @@ export class Rows {
 		if (wake.local.length > 0) this.more("local://", this.style("text", count(wake.local.length, "file")), wake.local);
 		this.say("size", `${this.held(frontier)}${dot}${this.style("dim underline", "/frontier opens it full screen")}`, { act: full });
 	}
+}
+
+/** What a call still being written changes just now. `changes`: all it did so far; `keys`: the lines that stand open for the last of it. */
+export type Live = { changes: ReadonlySet<string>; keys: ReadonlySet<string> };
+/** `was`: the same at the draw before. The changes come in the frontier's order, not as they are written: the one being written is the one that was not there, or not yet so long. */
+export function liveOf({ changes, rewrote }: Sight, was?: Live): Live {
+	const all = changes.map((c) => JSON.stringify(c));
+	// A rewrite starts with everything removed.
+	const pending = (c?: Change) => rewrote && (c?.op === "remove" || (c?.op === "next" && c.new === undefined));
+	const at = all.findLastIndex((c, i) => !was?.changes.has(c) && !pending(changes[i]));
+	return { changes: new Set(all), keys: at < 0 ? (was?.keys ?? new Set()) : new Set(keysOf(changes[at]!)) };
+}
+function keysOf(c: Change): string[] {
+	if (c.op === "next") return ["next"];
+	if (c.op === "open") return [c.at];
+	if (c.op === "close" || c.op === "drop") return ["closed", `closed:${c.at.slice(1)}`];
+	const list = c.at.startsWith("T") ? `${c.at} ${listOf(c.op === "remove" ? c.old : c.new)}` : c.at;
+	return [c.at, list, `${list}:${c.id}`];
 }
 
 /** Whether a line is open: as it starts, or turned over in `flipped`, where `id` names the row it is on. */

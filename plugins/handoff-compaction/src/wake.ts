@@ -124,7 +124,7 @@ type Shared<M> = {
   /** The party's live standing orders (lists.ts), and its count of installed compactions, against which each order's rounds unchanged are counted; absent or empty, no section. */
   orders?: readonly Item[]; rounds?: number;
   /** The party's storage folder, absolute, and its listed entries (storage.ts); none listed, no section. */
-  storage?: { dir: string; entries: readonly StorageEntry[] };
+  storage?: { dir: string; entries: readonly StorageEntry[]; left?: string };
   /** Plan mode and the plan file, when the party's plan-mode attachments named them; absent, no section. */
   plan?: WakePlan;
   /** The skills and commands this wake carries whole besides the frontmatter-pinned ones: HANDOFF_COMPACTION_KEEP_SKILLS (carry.ts `pinned`); every other one is listed. */
@@ -344,7 +344,7 @@ function renderFacts<M extends WakeMessage>(input: Shared<M>, facts: WakeFacts, 
     }
     if (carried.length > 0) sections.push(section([CARRIED_HEADING, ...carried].join('\n')));
   }
-  const storage = input.storage === undefined ? undefined : storageSection(input.storage.dir, input.storage.entries);
+  const storage = input.storage === undefined ? undefined : storageSection(input.storage.dir, input.storage.entries, input.storage.left);
   if (storage !== undefined) sections.push(section(storage));
   if (dropped.length > 0) sections.push({ text: [NOT_CARRIED_HEADING, ...dropped].join('\n'), content: false });
 

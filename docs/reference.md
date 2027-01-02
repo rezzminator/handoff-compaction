@@ -171,7 +171,7 @@ The same foundation (`plugins/handoff-compaction/core/`) has a second adapter, a
 { "start": "200k", "ceiling": "70%" }
 ```
 
-`/handoff-sizes` shows what is set and what follows from it on the current model, `/handoff-sizes start 200k` or `/handoff-sizes ceiling 70%` sets one, and `/frontier` opens the frontier the model holds. A Haiku model, or a window under 40,000 tokens, keeps omp's own compaction. Its tool takes no `reply`, `storage` or `cache_1h`, and it has no `look_back`.
+`/handoff-sizes` shows what is set and what follows from it on the current model, `/handoff-sizes start 200k` or `/handoff-sizes ceiling 70%` sets one, and `/frontier` opens the frontier the model holds. While a call is being written, its row opens the list and the item the model writes just then and closes them when it goes on to the next. What leaves the frontier is kept in `local://left-the-frontier.md`, which the wake lists. A Haiku model, or a window under 40,000 tokens, keeps omp's own compaction. Its tool takes no `reply`, `storage` or `cache_1h`, and it has no `look_back`.
 
 ### Logs
 

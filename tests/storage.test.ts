@@ -48,6 +48,8 @@ describe('storageApply', () => {
     expect([fs.files[`${S}/survey.md`], JSON.parse(fs.files[`${R}/storage.json`]!)]).toEqual(['abc', out.entries]);
     expect(storageSection(S, out.entries)).toBe(`## Storage — files in ${S}/\nsurvey.md — 24 legacy call sites\ngate-recipe.md — the fence command`);
     expect(storageSection(S, [])).toBeUndefined();
+    expect(storageSection(S, out.entries, '/p/items.jsonl')).toBe(`## Storage — files in ${S}/\nWhat left your frontier: /p/items.jsonl\nsurvey.md — 24 legacy call sites\ngate-recipe.md — the fence command`);
+    expect(storageSection(S, [], '/p/items.jsonl')).toBe('## Storage\nWhat left your frontier: /p/items.jsonl');
   });
 
   it('copies the old value of a listed entry to the history before overwriting it, and an add without value changes only the description', async () => {

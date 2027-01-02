@@ -3,8 +3,9 @@ import { ignoredBy, type RatioBase } from './window';
 import type { PlanSeen } from './plan';
 import type { LoadFile } from './frontier';
 import { foldFinished, type Item } from '../core/frontier';
-import { emptyHeld, holdsTask, leftOf, renderFrontier, roundPassed, waitsOf, type Held, type StorageEntry } from './lists';
-import type { PartyFiles } from './disk';
+import { leftOf } from '../core/left';
+import { emptyHeld, holdsTask, renderFrontier, roundPassed, waitsOf, type Held, type StorageEntry } from './lists';
+import { HISTORY_FILE, type PartyFiles } from './disk';
 import type { ModelSwitch } from './model-switch';
 import { storageDir } from './storage';
 import { settleWake } from './nudge';
@@ -492,8 +493,8 @@ export function numbersShown({ held, files }: PartyState): void {
   if (held?.was !== undefined) (delete held.was, files?.changed('frontier'));
 }
 
-/** What a wake shows of a party's held frontier: its live orders, its storage listing (with no files, none), whether it holds the task (`holdsTask`) and the frontier rendered, each finished thread folded as the install then keeps it (lists.ts `roundPassed`) and each step's waits read against `agents`. */
-export function heldShown(party: { held?: Held; files?: PartyFiles }, agents?: readonly AgentRow[] | { error: string }): { orders: Item[]; rounds: number; storage?: { dir: string; entries: StorageEntry[] }; holdsTask: boolean; frontier: string } {
+/** What a wake shows of a party's held frontier: its live orders, its storage listing and the file of what left it (with no files, none), whether it holds the task (`holdsTask`) and the frontier rendered, each finished thread folded as the install then keeps it (lists.ts `roundPassed`) and each step's waits read against `agents`. */
+export function heldShown(party: { held?: Held; files?: PartyFiles }, agents?: readonly AgentRow[] | { error: string }): { orders: Item[]; rounds: number; storage?: { dir: string; entries: StorageEntry[]; left?: string }; holdsTask: boolean; frontier: string } {
   const held = foldFinished(party.held ?? emptyHeld()), frontier = renderFrontier(held, waitsOf(agents));
-  return { orders: held.orders, rounds: held.rounds, ...(party.files !== undefined ? { storage: { dir: storageDir(party.files), entries: held.storage } } : {}), holdsTask: holdsTask(held), frontier };
+  return { orders: held.orders, rounds: held.rounds, ...(party.files !== undefined ? { storage: { dir: storageDir(party.files), entries: held.storage, ...(party.files.holdsLeft ? { left: `${party.files.root}/${HISTORY_FILE}` } : {}) } } : {}), holdsTask: holdsTask(held), frontier };
 }

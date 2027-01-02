@@ -9,6 +9,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { foldFinished } from "../core/frontier";
+import { leftOf } from "../core/left";
 import { heldBlock } from "../core/notice";
 import { letteredFrontier } from "../core/patch";
 import { grown, lastNotice, reaches } from "../core/sizes";
@@ -19,11 +20,11 @@ import { keptSaid } from "../core/said";
 import { CLOCK, factsOf, factsText, sinceClear, textOf, TYPED } from "./facts";
 import { localNames, localRoot, readCarried } from "./files";
 import { modelId, modelsNamed } from "./models";
-import { canvas, fullScreen, keepClicks, keepOrder, loadKit, openIn, ROW, Rows, turnIn, WRITING, type Done, type Kit, type Screen, type Theme, type Wake, type Node } from "./rows";
+import { canvas, fullScreen, keepClicks, keepOrder, liveOf, loadKit, openIn, ROW, Rows, turnIn, WRITING, type Done, type Kit, type Live, type Screen, type Theme, type Wake, type Node } from "./rows";
 import { asSize, DEFAULTS, isSetting, readConfig, SIZE_FORMS, sizesFor, sizesText, type Sizes } from "./sizes";
 import { k, messageOf, NAME, oneLine, shorten, TEXT } from "./text";
 import type { Block, Entry, Job, Message, Model, Typed } from "./types";
-import { saveReplaced, wakeText } from "./wake";
+import { saveLeft, saveReplaced, wakeText } from "./wake";
 
 // What the chat starter (omp/newchat.ts), the tests and the spike scripts import of this extension.
 export { applyCall, emptyFrontier, frontierTokens, holdsTask, isEmpty, KEEP, oversized, upgraded } from "./apply";
@@ -32,13 +33,13 @@ export { factsOf, factsText, TAKEN, textOf } from "./facts";
 export { keptSaid } from "../core/said";
 export { localNames, localRoot, readCarried, sliceFile } from "./files";
 export { modelsNamed } from "./models";
-export { canvas, loadKit, openIn, Rows, turnIn } from "./rows";
+export { canvas, liveOf, loadKit, openIn, Rows, turnIn } from "./rows";
 export type { Done, Kit, Sight, Theme, Wake } from "./rows";
 export { asSize, DEFAULTS, sizesFor } from "./sizes";
 export type { Config, Sizes } from "./sizes";
 export { NAME, TEXT } from "./text";
 export type { Block, Carried, Entry, Facts, Job, Message } from "./types";
-export { frontierText, saveReplaced, wakeText } from "./wake";
+export { frontierText, saveLeft, saveReplaced, wakeText } from "./wake";
 
 /** Thinking Harder's omp/index.ts writes this entry after a level it set itself: the user's choice is still `auto`. */
 export const EFFORT = "thinking-harder";
@@ -293,6 +294,13 @@ async function compactionOf({ firstKeptEntryId, tokensBefore }: Preparation, own
 	const head = call === undefined && reply === undefined ? TEXT.uninvited(id, tokensOf(ctx), !isEmpty(held), next, sub) : TEXT.head(id, held.orders.length > 0, next);
 	const jobs = ctx.getAsyncJobSnapshot()?.running ?? [];
 	const root = localOf(ctx);
+	try {
+		saveLeft(root, leftOf(last, held, true), sub ? id : undefined);
+	} catch (error) {
+		const problem = TEXT.leftNotSaved(messageOf(error));
+		unread = [...unread, problem];
+		ctx.ui.notify(problem, "warning");
+	}
 	const [carried, local] = await Promise.all([readCarried(held.files ?? [], ctx, root, signal), localNames(root)]);
 	const recorded = factsText(facts, held, { id, sub, jobs, carried, local });
 	const summary = wakeText(head, held, recorded, unread, switched && ctx.model ? TEXT.switched(modelId(ctx.model), sub) : "");
@@ -318,6 +326,12 @@ async function compactionOf({ firstKeptEntryId, tokensBefore }: Preparation, own
 	};
 	return { compaction: { summary, firstKeptEntryId: kept, tokensBefore, details }, shown };
 }
+
+/** A call still being written without its last line while that is only a mark and a number: `- 1` may become `- 12`. */
+const settled = (args: unknown): unknown => {
+	const changes = (args as { changes?: unknown } | undefined)?.changes;
+	return typeof changes === "string" ? { ...(args as object), changes: changes.replace(/(^|\n)[-x>] ?[^:\n]*$/, "") } : args;
+};
 
 // omp loads this file once per session, so what is held here is one agent's.
 export default async function (pi: Api) {
@@ -460,16 +474,16 @@ export default async function (pi: Api) {
 				unread.push(problem);
 			}
 		}
-		if (rewrote)
-			try {
-				lines.push(TEXT.saved(saveReplaced(localOf(ctx), before)));
-			} catch (error) {
-				const problem = TEXT.notSaved(messageOf(error));
-				lines.push(problem);
-				// The compaction drops the call and its result: the wake says it.
-				unread.push(problem);
-				ctx.ui.notify(problem, "warning");
-			}
+		try {
+			if (rewrote) lines.push(TEXT.saved(saveReplaced(localOf(ctx), before)));
+			else saveLeft(localOf(ctx), leftOf(before, frontier), ctx.agent.kind === "sub" ? ctx.agent.id : undefined);
+		} catch (error) {
+			const problem = (rewrote ? TEXT.notSaved : TEXT.leftNotSaved)(messageOf(error));
+			lines.push(problem);
+			// The compaction drops the call and its result: the wake says it.
+			unread.push(problem);
+			ctx.ui.notify(problem, "warning");
+		}
 		const details: Stored = { frontier, changes, rewrote, tokens: tokensOf(ctx), call };
 		pi.appendEntry(KEEP, details);
 		return { ...applied, details };
@@ -557,6 +571,8 @@ export default async function (pi: Api) {
 	let base: Frontier | undefined;
 	/** The model that writes it has the numbers from before threads. */
 	let baseOld = false;
+	/** What of it the model writes just now. */
+	let live: Live | undefined;
 	/** Set after a compaction, until a request has measured the context it left. */
 	let unmeasured = false;
 	const measured = new Map<string, number | undefined>();
@@ -582,7 +598,7 @@ export default async function (pi: Api) {
 		const ui = kit;
 		const turned = ui.signal(0);
 		redraw = () => turned.set(turned.peek() + 1);
-		const row = (id: string, expanded: boolean, theme: Theme, draw: (rows: Rows) => void) => {
+		const row = (id: string, expanded: boolean, theme: Theme, draw: (rows: Rows) => void, written?: ReadonlySet<string>) => {
 			// The key that opens every row starts afresh, whatever a click had opened.
 			const at = expanded ? `${id} all` : id;
 			return canvas(
@@ -590,7 +606,7 @@ export default async function (pi: Api) {
 				theme,
 				(width) => {
 					turned();
-					const drawn = new Rows(ui, theme, width, (key, _kind, changed) => openIn(flipped, at, key, expanded && changed));
+					const drawn = new Rows(ui, theme, width, (key, _kind, changed) => written?.has(key) || openIn(flipped, at, key, expanded && changed));
 					draw(drawn);
 					return drawn.lines;
 				},
@@ -610,8 +626,9 @@ export default async function (pi: Api) {
 					base = now?.held ?? emptyFrontier();
 					baseOld = !now || !numbersShown(now);
 				}
-				const sight = applyCall(base, args, baseOld);
-				return row(WRITING, expanded, theme, (r) => r.writing(sight, cancelled === true));
+				const sight = applyCall(base, settled(args), baseOld);
+				live = liveOf(sight, live);
+				return row(WRITING, expanded, theme, (r) => r.writing(sight, cancelled === true), cancelled ? undefined : live.keys);
 			},
 			renderResult: ({ details, content }, { expanded }, theme) =>
 				row(details?.id ?? "", expanded, theme, (r) => (details?.outcome ? r.call(upgraded(details), full(details.id)) : r.failed(content?.map((part) => part.text).join("\n") ?? ""))),
@@ -627,6 +644,7 @@ export default async function (pi: Api) {
 		pi.on("message_start", ({ message }: { message: Message }) => {
 			if (message.role !== "assistant") return;
 			base = undefined;
+			live = undefined;
 			for (const at of flipped) if (at.startsWith(`${WRITING} `)) flipped.delete(at);
 		});
 		pi.on("turn_end", () => {

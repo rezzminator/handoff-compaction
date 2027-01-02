@@ -60,6 +60,7 @@ export const TEXT = {
 	rewritten: (before: [number, number], after: [number, number]) => rewriteRow(REWRITTEN, { items: before[0], tokens: num(before[1]) }, { items: after[0], tokens: num(after[1]) }),
 	saved: replacedSavedLine,
 	notSaved: (cause: string) => `The frontier you replaced could not be saved: ${cause}.`,
+	leftNotSaved: (cause: string) => `What left your frontier could not be saved: ${cause}.`,
 	over: (tokens: number) => oversizedLine(num(tokens), num(FRONTIER_MOST_TOKENS)),
 
 	head: (id: string, orders: boolean, next: boolean) => `[handoff-compaction] Your context was compacted. Below is what this chat's record holds, then your frontier: ${next ? "continue from its ## next" : "go on from it"}${orders ? ", within the standing orders" : ""}. For an exact older detail, grep \`history://${id}?detail=result:full\`.`,

@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { held } from './fakes/held.ts';
+import { leftOf } from '../plugins/handoff-compaction/core/left.ts';
 import { applyCall, parseCall } from '../plugins/handoff-compaction/src/frontier.ts';
-import { emptyHeld, holdsTask, leftOf, missingOf, renderFrontier, roundPassed, sizeLines } from '../plugins/handoff-compaction/src/lists.ts';
+import { emptyHeld, holdsTask, missingOf, renderFrontier, roundPassed, sizeLines } from '../plugins/handoff-compaction/src/lists.ts';
 
 const ONE = held('## orders\n+ never push\n## T1 Parser\ngoals:\n+ ship it\ntodo:\n+ Wire: the hook\nrulings:\n+ one file\nnext: wire the hook');
 

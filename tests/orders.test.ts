@@ -155,7 +155,7 @@ describe('the standing orders and the other lists, through the hooks and their f
     expect((await call(after, 'tu-c', { changes: '## orders\n+ never push\n## T1\n[2] finish both rounds\ntodo:\n+ round 6', storage: { add: [{ name: 'gate', description: 'the fence command', value: 'x' }], remove: ['api-survey.md'] } })).slice(0, 6)).toEqual(['Added to orders: [8]', 'Edited in T1 goals: [2], was: finish the round', 'Added to T1 todo: [9]', 'next kept: wait for the chats', 'Stored gate.md (1 characters)', 'Storage no longer lists api-survey.md']);
     const wake = await ask(after, transcript('tu-c'));
     expect(sectionOf(wake.messages[0].text, ORDERS_HEADING)).toBe(`${ORDERS_HEADING}\n[1] ${ORDER} [1 round unchanged]\n[8] never push`);
-    expect(sectionOf(wake.messages[0].text, '## Storage')).toBe(`## Storage — files in ${root}/storage/\ngate.md — the fence command`);
+    expect(sectionOf(wake.messages[0].text, '## Storage')).toBe(`## Storage — files in ${root}/storage/\nWhat left your frontier: ${root}/history/items.jsonl\ngate.md — the fence command`);
     expect([files[`${root}/storage/gate.md`]?.content, files[`${root}/history/storage/api-survey.md`]?.content, files[`${root}/storage/api-survey.md`]?.content]).toEqual(['x', '# s', '# s']);
     expect(/=== frontier ===\n([^]*)\n=== end of frontier ===/.exec(wake.messages[1].text)?.[1]).toBe('## T1 Round\ngoals:\n[2] finish both rounds\ntodo:\n[4] round 3, twice [1 round unchanged]\n[7] round 5 [1 round unchanged]\n[9] round 6\ndone:\n[3] round 2, green [1 round unchanged]\n[6] round 1 [1 round unchanged]\n\n## next\nwait for the chats');
     expect(JSON.parse(files[`${root}/state.json`]?.content ?? 'null').rounds).toBe(2);

@@ -1,7 +1,8 @@
 // The frontier as omp's wake writes it: core/render.ts's sections and item lines, the orders first, omp's facts between.
-import { mkdirSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { itemsOf } from "../core/frontier";
+import type { Left } from "../core/left";
 import { frontierBody, itemLine, wholeFrontier } from "../core/render";
 import { oversized, type Frontier } from "./apply";
 import { block, codeOf, TEXT } from "./text";
@@ -29,4 +30,12 @@ export function saveReplaced(root: string, f: Frontier): string {
 			if (codeOf(error) !== "EEXIST") throw error;
 		}
 	}
+}
+
+/** Appends what left a frontier, whole, to the chat's one file of it; a sub-agent's, `sub` its id, has its own, since it may share its parent's folder. A replaced next is not kept. */
+export function saveLeft(root: string, left: readonly Left[], sub?: string): void {
+	const rows = left.filter(({ at }) => at !== "next").map(({ id, at, left: how, text }) => `[${at === "closed" ? `T${id}` : id}] ${at}, ${how}: ${text}`);
+	if (rows.length === 0) return;
+	mkdirSync(root, { recursive: true });
+	appendFileSync(join(root, `left-the-frontier${sub === undefined ? "" : `-${sub.replace(/[^\w.-]/g, "_")}`}.md`), `## ${new Date().toISOString()}\n${rows.join("\n")}\n\n`);
 }

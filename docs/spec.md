@@ -970,6 +970,9 @@ compaction dropped. It holds, each section only when it has content:
 - the files the frontier asked to carry, each at most 250 lines;
 - the storage, when it lists an entry, under `## Storage — files in
   {absolute storage folder}/`: one line per entry, `{name} — {description}`;
+  first in it, once anything left the frontier, `What left your frontier:
+  {absolute path of history/items.jsonl}`, under `## Storage` alone when no
+  entry is listed;
 - the load files not carried, with why;
 - in a mechanical wake only, under `## Files you were working on, newest
   first, read at install`: the 5 newest files the party touched, a document
@@ -1034,7 +1037,7 @@ while it is still true and still needed, and a standing order while it
 binds.` The next and the storage entries carry no tag. A
 frontier with no open goal or no next names what it lacks; then the message says how
 many later messages follow. No model-facing text names the path of the frontier's
-file or of the history; the storage files are the
+file; the storage files and the history of what left the frontier are the
 files of the party's folder a wake names. A mechanical wake replaces it with a message saying
 how many of the newest messages were kept and how many are gone. With no
 frontier held it says the party had not called `handoff_compaction`, and to

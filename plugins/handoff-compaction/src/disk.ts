@@ -10,7 +10,8 @@
 import { emptyFrontier, itemsOf, upgrade, type Flat, type Frontier, type Item } from '../core/frontier';
 import { titleOf } from '../core/items';
 import { isObject } from '../core/values';
-import type { Held, Left, StorageEntry } from './lists';
+import type { Left } from '../core/left';
+import type { Held, StorageEntry } from './lists';
 import { switchRead } from './model-switch';
 
 /** The file calls the adapter hands in: `$.fs.read`, `$.fs.write` (which creates directories), `$.fs.exists`, `$.fs.rename` (one step, over a file at its target) and `$.fs.remove`. `rename` and `remove` are absent on a Claude Code whose API lacks them (lacked-calls.ts). The API has no append: a file that grows is written whole. */
@@ -105,7 +106,7 @@ export const STORAGE_DIR = 'storage';
 export const UNREAD_MEANS = 'it is shown empty and left as it is until a call changes it';
 /** What a torn file read from its whole copy means, as the line naming it ends. */
 export const COPY_MEANS = 'a write to it was cut short, so the whole copy beside it was read in its place';
-/** Each value that left the frontier, one JSON line appended (lists.ts `Left`). */
+/** Each value that left the frontier, one JSON line appended (core/left.ts `Left`). */
 export const HISTORY_FILE = 'history/items.jsonl';
 
 const message = (error: unknown): string => (error instanceof Error ? error.message : String(error));
@@ -225,6 +226,8 @@ export class PartyFiles {
   private kept: Record<string, unknown> = {};
   /** History lines not yet appended. */
   readonly history: string[] = [];
+  /** The history holds something, on disk or not yet appended: the wake names its file. */
+  holdsLeft = false;
   /** Storage file writes not yet done, in order: a `save` copies a value that leaves to `history/storage/`, a `write` sets `storage/{name}`. */
   readonly storage: StorageOp[] = [];
   /** Neither a frontier file nor a state file, of either layout, was found at load: the party is new to this folder. */
@@ -326,6 +329,7 @@ export class PartyFiles {
     for (const line of (await fs.read(`${this.root}/${HISTORY_FILE}`).catch(() => '')).split('\n')) {
       let left: Partial<Left>;
       try { left = JSON.parse(line) as Partial<Left>; } catch { continue; } // blank, or cut short: it names no number
+      this.holdsLeft = true;
       const thread = left.at === 'closed' ? left.id : Number(/^T(\d+)\b/.exec(left.at ?? '')?.[1]);
       if (isInt(thread)) max.thread = Math.max(max.thread, thread);
       if (left.at !== 'closed' && isInt(left.id)) max.item = Math.max(max.item, left.id);
@@ -335,6 +339,7 @@ export class PartyFiles {
 
   /** A part changed: its file is due, and each value that left the frontier is due in the history. */
   changed(key: FileKey, left: readonly Left[] = []): void {
+    if (left.length > 0) this.holdsLeft = true;
     this.dirty.add(key), this.history.push(...left.map((l) => JSON.stringify(l)));
   }
 
@@ -437,7 +442,7 @@ export async function loadParty(fs: Fs, root: string): Promise<{ files: PartyFil
 /** The result's line for a party with no files (HOME unknown, or its folder could not be named): nothing it sends reaches the disk. */
 export const NO_FOLDER = 'Not saved to disk: this run has no folder for your frontier; it is held in memory only, and a restart begins it again.';
 
-/** The result's line for a file not written: what it keeps, and the error with the whole path of a frontier, state or history file taken out (the model is not shown where they live); a storage file's path keeps its place in the party's folder. */
+/** The result's line for a file not written: what it keeps, and the error with the whole path of a frontier, state or history file taken out (a line of the wake alone names the history); a storage file's path keeps its place in the party's folder. */
 export function notSaved(problem: FileProblem, root: string): string {
   const name = problem.file.replace(/^history\//, '').replace(/\.jsonl?$/, '');
   const what = problem.file.startsWith('history/storage/') ? `the earlier value of ${name.replace(/^storage\//, '')}` : problem.file === HISTORY_FILE ? 'what left your frontier' : problem.file === FRONTIER_FILE ? 'your frontier' : problem.file === STATE_FILE ? "the plugin's state for you" : name;

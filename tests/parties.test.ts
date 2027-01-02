@@ -432,6 +432,15 @@ describe('the floor a party\'s nudges are timed from', () => {
   });
 });
 
+describe('heldShown: the file of what left the frontier', () => {
+  it('is named once something left it, and not before', () => {
+    const files = new PartyFiles('/p');
+    expect(heldShown({ held: emptyHeld(), files }).storage).not.toHaveProperty('left');
+    files.changed('frontier', [{ id: 1, at: 'T1 known', text: 'old', left: 'removed' }]);
+    expect(heldShown({ held: emptyHeld(), files }).storage?.left).toBe('/p/history/items.jsonl');
+  });
+});
+
 describe('heldShown: a step that waits on an agent or the user', () => {
   const agent = (id: string, status: string, name?: string) => ({ id, type: 'flights:foreman', status, description: 'build', ...(name !== undefined ? { name } : {}) });
   const held = heldBy('## T1 P\n+ todo step 1 (waits on a1)\n+ todo step 2 (waits on builder)\n+ todo step 3 (waits on a9)\n+ todo step 4 (waits on user)\n+ todo step 5\n+ goal ship it');
