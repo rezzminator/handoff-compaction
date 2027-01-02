@@ -327,10 +327,20 @@ async function compactionOf({ firstKeptEntryId, tokensBefore }: Preparation, own
 	return { compaction: { summary, firstKeptEntryId: kept, tokensBefore, details }, shown };
 }
 
-/** A call still being written without its last line while that is only a mark and a number: `- 1` may become `- 12`. */
-const settled = (args: unknown): unknown => {
-	const changes = (args as { changes?: unknown } | undefined)?.changes;
-	return typeof changes === "string" ? { ...(args as object), changes: changes.replace(/(^|\n)[-x>] ?[^:\n]*$/, "") } : args;
+/** The lines omp draws around the row of a call being written: its head, what omp says it is doing, the prompt box. */
+const AROUND = 10;
+/** The fewest lines of a frontier shown while it is written. */
+const MIN_LINES = 6;
+
+/** `changes` as far as it stands in a call's raw JSON, an escape cut in half left out. */
+const CHANGES = /"changes"\s*:\s*"((?:[^"\\]+|\\(?:["\\/bfnrt]|u[\da-fA-F]{4}))*)/u;
+/** A call still being written, without its last line while that is only a mark and a number: `- 1` may become `- 12`. omp parses the arguments again only every 256 characters or more, and hands the raw JSON along with them. */
+export const settled = (args: unknown): unknown => {
+	const { __partialJson: raw, ...sent } = (args ?? {}) as { __partialJson?: unknown; changes?: unknown };
+	const text = typeof raw === "string" ? CHANGES.exec(raw)?.[1] : undefined;
+	// A model may write a line break as it is, which JSON does not allow.
+	const changes: unknown = text === undefined ? sent.changes : JSON.parse(`"${text.replace(/\p{Cc}/gu, (c) => JSON.stringify(c).slice(1, -1))}"`);
+	return typeof changes === "string" ? { ...sent, changes: changes.replace(/(^|\n)[-x>] ?[^:\n]*$/, "") } : sent;
 };
 
 // omp loads this file once per session, so what is held here is one agent's.
@@ -598,7 +608,7 @@ export default async function (pi: Api) {
 		const ui = kit;
 		const turned = ui.signal(0);
 		redraw = () => turned.set(turned.peek() + 1);
-		const row = (id: string, expanded: boolean, theme: Theme, draw: (rows: Rows) => void, written?: ReadonlySet<string>) => {
+		const row = (id: string, expanded: boolean, theme: Theme, draw: (rows: Rows) => void, written = false) => {
 			// The key that opens every row starts afresh, whatever a click had opened.
 			const at = expanded ? `${id} all` : id;
 			return canvas(
@@ -606,7 +616,7 @@ export default async function (pi: Api) {
 				theme,
 				(width) => {
 					turned();
-					const drawn = new Rows(ui, theme, width, (key, _kind, changed) => written?.has(key) || openIn(flipped, at, key, expanded && changed));
+					const drawn = new Rows(ui, theme, width, (key, kind, changed) => openIn(flipped, at, key, written ? kind !== "item" || changed : expanded && changed));
 					draw(drawn);
 					return drawn.lines;
 				},
@@ -628,7 +638,9 @@ export default async function (pi: Api) {
 				}
 				const sight = applyCall(base, settled(args), baseOld);
 				live = liveOf(sight, live);
-				return row(WRITING, expanded, theme, (r) => r.writing(sight, cancelled === true), cancelled ? undefined : live.keys);
+				const at = live.key;
+				// All stands open until the call ends, then its closed row takes this one's place.
+				return row(WRITING, expanded, theme, (r) => (cancelled ? r.writing(sight, true) : r.writing(sight, false, at, Math.max(MIN_LINES, (process.stdout.rows ?? Number.POSITIVE_INFINITY) - AROUND))), !cancelled);
 			},
 			renderResult: ({ details, content }, { expanded }, theme) =>
 				row(details?.id ?? "", expanded, theme, (r) => (details?.outcome ? r.call(upgraded(details), full(details.id)) : r.failed(content?.map((part) => part.text).join("\n") ?? ""))),

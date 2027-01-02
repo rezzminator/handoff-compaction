@@ -304,7 +304,7 @@ export class Rows {
 		this.push(`  ${edge(`╰${"─".repeat(box - 2)}╯`)}`);
 	}
 
-	/** A whole frontier: the next step, the orders, each thread, the closed ones, the places. */
+	/** A whole frontier: the next step, then the parts in the order a call writes them, so the one open in a call being written moves down: the orders, the places, each thread; then the closed ones. */
 	frontier(sight: Sight): void {
 		const { next } = sight.frontier;
 		const step = sight.changes.findLast((c) => c.op === "next");
@@ -319,13 +319,13 @@ export class Rows {
 			if (open && old !== undefined) this.say("before", this.styled(old, 0, old.length, "dim", lost, "error"));
 		}
 		const { orders, threads, closed, places } = seen(sight);
-		const items = [orders, ...threads.flatMap((t) => t.lists), closed, places].flatMap((l) => l.items);
+		const items = [orders, places, ...threads.flatMap((t) => t.lists), closed].flatMap((l) => l.items);
 		const widest = Math.max(0, ...items.map((item) => this.kit.visibleWidth(nameOf(item).name)));
 		const column = Math.min(TITLE_MAX_CHARS, Math.floor(this.width / 2.5), widest);
 		this.list(orders, column);
+		this.list(places, column);
 		for (const thread of threads) this.thread(thread, column);
 		this.list(closed, column);
-		this.list(places, column);
 	}
 	/** A name in a column. */
 	cell(name: string, column: number, gone: boolean): string {
@@ -384,13 +384,26 @@ export class Rows {
 		if (frontier.model) this.say("model", this.style("text", `${frontier.model.id} from the compaction on`));
 		this.say("size", `${this.held(frontier)}${this.style("dim", " · ")}${this.style("dim underline", "/frontier opens it full screen")}`, { act: full });
 	}
-	/** A call as it is written. */
-	writing(sight: Sight, stopped: boolean): void {
+	/** A call as it is written. A frontier of more than `room` lines shows those around the line `at`: omp draws only the end of a row taller than the screen. */
+	writing(all: Sight, stopped: boolean, at?: string, room = Number.POSITIVE_INFINITY): void {
+		const sight = { ...all, changes: all.changes.filter((c) => !unsent(all, c)) };
 		const last = sight.changes.findLast((c) => c.op !== "next" && "new" in c && c.new.kind !== "place");
 		const name = last && "new" in last && typeof last.new === "object" ? this.style("dim", `  ${nameOf(last.new).name}`) : "";
-		const [lists = "", all = ""] = sight.changes.length > 0 ? this.tally(sight) : [];
-		this.head("Handoff", [lists + name, lists, all], stopped ? this.style("warning", "stopped") : this.style("dim", "writing…"));
+		const [lists = "", sum = ""] = sight.changes.length > 0 ? this.tally(sight) : [];
+		this.head("Handoff", [lists + name, lists, sum], stopped ? this.style("warning", "stopped") : this.style("dim", "writing…"));
+		const top = this.lines.length;
 		this.frontier(sight);
+		if (this.lines.length - top <= room) return;
+		const lines = this.lines.splice(top);
+		const from = lines.findLastIndex((line) => line.key !== undefined && line.key === at);
+		const next = lines.findIndex((line, i) => i > from && line.key);
+		const end = from < 0 ? 0 : next < 0 ? lines.length : next;
+		const body = Math.max(1, room - 2);
+		const first = Math.max(0, Math.min(lines.length - body, end - Math.ceil((body * 2) / 3)));
+		const beyond = (arrow: string, n: number) => this.push(n > 0 ? `  ${this.style("dim", `${arrow} ${count(n, "more line")}`)}` : "");
+		beyond("↑", first);
+		this.lines.push(...lines.slice(first, first + body));
+		beyond("↓", lines.length - first - body);
 	}
 	/** A call omp answered itself: its arguments were no JSON, or the tool was refused. */
 	failed(text: string): void {
@@ -444,22 +457,21 @@ export class Rows {
 	}
 }
 
-/** What a call still being written changes just now. `changes`: all it did so far; `keys`: the lines that stand open for the last of it. */
-export type Live = { changes: ReadonlySet<string>; keys: ReadonlySet<string> };
+/** Whether a change only says that a rewrite has not sent the item yet: it starts with everything removed. */
+const unsent = ({ rewrote }: Pick<Sight, "rewrote">, c: Change) => Boolean(rewrote) && (c.op === "remove" || (c.op === "next" && c.new === undefined));
+/** What a call still being written changes just now. `changes`: all it did so far; `key`: the line of the last of it. */
+export type Live = { changes: ReadonlySet<string>; key?: string };
 /** `was`: the same at the draw before. The changes come in the frontier's order, not as they are written: the one being written is the one that was not there, or not yet so long. */
-export function liveOf({ changes, rewrote }: Sight, was?: Live): Live {
-	const all = changes.map((c) => JSON.stringify(c));
-	// A rewrite starts with everything removed.
-	const pending = (c?: Change) => rewrote && (c?.op === "remove" || (c?.op === "next" && c.new === undefined));
-	const at = all.findLastIndex((c, i) => !was?.changes.has(c) && !pending(changes[i]));
-	return { changes: new Set(all), keys: at < 0 ? (was?.keys ?? new Set()) : new Set(keysOf(changes[at]!)) };
+export function liveOf(sight: Sight, was?: Live): Live {
+	const all = sight.changes.map((c) => JSON.stringify(c));
+	const at = all.findLastIndex((c, i) => !was?.changes.has(c) && !unsent(sight, sight.changes[i]!));
+	return { changes: new Set(all), key: at < 0 ? was?.key : keyOf(sight.changes[at]!) };
 }
-function keysOf(c: Change): string[] {
-	if (c.op === "next") return ["next"];
-	if (c.op === "open") return [c.at];
-	if (c.op === "close" || c.op === "drop") return ["closed", `closed:${c.at.slice(1)}`];
-	const list = c.at.startsWith("T") ? `${c.at} ${listOf(c.op === "remove" ? c.old : c.new)}` : c.at;
-	return [c.at, list, `${list}:${c.id}`];
+function keyOf(c: Change): string {
+	if (c.op === "next") return "next";
+	if (c.op === "open") return c.at;
+	if (c.op === "close" || c.op === "drop") return `closed:${c.at.slice(1)}`;
+	return `${c.at.startsWith("T") ? `${c.at} ${listOf(c.op === "remove" ? c.old : c.new)}` : c.at}:${c.id}`;
 }
 
 /** Whether a line is open: as it starts, or turned over in `flipped`, where `id` names the row it is on. */
@@ -620,7 +632,7 @@ export async function fullScreen(kit: Kit, ctx: Ctx, calls: { at: string; stored
 					const stored = calls[at]?.stored;
 					if (!stored) return;
 					const { orders, threads, closed, places } = seen(stored);
-					const all = [orders, ...threads.flatMap((t) => t.lists), closed, places].filter((l) => l.items.length > 0).map((l) => `${l.key}:all`);
+					const all = [orders, places, ...threads.flatMap((t) => t.lists), closed].filter((l) => l.items.length > 0).map((l) => `${l.key}:all`);
 					const open = all.some((key) => !flipped.has(` ${key}`));
 					for (const key of all) if (flipped.has(` ${key}`) !== open) turnIn(flipped, "", key);
 					if (open) for (const t of threads) if (!isOpen(t.key, "thread", t.going)) turnIn(flipped, "", t.key);

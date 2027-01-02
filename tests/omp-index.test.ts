@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { foldFinished } from '../plugins/handoff-compaction/core/frontier.ts';
 import { leftOf } from '../plugins/handoff-compaction/core/left.ts';
-import { applyCall, emptyFrontier, KEEP, liveOf, marksOf, saveLeft, upgraded, type Entry, type Frontier, type Stored } from '../plugins/handoff-compaction/omp/index.ts';
+import { applyCall, emptyFrontier, KEEP, liveOf, marksOf, Rows, saveLeft, settled, upgraded, type Entry, type Frontier, type Kit, type Sight, type Stored, type Theme } from '../plugins/handoff-compaction/omp/index.ts';
 
 describe('the numbers a frontier had before threads', () => {
   const flat = { frontier: { rounds: 2, lists: { goals: [{ id: 1, text: 'Ship it' }], remaining: [{ id: 3, text: 'Ask' }] }, places: {}, next: 'Ask' }, changes: [] } as unknown as Stored;
@@ -48,21 +48,54 @@ describe('the file of what left a frontier', () => {
   });
 });
 
-describe('the lines open while a call is written', () => {
-  it('are those of the change being written, which stay until the next one starts', () => {
+describe('a call being written', () => {
+  const plain = { visibleWidth: (t: string) => t.length, truncate: (t: string, w: number) => t.slice(0, w), wrap: (t: string, w: number) => t.match(new RegExp(`.{1,${w}}`, 'g')) ?? [''] } as unknown as Kit;
+  const theme: Theme = { style: (_, t) => t, bg: (_, t) => t, symbols: { symbol: () => '' } };
+  const drawn = (sight: Sight, at?: string, room?: number) => {
+    const rows = new Rows(plain, theme, 90, (_key, kind, changed) => kind !== 'item' || changed);
+    rows.writing(sight, false, at, room);
+    return rows.lines.map((l) => l.text);
+  };
+
+  it('is followed at the line being written, until the next one starts', () => {
     const text = '## orders\n- 1\n## T2\n[6] three pages now\n## T1\nx 3: wired\n+ known Cache: cold is slow\n## next\nT2, write';
     let live: ReturnType<typeof liveOf> | undefined;
-    const shown: string[] = [];
+    const shown: (string | undefined)[] = [];
     for (let n = 1; n <= text.length; n++) {
       live = liveOf(applyCall(TWO, { changes: text.slice(0, n) }, false), live);
-      const keys = [...live.keys].join(', ');
-      if (keys !== shown.at(-1)) shown.push(keys);
+      if (live.key !== shown.at(-1)) shown.push(live.key);
     }
-    expect(shown).toEqual(['', 'orders, orders:1', 'T2, T2 known, T2 known:6', 'T1, T1 done, T1 done:3', 'T1, T1 known, T1 known:7', 'next']);
+    expect(shown).toEqual(['orders:1', 'T2 known:6', 'T1 done:3', 'T1 known:7', 'next']);
   });
 
-  it('do not open for what a rewrite has not sent yet', () => {
-    const live = liveOf(applyCall(TWO, { rewrite: true, changes: '## T1 Parser\n+ goal ship it\n+ known it is very slow' }, false));
-    expect([...live.keys]).toEqual(['T1', 'T1 known', expect.stringMatching(/^T1 known:/)]);
+  it('keeps the line being written in view on a frontier taller than the screen', () => {
+    const tall = applyCall(emptyFrontier(), { changes: `## new Importer\n${Array.from({ length: 60 }, (_, i) => `+ known Fact ${i + 1}: number ${i + 1}`).join('\n')}` }, false).frontier;
+    for (const n of [1, 30, 60]) {
+      const sight = applyCall(tall, { changes: `## T1\n[${n}] REWRITTEN` }, false);
+      const lines = drawn(sight, liveOf(sight).key, 14);
+      expect(lines.length, `item ${n}`).toBeLessThanOrEqual(16);
+      expect(lines.join('\n'), `item ${n}`).toContain('REWRITTEN');
+    }
+  });
+
+  it('does not show as removed what a rewrite has not sent yet', () => {
+    const sight = applyCall(TWO, { rewrite: true, changes: '## T1 Parser\n+ goal ship it\n+ known it is very slow' }, false);
+    expect(liveOf(sight).key).toMatch(/^T1 known:/);
+    const text = drawn(sight).join('\n');
+    expect(text).toContain('it is very slow');
+    expect(text).not.toContain('never push');
+  });
+
+  it('is read from the raw JSON where the parsed arguments lag behind, at any cut', () => {
+    const changes = '## T1\n[4] "fast" \\ caf\u00e9 \u{1F600}\ttab';
+    const raw = JSON.stringify({ i: 'say "changes": "no"', changes }).replace('\u00e9', '\\u00e9');
+    const from = raw.indexOf('"changes":"');
+    for (let n = from + '"changes":"'.length; n <= raw.length; n++) {
+      const { changes: got } = settled({ changes: '## T1\\', __partialJson: raw.slice(0, n) }) as { changes: string };
+      expect(changes.startsWith(got), raw.slice(0, n)).toBe(true);
+    }
+    expect(settled({ changes: '', __partialJson: raw })).toEqual({ changes });
+    expect(settled({ changes: '', __partialJson: '{"changes":"## T1\nx 3: a\n- 1' })).toEqual({ changes: '## T1\nx 3: a' });
+    expect(settled({ changes: '## T1\n- 1' })).toEqual({ changes: '## T1' });
   });
 });
