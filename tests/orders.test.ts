@@ -203,14 +203,15 @@ describe('the standing orders and the other lists, through the hooks and their f
     expect(JSON.parse(files[`${root}/frontier.json`]?.content ?? 'null').threads[0].items.map((item: { id: number; text: string }) => [item.id, item.text])).toEqual([[1, 'finish the round'], [2, 'round 2'], [3, 'round 1'], [4, 'round 3']]);
   });
 
-  it('shows every done item in the wake however long the done list is', async () => {
+  it('shows every done item in the wake, a long one cut and whole in the history', async () => {
     const files: Record<string, FileEntry> = {};
     const f = await begin({ files });
     const root = join(f.home, '.local/state/handoff-compaction', basename(f.home), 'session-1');
     const [a, b, c] = ['a', 'b', 'c'].map((letter) => letter.repeat(5_000));
     expect((await call(f, 'tu-a', { changes: first([], { done: [a!, b!, c!] }) })).slice(0, 4)).toEqual(['Opened T1 Round', 'Added to T1 goals: [1]', 'Added to T1 todo: [2]', 'Added to T1 done: [3], [4], [5]']);
     const wake = await ask(f, transcript('tu-a'));
-    expect(wake.messages[1].text).toContain(`\ndone:\n[3] ${a}\n[4] ${b}\n[5] ${c}\n\n## next`);
+    expect(wake.messages[1].text).toContain(`\ndone:\n${[a!, b!, c!].map((text, at) => `[${at + 3}] ${text.slice(0, 200)} …`).join('\n')}\n`);
+    for (const text of [a!, b!, c!]) expect(files[`${root}/history/items.jsonl`]?.content).toContain(text);
     expect(JSON.parse(files[`${root}/frontier.json`]!.content).threads[0].items.map((item: { id: number }) => item.id)).toEqual([1, 2, 3, 4, 5]);
   });
 

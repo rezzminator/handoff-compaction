@@ -42,7 +42,7 @@ const nextWake = (view: View, key: string, after: number): Invocation | undefine
 const frontierOf = (view: View, call: Invocation): string => {
   return renderFrontier(view
     .filter((t) => t.seq <= call.seq && party(t.input) === party(call.input) && ((t.hook === 'tool.call' && isForward(t.input?.tool)) || wakeOf(t) !== undefined))
-    .reduce((held, t) => (t.hook === 'tool.call' ? applyCall(held, parseCall(toolInput(t.input))).held : roundPassed(held)), emptyHeld()));
+    .reduce((held, t) => (t.hook === 'tool.call' ? applyCall(held, parseCall(toolInput(t.input))).held : roundPassed(held, true)), emptyHeld()));
 };
 /**
  * Whether a wake carries `frontier` verbatim. A recorded wake was rendered by the build that recorded it, before threads

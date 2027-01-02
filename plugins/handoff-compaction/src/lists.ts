@@ -1,7 +1,8 @@
 // The Claude Code adapter's side of the frontier: what the plugin holds of one party (the frontier core/frontier.ts
 // defines, with its storage listing and the plugin's own state), and how it is rendered and measured. Pure: the files
 // that keep it are disk.ts's.
-import { emptyFrontier, foldFinished, frontierSize, isEmpty, itemsOf, type Frontier, type FrontierSize, type Item } from '../core/frontier';
+import { emptyFrontier, frontierSize, isEmpty, itemsOf, type Frontier, type FrontierSize, type Item } from '../core/frontier';
+import { installedOf } from '../core/installed';
 import { UNCHANGED_TAG } from '../core/items';
 import { frontierBody, itemLine } from '../core/render';
 import { UNCHANGED_NOTE } from '../core/words';
@@ -40,11 +41,11 @@ export function sizeLines(held: Frontier, warnAt: number): string[] {
   return lines;
 }
 
-/** `held` after one more installed compaction: each finished thread folded (core `foldFinished`) and the round counted; a frontier holding nothing counts nothing and is returned as it is. */
-export function roundPassed(held: Held): Held {
+/** `held` after one more installed compaction: each finished thread folded and, with the party's files there to keep the rest (`saved`), each long finished step cut (core `installedOf`), and the round counted; a frontier holding nothing counts nothing and is returned as it is. */
+export function roundPassed(held: Held, saved: boolean): Held {
   if (isEmpty(held)) return held;
-  const { was: _was, ...folded } = foldFinished(held);
-  return { ...folded, rounds: folded.rounds + 1 };
+  const { was: _was, ...installed } = installedOf(held, saved);
+  return { ...installed, rounds: installed.rounds + 1 };
 }
 
 /** The state a step's `waits` names as the wake prints it: the user, or the status of the agent whose id or name it is in `agents`, gone when none is, unknown when the list could not be read. */

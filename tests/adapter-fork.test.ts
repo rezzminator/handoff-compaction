@@ -63,7 +63,7 @@ describe('a /compact typed in an idle main chat', () => {
   it('forks with the stored lists and the typed text, stores the reply as a call and installs it, the stored frontier kept', async () => {
     const f = await begin({ fork: () => ANSWER });
     await step(f, 51_000);
-    const [longer, longest] = ['b', 'c'].map((letter) => letter.repeat(6_500)); // a done list over 12,000 characters: the prompt and the wake show every item
+    const [longer, longest] = ['b', 'c'].map((letter) => letter.repeat(6_500)); // a done list over 12,000 characters: the prompt shows every item whole, the wake each long one cut
     await call(f, { changes: SECTIONS.changes.replace('The fake.', `The fake.\n+ ${longer!}\n+ ${longest!}`) });
     const out = await compact(f, END, 'keep the parser');
     expect(f.forkCalls.map((c) => c.effort)).toEqual(['low']);
@@ -72,8 +72,8 @@ describe('a /compact typed in an idle main chat', () => {
     expect(prompt.endsWith(`done:\n[3] The fake.\n[4] ${longer}\n[5] ${longest}`)).toBe(true);
     expect(out.messages.at(-1)).toEqual(END[1]);
     const head = out.messages.at(-2).text as string;
-    expect(head.startsWith(`[handoff-compaction: frontier] Below is your frontier, brought up to date by handoff-compaction from the conversation at this compaction: continue from its ## next.\n\n=== frontier ===`)).toBe(true);
-    expect(head).toContain(`=== frontier ===\n${FRONTIER.replace('[4] The docs.', '[6] The docs.').replace('[3] The fake.', `[3] The fake.\n[4] ${longer}\n[5] ${longest}`)}\n=== end of frontier ===`);
+    expect(head).toMatch(/^\[handoff-compaction: frontier\] Below is your frontier, brought up to date by handoff-compaction from the conversation at this compaction: continue from its ## next\. The rest of a done item that ends in … is in \/\S+\/history\/items\.jsonl\.\n\n=== frontier ===/);
+    expect(head).toContain(`=== frontier ===\n${FRONTIER.replace('[4] The docs.', '[6] The docs.').replace('[3] The fake.', `[3] The fake.\n[4] ${longer!.slice(0, 200)} …\n[5] ${longest!.slice(0, 200)} …`)}\n=== end of frontier ===`);
     const all = await rows(f);
     expect(picked(all, 'stored', ['writer', 'compacts'])).toEqual([{ writer: undefined, compacts: true }, { writer: 'fork', compacts: true }]);
     expect(picked(all, 'fork', ['trigger', 'outcome', 'effort', 'usage', 'trailing'])).toEqual([{ trigger: 'manual', outcome: 'applied', effort: 'low', usage: { input: 3, cacheRead: 50_000, cacheWritten: 0, output: 400 }, trailing: 1 }]);

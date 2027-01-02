@@ -1,8 +1,8 @@
 import type { AgentRow, Landing } from './wake';
 import { ignoredBy, type RatioBase } from './window';
 import type { PlanSeen } from './plan';
-import type { LoadFile } from './frontier';
-import { foldFinished, type Item } from '../core/frontier';
+import type { LoadFile } from './frontier'; import type { Item } from '../core/frontier';
+import { holdsCut, installedOf } from '../core/installed';
 import { leftOf } from '../core/left';
 import { emptyHeld, holdsTask, renderFrontier, roundPassed, waitsOf, type Held, type StorageEntry } from './lists';
 import { HISTORY_FILE, type PartyFiles } from './disk';
@@ -464,7 +464,7 @@ export class Parties {
       landing,
       ...(at !== undefined ? { frontierAt: at, promptsShownAt: undefined } : {}),
     });
-    const state = this.get(key), before = state.held ?? emptyHeld(), passed = roundPassed(before), left = leftOf(before, passed, true);
+    const state = this.get(key), before = state.held ?? emptyHeld(), passed = roundPassed(before, state.files !== undefined), left = leftOf(before, passed, true);
     state.installs += 1;
     if (passed === before) return earlier;
     if (left.length > 0 || before.was !== undefined) state.files?.changed('frontier', left);
@@ -493,8 +493,8 @@ export function numbersShown({ held, files }: PartyState): void {
   if (held?.was !== undefined) (delete held.was, files?.changed('frontier'));
 }
 
-/** What a wake shows of a party's held frontier: its live orders, its storage listing and the file of what left it (with no files, none), whether it holds the task (`holdsTask`) and the frontier rendered, each finished thread folded as the install then keeps it (lists.ts `roundPassed`) and each step's waits read against `agents`. */
-export function heldShown(party: { held?: Held; files?: PartyFiles }, agents?: readonly AgentRow[] | { error: string }): { orders: Item[]; rounds: number; storage?: { dir: string; entries: StorageEntry[]; left?: string }; holdsTask: boolean; frontier: string } {
-  const held = foldFinished(party.held ?? emptyHeld()), frontier = renderFrontier(held, waitsOf(agents));
-  return { orders: held.orders, rounds: held.rounds, ...(party.files !== undefined ? { storage: { dir: storageDir(party.files), entries: held.storage, ...(party.files.holdsLeft ? { left: `${party.files.root}/${HISTORY_FILE}` } : {}) } } : {}), holdsTask: holdsTask(held), frontier };
+/** What a wake shows of a party's held frontier: its live orders, its storage listing and the file of what left it (with no files, none), whether it holds the task (`holdsTask`) and the frontier rendered, each finished thread folded and long finished step cut as the install then keeps it (lists.ts `roundPassed`), `rest` the file of what was cut, and each step's waits read against `agents`. */
+export function heldShown(party: { held?: Held; files?: PartyFiles }, agents?: readonly AgentRow[] | { error: string }): { orders: Item[]; rounds: number; storage?: { dir: string; entries: StorageEntry[]; left?: string }; holdsTask: boolean; frontier: string; rest?: string } {
+  const held = installedOf(party.held ?? emptyHeld(), party.files !== undefined), frontier = renderFrontier(held, waitsOf(agents));
+  return { orders: held.orders, rounds: held.rounds, ...(party.files !== undefined ? { storage: { dir: storageDir(party.files), entries: held.storage, ...(party.files.holdsLeft ? { left: `${party.files.root}/${HISTORY_FILE}` } : {}) } } : {}), holdsTask: holdsTask(held), frontier, ...(party.files !== undefined && holdsCut(held) ? { rest: `${party.files.root}/${HISTORY_FILE}` } : {}) };
 }

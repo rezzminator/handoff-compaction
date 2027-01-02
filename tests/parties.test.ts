@@ -441,6 +441,16 @@ describe('heldShown: the file of what left the frontier', () => {
   });
 });
 
+describe('heldShown: a long finished step', () => {
+  const text = `Wired and tried in both engines. ${'It logs each call to /tmp/hook.log. '.repeat(8)}`.trim();
+  const held = { ...emptyHeld(), threads: [{ id: 1, name: 'Hook', items: [{ id: 1, kind: 'todo' as const, done: true as const, text, round: 0 }] }] };
+  it('is shown cut with the file of its rest, and whole for a party without files', () => {
+    const shown = heldShown({ held, files: new PartyFiles('/p') });
+    expect([shown.rest, shown.frontier.includes('/tmp/hook.log'), shown.frontier.includes('[1] Wired and tried in both engines. …') || shown.frontier]).toEqual(['/p/history/items.jsonl', false, true]);
+    expect([heldShown({ held }).rest, heldShown({ held }).frontier.includes(text)]).toEqual([undefined, true]);
+  });
+});
+
 describe('heldShown: a step that waits on an agent or the user', () => {
   const agent = (id: string, status: string, name?: string) => ({ id, type: 'flights:foreman', status, description: 'build', ...(name !== undefined ? { name } : {}) });
   const held = heldBy('## T1 P\n+ todo step 1 (waits on a1)\n+ todo step 2 (waits on builder)\n+ todo step 3 (waits on a9)\n+ todo step 4 (waits on user)\n+ todo step 5\n+ goal ship it');

@@ -8,7 +8,7 @@
 // The rules both engines share are core/; what is here and beside it is omp's own.
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { foldFinished } from "../core/frontier";
+import { installedOf } from "../core/installed";
 import { leftOf } from "../core/left";
 import { heldBlock } from "../core/notice";
 import { letteredFrontier } from "../core/patch";
@@ -69,8 +69,8 @@ export const PARAMETERS = {
 
 /** One showing of its size to the model, with a notice or without. */
 type Shown = { tokens: number; notice?: string };
-/** The `details` of a compaction this file wrote. `call`: the frontier call it installed. `facts`: where in the wake the facts start, and their length. */
-type Made = { by: typeof KEEP; call?: string; facts: [number, number] };
+/** The `details` of a compaction this file wrote. `call`: the frontier call it installed. `facts`: where in the wake the facts start, and their length. `short`: the wake shows long finished steps cut, their rest saved. */
+type Made = { by: typeof KEEP; call?: string; facts: [number, number]; short?: true };
 
 const has = (e: Entry | undefined, block: (b: Block) => boolean) => e?.message?.role === "assistant" && Array.isArray(e.message.content) && e.message.content.some(block);
 /** The context a reply was made from, by its provider's count; 0 for any other entry. */
@@ -118,8 +118,8 @@ export function marksOf(branch: readonly Entry[], was?: Marks): Marks {
 		else if (e.type === "compaction") {
 			Object.assign(marks, { compaction: i, cut: undefined, cutText: undefined, first: undefined, shown: undefined, asked: undefined, unanswered: 0 });
 			if (marks.held) {
-				// The wake shows the frontier folded, under its own numbers.
-				const { files: _files, model, was, ...rest } = foldFinished(marks.held);
+				// Our wake shows the frontier folded, under its own numbers, and cut where it says so; one of omp's own methods shows none of it.
+				const { files: _files, model, was, ...rest } = details?.by === KEEP ? installedOf(marks.held, details.short === true) : marks.held;
 				// Ours went to the model asked for; one of omp's own methods leaves that to the next.
 				marks.held = { ...rest, rounds: rest.rounds + 1, ...(model && details?.by !== KEEP ? { model } : {}), ...(was && !wokeOnThreads(e) ? { was } : {}) };
 			}
@@ -150,12 +150,13 @@ export function marksOf(branch: readonly Entry[], was?: Marks): Marks {
 }
 
 /** The frontier `held` a shake found: the whole wake `made` with it, or before any wake of ours a text for the top of the chat. */
-function shakenText(held: Frontier, made: Entry | undefined, id: string): string {
+function shakenText(held: Frontier, made: Entry | undefined, { id, kind }: Ctx["agent"]): string {
+	const sub = kind === "sub" ? id : undefined;
 	const details = made?.details as Made | undefined;
-	if (details?.by !== KEEP) return wakeText(TEXT.shown, held, "");
+	if (details?.by !== KEEP) return wakeText(TEXT.shown, held, "", [], "", sub);
 	const [from, length] = details.facts;
 	// The rounds as the wake counted them, before its own compaction was one.
-	return wakeText(TEXT.head(id, held.orders.length > 0, held.next !== undefined), { ...held, rounds: held.rounds - 1 }, made?.summary?.slice(from, from + length) ?? "");
+	return wakeText(TEXT.head(id, held.orders.length > 0, held.next !== undefined), { ...held, rounds: held.rounds - 1 }, made?.summary?.slice(from, from + length) ?? "", [], "", sub);
 }
 
 /** What to send with the call, as a notice or a question for it says it. */
@@ -286,7 +287,8 @@ const warn = (ctx: Ctx, cause: string) => ctx.ui.notify(`Handoff compaction fail
 async function compactionOf({ firstKeptEntryId, tokensBefore }: Preparation, own: Own | undefined, switched: boolean, unread: string[], { branch, cleared, held: last = emptyFrontier() }: Marks, most: number | undefined, ctx: Ctx, signal: AbortSignal) {
 	const { id, kind } = ctx.agent;
 	const sub = kind === "sub";
-	const held = foldFinished(last);
+	let held = installedOf(last, true);
+	let short: true | undefined = true;
 	const { call, reply, typed, made } = own ?? {};
 	const kept = reply ?? (call === undefined ? undefined : branch.findLast((e) => has(e, (b) => b.id === call))?.id) ?? firstKeptEntryId;
 	const next = held.next !== undefined;
@@ -297,14 +299,16 @@ async function compactionOf({ firstKeptEntryId, tokensBefore }: Preparation, own
 	try {
 		saveLeft(root, leftOf(last, held, true), sub ? id : undefined);
 	} catch (error) {
+		held = installedOf(last, false);
+		short = undefined;
 		const problem = TEXT.leftNotSaved(messageOf(error));
 		unread = [...unread, problem];
 		ctx.ui.notify(problem, "warning");
 	}
 	const [carried, local] = await Promise.all([readCarried(held.files ?? [], ctx, root, signal), localNames(root)]);
 	const recorded = factsText(facts, held, { id, sub, jobs, carried, local });
-	const summary = wakeText(head, held, recorded, unread, switched && ctx.model ? TEXT.switched(modelId(ctx.model), sub) : "");
-	const details: Made = { by: KEEP, call, facts: [summary.indexOf(recorded), recorded.length] };
+	const summary = wakeText(head, held, recorded, unread, switched && ctx.model ? TEXT.switched(modelId(ctx.model), sub) : "", sub ? id : undefined);
+	const details: Made = { by: KEEP, call, facts: [summary.indexOf(recorded), recorded.length], ...(short ? { short } : {}) };
 	const said = sub && facts.said.length === 0 ? facts.parent : facts.said;
 	const row = branch.findLastIndex((e) => e.type === "custom_message" && e.customType === ROW);
 	const shown: Omit<Wake, "compaction"> = {
@@ -867,7 +871,7 @@ export default async function (pi: Api) {
 		const entry = now.branch[now.compaction];
 		const made = entry?.details as Made | undefined;
 		const wake = made?.by === KEEP;
-		if (now.cut) now.cutText ??= shakenText(now.cut, entry, ctx.agent.id);
+		if (now.cut) now.cutText ??= shakenText(now.cut, entry, ctx.agent);
 		const shaken = now.cutText;
 		if (side < 0 && shaken === undefined && !wake) return undefined;
 		const messages = sent.map((m, i): Message => {

@@ -30,15 +30,15 @@ describe('leftOf: what a change took out, for the history', () => {
 
 describe("the frontier's rounds, what it lacks, and its size", () => {
   it('counts one more round for a frontier that holds something, none for an empty one, and drops the numbers from before threads', () => {
-    expect([roundPassed(ONE).rounds, roundPassed({ ...ONE, rounds: 2 }).rounds, roundPassed(emptyHeld()).rounds]).toEqual([1, 3, 0]);
-    expect(roundPassed({ ...ONE, was: { 'remaining 1': 3 } }).was).toBeUndefined();
+    expect([roundPassed(ONE, true).rounds, roundPassed({ ...ONE, rounds: 2 }, true).rounds, roundPassed(emptyHeld(), true).rounds]).toEqual([1, 3, 0]);
+    expect(roundPassed({ ...ONE, was: { 'remaining 1': 3 } }, true).was).toBeUndefined();
   });
 
   it('folds a finished thread the model has seen once whole since it was finished, never the only one', () => {
     const two = held('## T1\nx 3: wired\nx 2: merged\n## T2 Docs\ngoals:\n+ write docs', ONE);
-    const seen = roundPassed(two), gone = roundPassed(seen);
+    const seen = roundPassed(two, true), gone = roundPassed(seen, true);
     expect([seen.threads.map((t) => t.id), gone.threads.map((t) => t.id), gone.closed]).toEqual([[1, 2], [2], [{ id: 1, name: 'Parser', text: 'ship it — merged. Rulings: one file' }]]);
-    expect(roundPassed(roundPassed(held('## T1\nx 3: wired\nx 2: merged', ONE))).threads.map((t) => t.id)).toEqual([1]);
+    expect(roundPassed(roundPassed(held('## T1\nx 3: wired\nx 2: merged', ONE), true), true).threads.map((t) => t.id)).toEqual([1]);
   });
 
   it('names a goal and next as missing while the frontier lacks them, a ticked goal and a closed thread being finished work', () => {

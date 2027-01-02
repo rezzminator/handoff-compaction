@@ -411,6 +411,10 @@ and is never reused, across restarts too; so does a thread's.
   the install after a wake showed it that way (`foldFinished`,
   `core/frontier.ts`): it leaves one line in `closed`, each goal with its
   result and then the thread's rulings. The only thread never folds.
+- A finished step over 200 characters keeps its number, its title and its
+  first sentence at a compaction, ending in ` …` (`installedOf`,
+  `core/installed.ts`); its whole text goes to the file of what left the
+  frontier, which the wake then names. Goals, rulings and `known` stay whole.
 - A frontier stored before threads is read into them as it is loaded
   (`upgrade`, `core/frontier.ts`): one goal's into a thread of its name,
   several goals' into one thread, `All work`. `remaining` and `blocked` become

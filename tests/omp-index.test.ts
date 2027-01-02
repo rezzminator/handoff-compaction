@@ -2,9 +2,9 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { foldFinished } from '../plugins/handoff-compaction/core/frontier.ts';
+import { installedOf } from '../plugins/handoff-compaction/core/installed.ts';
 import { leftOf } from '../plugins/handoff-compaction/core/left.ts';
-import { applyCall, emptyFrontier, frontierTokens, KEEP, liveOf, marksOf, Rows, saveLeft, settled, upgraded, type Entry, type Frontier, type Kit, type Sight, type Stored, type Theme, type Wake } from '../plugins/handoff-compaction/omp/index.ts';
+import { applyCall, emptyFrontier, frontierTokens, KEEP, liveOf, marksOf, Rows, saveLeft, settled, upgraded, wakeText, type Entry, type Frontier, type Kit, type Sight, type Stored, type Theme, type Wake } from '../plugins/handoff-compaction/omp/index.ts';
 
 describe('the numbers a frontier had before threads', () => {
   const flat = { frontier: { rounds: 2, lists: { goals: [{ id: 1, text: 'Ship it' }], remaining: [{ id: 3, text: 'Ask' }] }, places: {}, next: 'Ask' }, changes: [] } as unknown as Stored;
@@ -38,13 +38,29 @@ describe('the file of what left a frontier', () => {
     expect(rows()).toEqual(['[1] orders, removed: never push', '[3] T1 todo, ticked: Wire: the hook', '[4] T1 known, edited: it is slow', '[5] T2 goals, closed: write docs', '[6] T2 known, closed: two pages']);
     f = call(f, '## T1\nx 2: shipped\n## new Next one\n+ goal go on');
     const last = { ...f, rounds: f.rounds + 1 };
-    saveLeft(root, leftOf(last, foldFinished(last), true));
+    saveLeft(root, leftOf(last, installedOf(last, true), true));
     expect(rows().slice(5)).toEqual(expect.arrayContaining(['[4] T1 known, folded: it is fast']));
   });
 
   it("is a sub-agent's own, under its name", () => {
     saveLeft(root, [{ id: 4, at: 'T1 known', text: 'x', left: 'removed' }], 'Main/Builder 1');
     expect(readdirSync(root)).toEqual(['left-the-frontier-Main_Builder_1.md']);
+  });
+});
+
+describe('a long finished step behind a compaction', () => {
+  const f = applyCall(TWO, { changes: `## T1\nx 3: The hook is wired and tried. ${'It logs each call to /tmp/hook.log. '.repeat(8)}` }, false).frontier;
+  const REST = (path: string) => `The rest of a done item that ends in … is in ${path}.`;
+
+  it('is named as cut in the wake alone that shows it so, by the file of the agent it belongs to', () => {
+    expect(wakeText('Head.', f, '')).not.toContain('The rest of');
+    expect(wakeText('Head.', installedOf(f, true), '')).toContain(REST('local://left-the-frontier.md'));
+    expect(wakeText('Head.', installedOf(f, true), '', [], '', 'B 1')).toContain(REST('local://left-the-frontier-B_1.md'));
+  });
+
+  it('is held cut only behind a wake of ours that cut it: one from before, or of omp, left it whole', () => {
+    const texts = (details: object) => marksOf([{ type: 'custom', id: 'k', customType: KEEP, data: { frontier: f, changes: [] } }, { type: 'compaction', id: 'c', summary: '', details }] as unknown as Entry[]).held!.threads[0]!.items.filter((i) => i.done).map((i) => i.text.endsWith(' …'));
+    expect([texts({ by: KEEP, facts: [0, 0], short: true }), texts({ by: KEEP, facts: [0, 0] }), texts({ by: 'soft' })]).toEqual([[true], [false], [false]]);
   });
 });
 

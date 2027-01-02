@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { changesOf, emptyFrontier, foldFinished, frontierSize, holdsTask, itemsOf, upgrade, type Frontier } from '../plugins/handoff-compaction/core/frontier.ts';
+import { holdsCut, installedOf } from '../plugins/handoff-compaction/core/installed.ts';
+import { leftOf } from '../plugins/handoff-compaction/core/left.ts';
 import { applyPatch } from '../plugins/handoff-compaction/core/patch.ts';
 
 const call = (patch: string, f: Frontier): Frontier => applyPatch(patch, f).frontier;
@@ -40,6 +42,33 @@ describe('a finished thread folded into its closed line', () => {
     expect(foldFinished(over(call('## T1\n+ goal More: more', done), 1)).threads).toHaveLength(2);
     expect(foldFinished(over(call('## T2\nclosed: live', done), 1)).threads).toHaveLength(1);
     expect(foldFinished(over(call('## T2\nx 7: live', done), 1)).threads.map((t) => t.name)).toEqual(['Docs']);
+  });
+});
+
+describe('a finished step at a compaction', () => {
+  const tail = 'The log is in /tmp/build.log and it names each file the parser read twice, with its size. '.repeat(3).trim();
+  const long = `Reads are down to one a file, 0.8 s. ${tail}`;
+  const f = call(`## T1\nx 3: ${long}\n[5] ${long}\n[2] ${long}\n+ done Gate: green`, H);
+  const cut = installedOf(f, true);
+  const text = (g: Frontier, id: number) => itemsOf(g).find((i) => i.id === id);
+
+  it('keeps its number, title, round and first sentence when it is long, and its whole text goes to the file once', () => {
+    expect(text(cut, 3)).toEqual({ ...text(f, 3), text: `${text(f, 3)!.text.slice(0, text(f, 3)!.text.indexOf(' The log'))} …` });
+    expect(leftOf(f, cut, true)).toEqual([expect.objectContaining({ id: 3, at: 'T1 done', left: 'shortened', text: expect.stringContaining(long) })]);
+    expect([installedOf(cut, true) === cut, holdsCut(f), holdsCut(cut)]).toEqual([true, false, true]);
+  });
+
+  it('leaves goals, known and short steps whole, and cuts nothing where the rest cannot be kept', () => {
+    for (const id of [2, 5, 7]) expect(text(cut, id)).toEqual(text(f, id));
+    expect(installedOf(f, false)).toBe(f);
+    const goal = call(`## T1\nx 2: ${long}`, H);
+    expect(installedOf(goal, true)).toBe(goal);
+  });
+
+  it('is cut between words when its first sentence is long too, and mid-word when it has no space', () => {
+    const of = (t: string) => text(installedOf(call(`## T1\n+ done Run: ${t}`, H), true), 7)!.text;
+    expect(of('word '.repeat(60).trim())).toBe(`${'word '.repeat(40).trim()} …`);
+    expect(of('x'.repeat(300))).toBe(`${'x'.repeat(200)} …`);
   });
 });
 

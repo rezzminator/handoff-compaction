@@ -11,13 +11,11 @@ import { skillSplit, SKILLS_LISTED_NOTE, SKILLS_MAX_CHARS } from './carry';
 import { DENSE_RATIO, trimmedBelow } from './window';
 import { briefMessages, fitTail, keptTexts, messageTokens, splitAtCall, tokensOf, type BuiltMessage, type Sibling, type WakeMessage } from './kept';
 import { ordersSection } from './orders';
-import type { Item } from '../core/frontier';
-import { COMMANDS_KEPT, FILES_MAX } from '../core/limits';
-import { CARRIED_HEADING, FILES_HEADING, NOT_CARRIED_HEADING, SKILLS_HEADING } from '../core/words';
+import type { Item } from '../core/frontier'; import { COMMANDS_KEPT, FILES_MAX } from '../core/limits';
+import { CARRIED_HEADING, FILES_HEADING, NOT_CARRIED_HEADING, restNote, SKILLS_HEADING } from '../core/words';
 import { num, unchangedNote, type StorageEntry } from './lists';
 import { notificationText } from './notification';
-import { storageSection } from './storage';
-import type { WakePlan } from './plan';
+import { storageSection } from './storage'; import type { WakePlan } from './plan';
 import { switchWakeLine, type ModelSwitch } from './model-switch';
 import { frontierBlock, WAKE_OPENING } from './wake-row';
 import { ATTENTION_HEAD, attentionBlock, MECHANICAL_REWRITE, replacedWakeLine } from './frontier-rewrite-text';
@@ -133,6 +131,8 @@ type Shared<M> = {
   keep?: readonly string[];
   /** The frontier as the plugin holds it, rendered (lists.ts `renderFrontier`): a frontier wake installs it, a mechanical wake shows it as it stands; '' or absent when nothing is held. */
   frontier?: string;
+  /** The file holding the rest of each finished step the frontier shows cut (core/installed.ts), absolute; absent, it shows none. */
+  rest?: string;
   /** The party's limit in tokens while its frontier is over it (frontier-rewrite.ts `oversized`): the ATTENTION block stands directly before the frontier; absent, none. */
   oversized?: number;
   /** The file the party's last rewrite call saved the replaced frontier to, absolute: one line after the frontier names it; absent, none. */
@@ -423,6 +423,8 @@ const frontierShown = (input: Pick<Shared<never>, 'oversized' | 'replaced'>, fro
   [...(input.oversized !== undefined ? [attentionBlock(kilo(input.oversized))] : []), frontierBlock(frontier), ...(input.replaced !== undefined ? [replacedWakeLine(input.replaced)] : [])].join('\n\n');
 /** The head's line on the next call while over-sized: the rewrite the ATTENTION block asks. */
 const rewriteNext = (input: Pick<Shared<never>, 'oversized'>): string => (input.oversized !== undefined ? ` ${ATTENTION_HEAD}` : '');
+/** What the head says of marks its lists show: the rounds tag, a finished step that was cut. */
+const listNotes = (input: Pick<Shared<never>, 'frontier' | 'orders' | 'rounds' | 'rest'>): string => unchangedNote(input.frontier, ordersSection(input.orders ?? [], input.rounds)) + (input.rest === undefined ? '' : ` ${restNote(input.rest)}`);
 /** The head's clause when standing orders bind: the next step is taken within them. */
 const within = (orders: Shared<never>['orders']): string => ((orders?.length ?? 0) > 0 ? ', within the standing orders above' : '');
 /** Where a woken party finds what its frontier did not say: the user's messages (main) or its brief, which a wake without a goal or next carries. */
@@ -433,7 +435,7 @@ export function buildWake<M extends WakeMessage>(input: BuildWakeInput<M>): Wake
   const split = splitAtCall(input.messages, input.toolUseId);
   const missing = input.missing ?? [];
   return assemble(input, split?.tail ?? input.messages, { siblings: split?.siblings ?? [], files: input.files ?? [] }, ({ kept, dropped }) => {
-    const lines = [`${WAKE_OPENING.frontier} Below is your frontier as handoff-compaction holds it: continue from its ## next${within(input.orders)}.${rewriteNext(input)}${unchangedNote(input.frontier, ordersSection(input.orders ?? [], input.rounds))}`, frontierShown(input, input.frontier)];
+    const lines = [`${WAKE_OPENING.frontier} Below is your frontier as handoff-compaction holds it: continue from its ## next${within(input.orders)}.${rewriteNext(input)}${listNotes(input)}`, frontierShown(input, input.frontier)];
     if (missing.length > 0) lines.push(`Your frontier has no ${andList(missing)}: re-establish ${missing.length === 1 ? 'it' : 'them'} from ${sourceOf(input.party)} and the messages below, and send ${missing.length === 1 ? 'it' : 'them'} in your next handoff_compaction call.`);
     // The receipt's own experimental line moves to the wake's end, where it is read last.
     if (split?.own !== undefined) lines.push(`Your handoff_compaction call returned:\n${split.own.split(`\n${EXPERIMENTAL_OPENING}`)[0]}`);
@@ -461,7 +463,7 @@ export function mechanicalWake<M extends WakeMessage>(input: MechanicalWakeInput
   const wake = (trim: number) => assemble(input, input.messages, { siblings: [], files: [], recent: input.recent ?? [], mechanical: true, trim }, ({ kept, dropped }) => experimental(
     frontier === ''
       ? `${reached}: the facts above and your newest ${kept} transcript entries below, kept verbatim; ${dropped} older entries are gone (look_back finds an exact detail). ${NO_FRONTIER_WRITTEN} Re-establish them from ${source} and the messages below, then continue${within(input.orders)}; call ${input.tool ?? DEFAULT_TOOL} at your next milestone.`
-      : `${reached}: the facts above, your frontier below as handoff-compaction holds it, and your newest ${kept} transcript entries after this one, kept verbatim; ${dropped} older entries are gone (look_back finds an exact detail). The frontier is as your last call left it: what you did after that call is missing from its threads' todo and done and its ## next, and the facts above show it (files touched, shell commands run, messages). Continue from where the messages leave off, or from its ## next less every step the facts show done${within(input.orders)}; at your next milestone ${input.oversized !== undefined ? MECHANICAL_REWRITE : `bring the frontier up to date with one ${input.tool ?? DEFAULT_TOOL} call.`}${unchangedNote(frontier, ordersSection(input.orders ?? [], input.rounds))}\n\n${frontierShown(input, frontier)}`,
+      : `${reached}: the facts above, your frontier below as handoff-compaction holds it, and your newest ${kept} transcript entries after this one, kept verbatim; ${dropped} older entries are gone (look_back finds an exact detail). The frontier is as your last call left it: what you did after that call is missing from its threads' todo and done and its ## next, and the facts above show it (files touched, shell commands run, messages). Continue from where the messages leave off, or from its ## next less every step the facts show done${within(input.orders)}; at your next milestone ${input.oversized !== undefined ? MECHANICAL_REWRITE : `bring the frontier up to date with one ${input.tool ?? DEFAULT_TOOL} call.`}${listNotes(input)}\n\n${frontierShown(input, frontier)}`,
     input.logDir),
   'none');
   return trimmedBelow(wake, TRIMS, { tokens: input.tokens, fixed: input.fixed, ratio: [input.estimateRatio, input.charsPerToken].find(usable) });
@@ -471,7 +473,7 @@ export function mechanicalWake<M extends WakeMessage>(input: MechanicalWakeInput
 export function forkWake<M extends WakeMessage>(input: ForkWakeInput<M>): Wake<M> {
   const missing = input.missing ?? [], older = input.messages.length - Math.min(input.trailing, input.messages.length);
   const wake = assemble(input, input.messages.slice(older), { siblings: [], files: input.files ?? [] }, ({ kept, dropped }) => {
-    const lines = [`${WAKE_OPENING.frontier} Below is your frontier, brought up to date by handoff-compaction from the conversation at this compaction: continue from its ## next${within(input.orders)}.${rewriteNext(input)}${unchangedNote(input.frontier, ordersSection(input.orders ?? [], input.rounds))}`, frontierShown(input, input.frontier)];
+    const lines = [`${WAKE_OPENING.frontier} Below is your frontier, brought up to date by handoff-compaction from the conversation at this compaction: continue from its ## next${within(input.orders)}.${rewriteNext(input)}${listNotes(input)}`, frontierShown(input, input.frontier)];
     if (missing.length > 0) lines.push(`Your frontier has no ${andList(missing)}: re-establish ${missing.length === 1 ? 'it' : 'them'} from ${sourceOf(input.party)} and the messages below, and send ${missing.length === 1 ? 'it' : 'them'} in your next handoff_compaction call.`);
     const gone = older + dropped, notCarried = `${gone} older entries are not carried (look_back finds an exact detail).`;
     if (kept > 0) lines.push(`${kept === 1 ? 'The last transcript entry follows, kept verbatim: continue from where it leaves off.' : `The last ${kept} transcript entries follow, kept verbatim: continue from where they leave off.`}${gone > 0 ? ` ${notCarried}` : ''}`); // entries, never messages: Claude Code writes a reply as one entry per block (its thinking, its text, each tool call), and an entry after the reply can be the user's
