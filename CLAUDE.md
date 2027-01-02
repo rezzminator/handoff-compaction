@@ -87,4 +87,3 @@ Refresh the installed copy with `claude plugin marketplace update` as written, n
 - Before cutting a release: read `docs/release.md`
 - Semantic versioning: a fix is a patch; a new option or behaviour is a minor; a renamed or removed option is a major, and its CHANGELOG entry says how to migrate.
 - Publishing: every commit on `develop` or a work branch is pushed at once, unasked; a release is cut only when the owner asks.
-- Git writes go through this repo's gitter, `.claude/agents/gitter.md`.
