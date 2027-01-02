@@ -1,8 +1,8 @@
 // What happened in the chat, read from omp's raw branch, and how the wake shows it: a shake empties the calls it cut
 // everywhere else, so nothing here is read from the context a model sees.
-import { isObject } from "../core/frontier";
 import { COMMAND_MAX_CHARS, COMMANDS_KEPT, FILES_MAX, SKILL_MAX_CHARS } from "../core/limits";
 import { keptSaid } from "../core/said";
+import { isObject } from "../core/values";
 import { holdsTask, skillName, type Frontier } from "./apply";
 import { pathAt } from "./files";
 import { block, cutAt, TEXT } from "./text";

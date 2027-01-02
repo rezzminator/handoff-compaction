@@ -1,127 +1,69 @@
 import { describe, expect, it } from 'vitest';
-import { closeGoals, emptyLists, frontierApply, frontierSize, holdsTask, idOf, listApply, placeLines, placesApply, readChange, type Frontier, type List, type ListName, type Rules, type Sent, type Words } from '../plugins/handoff-compaction/core/frontier.ts';
-import { PLACE_WORDS, WORDS } from '../plugins/handoff-compaction/src/lists.ts';
+import { changesOf, emptyFrontier, foldFinished, frontierSize, holdsTask, itemsOf, upgrade, type Frontier } from '../plugins/handoff-compaction/core/frontier.ts';
+import { applyPatch } from '../plugins/handoff-compaction/core/patch.ts';
 
-/** Words that name their rule and what it was given: `notLive remaining.remove[0] 9`. */
-const words = new Proxy({}, { get: (_, name: string) => (...args: unknown[]) => [name, ...args.map((a) => (typeof a === 'object' ? JSON.stringify(a) : String(a)))].join(' ') }) as Words;
-const list = (...texts: string[]): List => ({ next_id: texts.length + 1, items: texts.map((text, i) => ({ id: i + 1, text })) });
-const change = (name: ListName, held: List, sent: unknown, round = 0) => listApply(name, held, readChange(name, sent, words), { round, words });
-const texts = (l: List) => l.items.map((item) => `${item.id} ${item.text}`);
+const call = (patch: string, f: Frontier): Frontier => applyPatch(patch, f).frontier;
+const H = call('## orders\n+ No push: never\n## new Parser\n+ goal Speed: make it fast\n+ todo Cut reads\n+ ruling Form: plain\n+ known Server: runs 2.3\n## new Docs\n+ goal Docs: write them\nnext: T1', emptyFrontier());
 
-describe('an item number', () => {
-  it('is a number, its text, or an item carrying it', () => {
-    expect([3, '3', '[3]', '[3] its text', { id: 3 }, 'item 3', 0, 1.5].map(idOf)).toEqual([3, 3, 3, 3, 3, undefined, undefined, undefined]);
+describe('the upgrade of a frontier from before threads', () => {
+  const flat = { rounds: 5, lists: {
+    orders: { next_id: 9, items: [{ id: 8, text: 'Never push', round: 1 }] }, goals: [{ id: 4, text: 'Ship it', title: 'Ship' }], remaining: [{ id: 2, text: 'Ask', waits: 'Ex' }], blocked: [{ id: 2, text: 'Which name?' }],
+    done: [{ id: 1, text: 'Goal 3 closed: docs — live' }, { id: 2, text: 'Built' }], decisions: [{ id: 2, text: 'Plain' }], findings: [{ id: 2, text: 'Slow', added: '2027-01-01T00:00:00Z' }],
+  }, places: { log: '/tmp/a' }, next: 'Ask' };
+
+  it('keeps every item and its old number, all in one thread named by its open goal', () => {
+    const f = upgrade(flat);
+    expect([f.rounds, f.next, f.orders[0]?.round, f.places[0]?.title, f.threads.map((t) => t.name)]).toEqual([5, 'Ask', 1, 'log', ['Ship']]);
+    expect(f.threads[0]!.items.map((i) => [i.kind, i.done === true, i.text, i.waits])).toEqual([['goal', false, 'Ship it', undefined], ['todo', false, 'Ask', 'Ex'], ['todo', false, 'Which name?', 'user'], ['goal', true, 'docs — live', undefined], ['todo', true, 'Built', undefined], ['ruling', false, 'Plain', undefined], ['known', false, 'Slow', undefined]]);
+    const byId = new Map(itemsOf(f).map((i) => [i.id, i.text]));
+    expect(Object.entries(f.was!).map(([old, id]) => `${old}: ${byId.get(id)}`)).toEqual(['orders 8: Never push', 'goals 4: Ship it', 'remaining 2: Ask', 'blocked 2: Which name?', 'done 1: docs — live', 'done 2: Built', 'decisions 2: Plain', 'findings 2: Slow']);
+  });
+
+  it('names no single goal when several are open, and is empty when nothing was held', () => {
+    expect(upgrade({ ...flat, lists: { goals: [{ id: 1, text: 'A' }, { id: 2, text: 'B' }] } }).threads.map((t) => t.name)).toEqual(['All work']);
+    expect(upgrade({ lists: {} })).toEqual(emptyFrontier());
   });
 });
 
-describe('a list change, read leniently', () => {
-  it('takes a text, one item and an array as adds, and an operation word alone as nothing', () => {
-    expect(['Ship it', { text: 'Ship it' }, ['Ship it'], 'add'].map((sent) => [readChange('done', sent, words).adds.map((a) => a.text), readChange('done', sent, words).notes])).toEqual([
-      [['Ship it'], ['takenAsAdd done text']], [['Ship it'], ['takenAsAdd done item']], [['Ship it'], ['takenAsAdd done array']], [[], ['onlyOperation done add']],
-    ]);
+describe('a finished thread folded into its closed line', () => {
+  const over = (f: Frontier, rounds: number): Frontier => ({ ...f, rounds });
+  const done = call('## T1\nx 3\nx 2: 0.8 s', H);
+
+  it('once it passed a compaction whole with nothing changed', () => {
+    expect(foldFinished(over(done, 0)).threads).toHaveLength(2);
+    const f = foldFinished(over(done, 1));
+    expect([f.threads.map((t) => t.name), f.closed]).toEqual([['Docs'], [{ id: 1, name: 'Parser', text: 'Speed: make it fast — 0.8 s. Rulings: Form: plain' }]]);
   });
 
-  it('cuts what a model copies back from a wake: the number, the tag and a step\'s waits, which it keeps as waits', () => {
-    const read = readChange('remaining', { add: ['[4] Run tests (waits on Ex: running) [2 rounds unchanged]', 'Ask him (waiting on the user)'], edit: [{ id: 2, text: '[2] [7] stays' }] }, words);
-    expect([read.adds.map((a) => [a.text, a.waits]), read.edits.map((e) => e.text)]).toEqual([[['Run tests', 'Ex'], ['Ask him', 'user']], ['[7] stays']]);
-    expect(readChange('done', 'Parser (waits on Ex)', words).adds[0]?.text).toBe('Parser (waits on Ex)');
-  });
-
-  it('takes an add\'s title as its text when it has none, and numbers in one text as removes', () => {
-    expect([readChange('done', { add: [{ title: 'Parser merge' }] }, words).adds[0]?.text, readChange('done', { remove: '1, [3]' }, words).removes.map((r) => r.id)]).toEqual(['Parser merge', [1, 3]]);
-  });
-});
-
-describe('one call applied to one list', () => {
-  it('removes and edits by the numbers seen, then adds, skipping what is held and never reusing a number', () => {
-    const out = change('remaining', list('a', 'b', 'c'), { remove: [1, 1, 9], edit: [{ id: 2, text: 'B' }, { id: 1, text: 'x' }, { id: 3, text: 'c' }], add: ['B ', { text: 'd', before: 3 }, { text: 'e', before: 1 }] }, 2);
-    expect([texts(out.list), out.list.next_id, out.skipped, out.changes.map((c) => `${c.op} ${c.id}`), out.notes]).toEqual([
-      ['2 B', '4 d', '3 c', '5 e'], 6, [2], ['remove 1', 'edit 2', 'add 4', 'add 5'],
-      ['notLive remaining.remove[2] 9', 'alsoRemoved remaining.edit[1] 1', 'same remaining.edit[2] 3', 'addedLast remaining.add[2] 1'],
-    ]);
-    expect(out.list.items.map((i) => i.round)).toEqual([2, 2, undefined, 2]);
-  });
-
-  it('leaves the round of an item whose title alone changed, and clears a title or waits sent empty', () => {
-    const held: List = { next_id: 2, items: [{ id: 1, text: 'a', title: 'T', waits: 'user', round: 1 }] };
-    expect(change('remaining', held, { edit: [{ id: 1, title: 'U' }] }, 3).list.items[0]).toEqual({ id: 1, text: 'a', title: 'U', waits: 'user', round: 1 });
-    expect(change('remaining', held, { edit: [{ id: 1, title: '', waits: null }] }, 3).list.items[0]).toEqual({ id: 1, text: 'a', round: 3 });
+  it('never with a goal or step open, and never the only one', () => {
+    expect(foldFinished(over(call('## T1\n+ todo Tell him', done), 1)).threads).toHaveLength(2);
+    expect(foldFinished(over(call('## T1\n+ goal More: more', done), 1)).threads).toHaveLength(2);
+    expect(foldFinished(over(call('## T2\nclosed: live', done), 1)).threads).toHaveLength(1);
+    expect(foldFinished(over(call('## T2\nx 7: live', done), 1)).threads.map((t) => t.name)).toEqual(['Docs']);
   });
 });
 
-describe('a goal closed', () => {
-  it('leaves goals for one done item with its result and title; a goal not open, or closed twice, is a note', () => {
-    const lists = { ...emptyLists(), goals: { next_id: 3, items: [{ id: 1, text: 'ship', title: 'Release' }, { id: 2, text: 'docs' }] } };
-    const out = closeGoals(lists, [{ at: 'a', id: 1, result: 'merged' }, { at: 'b', id: 1 }, { at: 'c', id: 2 }], { words });
-    expect([out.lists.goals.items, out.lists.done.items.map((i) => [i.text, i.title]), out.notes]).toEqual([
-      [], [['Goal 1 closed: ship — merged', 'Release'], ['Goal 2 closed: docs — (no result given)', 'docs']], ['notOpen b 1', 'noResult c'],
-    ]);
+describe('what a call changed', () => {
+  const did = (patch: string, from = H) => changesOf(from, call(patch, from)).map((c) => `${c.op}${'at' in c ? ` ${c.at}` : ''}${'id' in c ? ` ${c.id}` : ''}`);
+
+  it('is told by number, part by part', () => {
+    expect(did('## orders\n- 1\n+ New: one\n## T1\nx 3: cut\n[5] Server: runs 2.4\n- 4\n> 6\n## new Third\n+ goal G: g\n## places\n+ a: /b\nnext: T3')).toEqual(['remove orders 1', 'add orders 7', 'add places 9', 'remove T1 4', 'tick T1 3', 'edit T1 5', 'move T1 6', 'open T3', 'add T3 8', 'next']);
+  });
+
+  it('tells a closed thread once, not each item that left with it', () => {
+    expect(did('## T1\nclosed: fast')).toEqual(['close T1']);
+    expect(did('## closed\n- T1', call('## T1\nclosed: fast', H))).toEqual(['drop T1']);
+    expect(did('## T1 Parser: all holds')).toEqual([]);
   });
 });
 
-describe('a whole call', () => {
-  const held = (): Frontier => ({
-    lists: { ...emptyLists(), orders: list('Never push.', 'Tests in tests/.'), goals: { next_id: 3, items: [{ id: 1, text: 'ship', title: 'Release' }, { id: 2, text: 'docs' }] }, done: { next_id: 2, items: [{ id: 1, text: '41 tests pass', title: 'Parser merge' }] }, remaining: list('a') },
-    places: { gate: 'a.ts:1', door: 'b.ts:2' },
-    next: 'Go.',
-  });
-  const apply = (sent: Sent & Partial<Rules>) => {
-    const { lists, more, places, next, ...rules } = sent, before = held(), out = frontierApply(before, { lists, more, places, next }, { words: WORDS, placeWords: PLACE_WORDS, rewrite: true, ...rules });
-    expect(before).toEqual(held());
-    return { ...out, of: (name: ListName) => out.frontier.lists[name].items.map((i) => `${i.id} ${i.title === undefined ? '' : `${i.title}| `}${i.text}`), did: out.changes.map((c) => `${c.op} ${c.list} ${'id' in c ? c.id : c.key}`) };
-  };
-
-  it('that rewrites replaces each list it sends or leaves out, next too, numbers going on', () => {
-    const out = apply({ lists: { orders: ['Never push.'], goals: { add: ['ship'] }, done: [], remaining: { add: [] } } });
-    expect([out.rewrote, out.of('orders'), out.of('goals'), out.of('done'), out.of('remaining'), out.frontier.next, out.notes]).toEqual([true, ['3 Never push.'], ['3 Release| ship'], [], [], undefined, []]);
-    expect(out.did).toEqual(['remove orders 1', 'remove orders 2', 'remove goals 1', 'remove goals 2', 'remove done 1', 'remove remaining 1', 'add orders 3', 'add goals 3']);
+describe('size and task', () => {
+  it('counts the characters of items, places, closed lines and next', () => {
+    const f = call('## places\n+ k: vv\n## new A\n+ goal abcd\nnext: nn', emptyFrontier());
+    expect(frontierSize(f)).toMatchObject({ chars: 9, items: 2, parts: [{ name: 'places', items: 1, chars: 3 }, { name: 'T1 A', items: 1, chars: 4 }] });
   });
 
-  it('that rewrites keeps the title and the text of an item copied from the wake, its number, tag and title before it', () => {
-    expect(apply({ lists: { done: ['[1] Parser merge: 41 tests pass [2 rounds unchanged]'] } }).of('done')).toEqual(['2 Parser merge| 41 tests pass']);
-  });
-
-  it('that rewrites applies a list sent as other changes alone to what it holds, and keeps one that could not be read', () => {
-    const out = apply({ lists: { orders: { remove: [1] }, goals: { close: [{ id: 1, result: 'merged' }] }, done: [7], remaining: ['b'] } });
-    expect([out.of('orders'), out.of('goals'), out.of('done'), out.of('remaining')]).toEqual([['2 Tests in tests/.'], ['2 docs'], ['1 Parser merge| 41 tests pass', '2 Release| Goal 1 closed: ship — merged'], ['2 b']]);
-    expect(out.notes).toEqual(['done.add[0] must be a text; got number: skipped.']);
-  });
-
-  it('that rewrites keeps the result of a goal it closes, the goal leaving once', () => {
-    const out = apply({ lists: { goals: { add: ['docs'], close: [{ id: 1, result: 'merged' }] } } });
-    expect([out.of('goals'), out.of('done'), out.did.filter((d) => d.includes('goals'))]).toEqual([['3 docs'], ['2 Release| Goal 1 closed: ship — merged'], ['remove goals 2', 'add goals 3', 'close goals 1']]);
-  });
-
-  it('that asks for a rewrite but sends no item is applied as any other call', () => {
-    const out = apply({ lists: { orders: { remove: [1] } }, more: [{ list: 'findings', change: ['x'] }] });
-    expect([out.rewrote, out.of('orders'), out.of('goals').length, out.of('findings'), out.frontier.next]).toEqual([false, ['2 Tests in tests/.'], 2, ['1 x'], 'Go.']);
-  });
-
-  it('that rewrites and ended cut off keeps what it never reached', () => {
-    const out = apply({ lists: { orders: ['x'], done: [] }, places: { gate: 'c.ts:3' }, cut: true });
-    expect([out.of('orders'), out.of('goals').length, out.of('done'), out.of('remaining'), out.frontier.next, out.frontier.places]).toEqual([['3 x'], 2, [], ['1 a'], 'Go.', { gate: 'c.ts:3', door: 'b.ts:2' }]);
-  });
-
-  it.each<[string, unknown, Record<string, string>]>([
-    ['left out: all stay', undefined, { gate: 'a.ts:1', door: 'b.ts:2' }],
-    ['with a place: the others leave', { gate: 'c.ts:3', door: null }, { gate: 'c.ts:3' }],
-    ['empty: all leave', {}, {}],
-    ['removals alone: only those leave', { gate: null }, { door: 'b.ts:2' }],
-    ['nothing that reads as a place: all stay', { gate: 7 }, { gate: 'a.ts:1', door: 'b.ts:2' }],
-  ])('that rewrites with places %s', (_name, places, want) => {
-    expect(apply({ lists: { orders: ['x'] }, places }).frontier.places).toEqual(want);
-  });
-});
-
-describe('places, size and task', () => {
-  it('sets a key, removes it by null and notes what it cannot do', () => {
-    const out = placesApply({ a: '1', b: '2' }, { a: ' ', b: null, c: '3', d: null, ' ': 'x' }, { notPlaces: () => 'np', emptyKey: () => 'empty', notHeld: (k) => `notHeld ${k}`, notPlace: (k) => `notPlace ${k}` });
-    expect([out.places, out.changes.map((c) => `${c.op} ${c.key}`), out.notes, placeLines(out.places)]).toEqual([{ a: '1', c: '3' }, ['remove b', 'add c'], ['notPlace a', 'notHeld d', 'empty'], ['- a: 1', '- c: 3']]);
-  });
-
-  it('counts the characters of items, places and next, and holds its task with a goal and a next', () => {
-    const lists = { ...emptyLists(), goals: list('abcd') };
-    expect(frontierSize(lists, { k: 'vv' }, 'nn')).toMatchObject({ chars: 9, items: 2 });
-    expect([holdsTask(lists, 'go'), holdsTask(lists, undefined), holdsTask(emptyLists(), 'go')]).toEqual([true, false, false]);
+  it('holds its agent\'s task with an open goal and a next', () => {
+    expect([holdsTask(H), holdsTask({ ...H, next: undefined } as Frontier), holdsTask(call('## T1\nx 2: a\n## T2\nx 6: b', H)), holdsTask(emptyFrontier())]).toEqual([true, false, false, false]);
   });
 });

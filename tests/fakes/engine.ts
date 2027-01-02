@@ -9,7 +9,7 @@ import { register } from '../../plugins/handoff-compaction/hooks/handoff-compact
 
 type Fn = (...args: any[]) => any;
 export type ScreenCall = { text: string; opts?: unknown };
-export type FileEntry = { content: string; kind?: 'file' | 'dir' | 'other'; mtimeMs?: number };
+export type FileEntry = { content: string; kind?: 'file' | 'dir' | 'other' };
 
 /** A `$.model.complete` request as the plugin sends it. */
 type TrialRequest = { model: string; prompt: unknown; maxTokens?: number; timeoutMs?: number; effort?: string };
@@ -125,7 +125,6 @@ export function fakeEngine(script: Script = {}) {
   const state = script.state ?? new Map<string, { value: unknown; version: number; lasts?: string }>();
 
   const enoent = (path: string) => new Error(`handoff-compaction: $.fs.read(${path}) failed: ENOENT`);
-  let writes = Math.max(0, ...Object.values(script.files ?? {}).map((f) => f.mtimeMs ?? 0)); // each write a step of the files' own clock: `$.fs.stat`'s mtimeMs
   const base = {
     session: {
       id: () => (hangs('session.id') ? never : Promise.resolve('session-1')),
@@ -176,7 +175,7 @@ export function fakeEngine(script: Script = {}) {
       stat: async (path: string) => {
         const file = script.files?.[path];
         if (!file) throw enoent(path);
-        return { kind: file.kind ?? 'file', size: Buffer.byteLength(file.content), mtimeMs: file.mtimeMs ?? 0, isLink: false };
+        return { kind: file.kind ?? 'file', size: Buffer.byteLength(file.content), mtimeMs: 0, isLink: false };
       },
       read: async (path: string) => {
         const file = script.files?.[path];
@@ -187,7 +186,7 @@ export function fakeEngine(script: Script = {}) {
       write: async (path: string, text: string) => {
         const error = script.writeError?.(path);
         if (error !== undefined) throw new Error(error);
-        (script.files ??= {})[path] = { content: text, mtimeMs: (writes += 1) };
+        (script.files ??= {})[path] = { content: text };
       },
       exists: async (path: string) => script.files?.[path] !== undefined,
       rename: async (from: string, to: string) => {
@@ -293,4 +292,4 @@ export function fakeEngine(script: Script = {}) {
 export const usage = (input: number, output?: number) => ({ usage: { input_tokens: input, cache_read_input_tokens: 0, cache_creation_input_tokens: 0, ...(output !== undefined ? { output_tokens: output } : {}) } });
 
 /** A nudge's call words for a fake's main party while it holds no frontier: its storage folder under the fake's `home`, the session `session-1` in the session root `home`. */
-export const nudgeArgs = (f: { home: string }): string => `with goals, next and what the rest of the work needs added to orders, decisions, done, remaining and findings; your storage folder is ${join(f.home, '.local/state/handoff-compaction', basename(f.home), 'session-1', 'storage')}/`;
+export const nudgeArgs = (f: { home: string }): string => `with next, a thread for each piece of work with its goals, and what the rest of the work needs added to its todo, done, rulings and known, to orders and to places; your storage folder is ${join(f.home, '.local/state/handoff-compaction', basename(f.home), 'session-1', 'storage')}/`;

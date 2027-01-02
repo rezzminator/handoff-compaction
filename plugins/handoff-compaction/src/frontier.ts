@@ -1,19 +1,19 @@
 // The handoff_compaction call as read: what the model sent (its schema in frontier-schema.ts), how a call changes the
-// frontier the plugin holds (lists.ts), and what the result says. A call is never refused: whatever cannot be read is one note.
+// frontier the plugin holds (core/patch.ts), and what the result says. A call is never refused: whatever cannot be read is one note.
 
-import { joinRanges, parseLineRanges, sliceLines, type Range } from '../core/ranges';
-import { k, andList } from './nudge';
-import { goalNotes } from './goals-text';
-import type { WakeFile } from './wake';
-import { frontierApply, isObject, kind, LISTS, type ListName } from '../core/frontier';
-import { readPatch } from '../core/patch';
-import { closedLine, placedLine } from '../core/words';
+import { changesOf, type Change } from '../core/frontier';
 import { LOAD_FILE_MAX_LINES } from '../core/limits';
-import { leaving, listOutcome, missingOf, PLACE_WORDS, textApply, TEXTS, WORDS, type Held, type Left, type ListCount, type TextName } from './lists';
-import { objectiveChange } from './goals';
-import { repairJson, unparsedCall } from './repair';
-import { callWaits } from './decide';
+import { applyPatch } from '../core/patch';
+import { joinRanges, parseLineRanges, sliceLines, type Range } from '../core/ranges';
+import { resultLines } from '../core/result';
+import { isObject, kind } from '../core/values';
+import { nextKeptLine } from '../core/words';
 import { keepNamesOf, type KeepName } from './carry';
+import { callWaits } from './decide';
+import { leftOf, missingOf, type Held, type Left } from './lists';
+import { andList, k } from './nudge';
+import { repairJson, unparsedCall } from './repair';
+import type { WakeFile } from './wake';
 
 // Format caps: design budgets on what the model may send, never a measured size.
 /** A load file's `why`: one line saying what it is for; a longer one is cut to it. */
@@ -22,55 +22,41 @@ export const WHY_MAX_CHARS = 200;
 /** One file the model asked to carry into the wake: its path, absolute or resolved against the session's directory; `lines` and `why` the model's own text, `why` cut to WHY_MAX_CHARS. */
 export type LoadFile = { path: string; lines?: string; why?: string };
 
-/** A call as read: its changes and each older field's as sent, the storage change, the load files, and one note per argument skipped or read another way. */
+/** A call as read: each field it sent that could be read, and one note per argument skipped or read another way. */
 export type ParsedCall = {
-  /** The call's `changes`, the frontier's changes as plain lines (core/patch.ts `readPatch`), read by `applyCall` against the held frontier; absent when the call sent none. `texts`, `lists` and `places` hold the fields a call had before it, one a list, which an open chat or a transcript still holds. */
+  /** The frontier's changes as plain lines (core/patch.ts `applyPatch`), read by `applyCall` against the held frontier. */
   changes?: string;
-  texts: Partial<Record<TextName, unknown>>;
-  lists: Partial<Record<ListName, unknown>>;
-  /** Items the call sent outside its lists that join one: an unknown field's text joins findings, a `standing_orders` entry joins orders. */
-  extra: Partial<Record<ListName, string[]>>;
   storage?: unknown;
-  /** The call's `places` as sent (core/frontier.ts `placesApply`). */
-  places?: unknown;
-  /** The call's `rewrite` as read (`flagOf`): the whole frontier sent anew (frontier-rewrite.ts); absent when the call sent none or no flag. */
+  /** The whole frontier sent anew (`flagOf`). */
   rewrite?: boolean;
-  /** The call's `now` as read (`flagOf`): the user asked to compact now, so it compacts at any size; absent when the call sent none or no flag. */
+  /** The user asked to compact now, so the call compacts at any size. */
   now?: boolean;
   /** Absent when the call sent no `load_files`: the earlier call's stay. */
   loadFiles?: LoadFile[];
   /** The place in the call's `load_files` of each entry of `loadFiles`, so a note on one names the entry the model sent. */
   loadAt: number[];
   notes: string[];
-  /** The fields that arrived as text whose JSON was broken and was repaired; absent when none. */
-  broken?: string[];
-  /** The call's last argument is one of `broken`, or its whole input arrived unparsed and its text reads as cut (`parseCall`): the model's markup may have closed the call there, so what it meant to send after it never arrived (`callWaits`). A broken field with an argument after it ended nothing; absent then. */
+  /** Something the model meant to send may be missing: its last argument was broken JSON that was repaired, its whole input arrived unparsed and reads as cut, or it sent a field there is none of. The call then waits one request (`callWaits`). */
   endedBroken?: true;
-  /** The call's `model` as sent, read by the adapter's model switch (model-switch.ts `switchAsk`); absent when the call sent none. */
+  /** The call's `model` as sent, read by the adapter's model switch (model-switch.ts `switchAsk`). */
   model?: unknown;
-  /** The call's `cache_1h` as read (`flagOf`), read by the adapter for main's prompt-cache length (cache-ttl.ts `cacheAsk`); absent when the call sent none or no flag. */
+  /** Read by the adapter for main's prompt-cache length (cache-ttl.ts `cacheAsk`). */
   cache1h?: boolean;
-  /** The call's `reply` as sent, byte for byte, when it is a text that is not blank: the party's final message of its turn, which the plugin delivers by answering its next request (decide.ts `replyStep`); absent otherwise. */
+  /** The call's `reply`, byte for byte, when it is a text that is not blank: the party's final message of its turn, which the plugin delivers by answering its next request (decide.ts `replyStep`). */
   reply?: string;
-  keepSkills?: KeepName[]; // its keep_skills names as read (carry.ts `keepNamesOf`), for `keepOutcome`; absent when the call sent none
-  /** The call's `objective` as sent, an older field no schema names now, taken as a goals change (goals.ts `objectiveChange`); absent when the call sent none. */
-  objective?: unknown;
+  keepSkills?: KeepName[]; // its keep_skills names as read (carry.ts `keepNamesOf`), for `keepOutcome`
 };
 
-/** Fields an older call shape held: each read one way or ignored, with a note. A field a list, `next` and `places`, the shape before `changes`, are read without one. */
-const OLD_FIELDS = ['standing_orders', 'lifted', 'drop_files', 'drop_skills', 'reply_next'];
-const FIELDS: string[] = ['changes', ...TEXTS, ...LISTS, 'places', 'storage', 'load_files'];
-const KEEP_FIELD = 'keep_skills'; // a schema field FIELDS_ARE never names, like model and reply, read in `parseCall`'s loop
-const JSON_FIELDS = [...LISTS, 'places', 'storage', 'load_files', KEEP_FIELD, ...OLD_FIELDS] as string[];
-const FIELDS_ARE = 'The fields are changes, storage and load_files.';
+const TEXT_FIELDS = ['changes', 'reply', 'model'], FLAG_FIELDS = ['rewrite', 'now', 'cache_1h'], JSON_FIELDS = ['storage', 'load_files', 'keep_skills'];
+const FIELDS: readonly string[] = [...TEXT_FIELDS, ...FLAG_FIELDS, ...JSON_FIELDS];
 /** A value that holds nothing to keep: null, a blank text, an empty array or object. */
 const hollow = (v: unknown): boolean => v === null || (typeof v === 'string' && v.trim() === '') || (Array.isArray(v) && v.length === 0) || (isObject(v) && Object.keys(v).length === 0);
-/** A flag field as read: a boolean as sent, the text of one read as it with a note, any other value `fallback` with a note (none: ignored). */
-const flagOf = (field: string, v: unknown, fallback?: boolean): { on?: boolean; note?: string } => {
+/** A flag field as read: a boolean as sent, the text of one read as it with a note, any other value ignored with a note. */
+const flagOf = (field: string, v: unknown, notes: string[]): boolean | undefined => {
   const text = typeof v === 'string' ? v.trim().toLowerCase() : undefined;
-  if (typeof v === 'boolean') return { on: v };
-  if (text === 'true' || text === 'false') return { on: text === 'true', note: `${field} arrived as the text "${v as string}": read as ${text}.` };
-  return { ...(fallback !== undefined ? { on: fallback } : {}), note: `${field} must be true or false; got ${kind(v)}: ${fallback === undefined ? 'ignored' : `read as ${String(fallback)}`}.` };
+  if (v === undefined || typeof v === 'boolean') return v;
+  if (text === 'true' || text === 'false') return (notes.push(`${field} arrived as the text "${v as string}": read as ${text}.`), text === 'true');
+  return void notes.push(`${field} must be true or false; got ${kind(v)}: ignored.`);
 };
 /** Whether `p` is absolute, POSIX or Windows. */
 export const isAbsolutePath = (p: string): boolean => /^(\/|[A-Za-z]:[\\/]|\\\\)/.test(p);
@@ -81,17 +67,16 @@ const FOLD = /<\/(\w+)>\s*<parameter name="(\w+)">/g;
 
 /**
  * A text whose value holds its own closing tag and then `<parameter name="other">`: the model's call markup closed it
- * early and folded the parameters after it into its text. Each folded one is taken back out as its own field (a list,
- * places, storage or load_files one parsed as JSON, a list one that is no JSON kept as text), one note each. One that cannot be
- * (no field, one the call also sent, or a places, storage or load_files one that is not JSON) stays where it arrived, under its name.
- * `last`: the parameter taken out of the end of the input's last argument, the one the model wrote last (`ParsedCall.endedBroken`).
+ * early and folded the parameters after it into its text. Each folded one is taken back out as its own field, one note
+ * each. One that cannot be (no field, one the call also sent, or one that should be JSON and is not) stays where it
+ * arrived, under its name. `last`: the parameter taken out of the end of the input's last argument, the one the model
+ * wrote last (`ParsedCall.endedBroken`).
  */
 function unfold(input: Record<string, unknown>): { fields: Record<string, unknown>; notes: string[]; last?: string } {
   const fields = { ...input }, end = Object.keys(input).at(-1);
   const notes: string[] = [];
-  let last: string | undefined; // the input's last argument, when its text ends on a parameter taken out: the one the model wrote last
-  const known = [...FIELDS, ...OLD_FIELDS, KEEP_FIELD, 'reply', 'rewrite', 'now'];
-  for (const key of known) {
+  let last: string | undefined;
+  for (const key of FIELDS) {
     const value = fields[key];
     if (typeof value !== 'string') continue;
     const parts = value.split(FOLD);
@@ -102,18 +87,16 @@ function unfold(input: Record<string, unknown>): { fields: Record<string, unknow
       const segment = parts[i + 2] ?? '';
       const text = i + 3 < parts.length ? segment : segment.replace(new RegExp(`</${name}>\\s*$`), '');
       const at = `${name} arrived inside ${key}, after "</${key}>"`;
-      const taken = `${at}: your call's markup closed ${key} early; taken back out as its own field.`;
       const keep = (why: string): void => void (kept.push(`[${name}, as it arrived inside ${key}]\n${text}`), notes.push(`${at}, but ${why}: kept in ${key} as it arrived.`));
-      const take = (value: unknown): void => void ((fields[name] = value), notes.push(taken), key === end && (last = i + 3 < parts.length ? undefined : name));
-      if (!known.includes(name)) keep(`${name} is no field`);
+      const take = (own: unknown): void => void ((fields[name] = own), notes.push(`${at}: your call's markup closed ${key} early; taken back out as its own field.`), key === end && (last = i + 3 < parts.length ? undefined : name));
+      if (!FIELDS.includes(name)) keep(`${name} is no field`);
       else if (input[name] !== undefined) keep(`the call also sent ${name}`);
       else if (!JSON_FIELDS.includes(name)) take(text);
       else {
         try {
           take(JSON.parse(text));
         } catch (err) {
-          if ((LISTS as readonly string[]).includes(name)) take(text);
-          else keep(`it is not JSON (${(err as Error).message})`);
+          keep(`it is not JSON (${(err as Error).message})`);
         }
       }
     }
@@ -122,72 +105,42 @@ function unfold(input: Record<string, unknown>): { fields: Record<string, unknow
   return { fields, notes, ...(last === undefined ? {} : { last }) };
 }
 
-const OPS = ['add', 'remove', 'edit'];
-
 /** What an argument's text holds when it is JSON: as it stands, or repaired (repair.ts) with the arguments found written after it in `beside`; undefined for a plain text. */
-function jsonOf(key: string, text: string, list: boolean): { own: unknown; beside: Record<string, unknown>; repaired: boolean } | undefined {
-  const json = /^\s*[[{]/.test(text);
-  if (!json && !list) return undefined; // a list's text may be its operations written bare (`add: [...]`), which the repair reads
-  if (json) {
+function jsonOf(key: string, text: string): { own: unknown; beside: Record<string, unknown>; repaired: boolean } | undefined {
+  if (/^\s*[[{]/.test(text)) {
     try {
       return { own: JSON.parse(text), beside: {}, repaired: false };
     } catch {
       // broken JSON: repaired below
     }
-  }
+  } else if (key !== 'storage') return undefined; // storage's text may be its operations written bare (`add: [...]`), which the repair reads
   const fixed = repairJson(key, text);
   return fixed === undefined ? undefined : { ...fixed, repaired: true };
 }
 
 /**
- * A list, places, storage, load_files or keep_skills value that arrived as the text of its own JSON is read as that JSON, with one note; one
- * whose JSON is broken is repaired first (repair.ts). The text may also hold the fields the model wrote with it: inside a
- * list's object beside its operations (`{"add": [...], "remaining": {...}}`), or after a value closed early
- * (`{"add": [...]},"done": {...}}`); each is taken out as its own field. A list sent as an object holding such fields
- * beside its operations, as a call one closer short nests the arguments written after the list, gives them up the same
- * way, and its name joins `hosts`. A list's text that is an empty array or object
- * changes nothing and is read as not sent. A text that is no JSON, or a value holding a key that
- * is neither an operation nor a field the call left out, stays as it arrived, for lists.ts to read.
+ * A storage, load_files or keep_skills value that arrived as the text of its own JSON is read as that JSON, with one
+ * note; one whose JSON is broken is repaired first (repair.ts) and its name joins `broken`. The text may also hold the
+ * fields the model wrote after a value closed early (`[...],"changes": "..."}`): each is taken out as its own field. A
+ * text that is no JSON, or one holding a name that is no field the call left out, stays as it arrived.
  */
-function unstring(fields: Record<string, unknown>, notes: string[], broken: string[], hosts: string[]): void {
-  const pending: string[] = [...LISTS, 'places', 'storage', 'load_files', KEEP_FIELD];
+function unstring(fields: Record<string, unknown>, notes: string[], broken: string[]): void {
+  const pending = [...JSON_FIELDS];
   for (let key = pending.shift(); key !== undefined; key = pending.shift()) {
-    const value = fields[key];
-    const list = (LISTS as readonly string[]).includes(key);
-    const text = typeof value === 'string';
-    if (!text && !(list && isObject(value))) continue;
-    const found = text ? jsonOf(key, value, list) : { own: value, beside: {}, repaired: false };
-    if (found === undefined) continue; // no JSON: a plain text, read as one
-    const read = found.own;
-    const inside = list && isObject(read) ? Object.keys(read).filter((k) => !OPS.includes(k)) : [];
-    const others: Record<string, unknown> = { ...found.beside, ...Object.fromEntries(inside.map((k) => [k, (read as Record<string, unknown>)[k]])) };
-    const names = Object.keys(others);
-    if (!text && names.length === 0) continue; // a list's object holding its operations alone: as sent
-    if (names.some((k) => k === key || !FIELDS.includes(k) || fields[k] !== undefined)) continue;
-    let mine: unknown; // stays undefined when the text held only other fields
-    if (!list) {
-      if (key === 'storage' || key === 'places' ? !isObject(read) : !Array.isArray(read)) continue; // load_files and keep_skills: an array
-      mine = read;
-    } else if (Array.isArray(read)) {
-      if (!read.every((entry) => typeof entry === 'string' || isObject(entry))) continue;
-      if (read.length > 0) mine = read; // an empty array changes nothing: as if not sent
-    } else if (isObject(read)) {
-      const ops = Object.keys(read).filter((k) => OPS.includes(k));
-      if (ops.length > 0) mine = Object.fromEntries(ops.map((k) => [k, read[k]])); // an empty object changes nothing: as if not sent
-    } else continue;
-    if (mine === undefined) delete fields[key];
-    else fields[key] = mine;
-    for (const k of names) (fields[k] = others[k]), pending.push(k);
-    if (names.length > 0) hosts.push(key);
+    const value = fields[key], found = typeof value === 'string' ? jsonOf(key, value) : undefined;
+    if (found === undefined || (key === 'storage' ? !isObject(found.own) : !Array.isArray(found.own))) continue;
+    const names = Object.keys(found.beside);
+    if (names.some((name) => !FIELDS.includes(name) || fields[name] !== undefined)) continue;
+    fields[key] = found.own;
+    for (const name of names) (fields[name] = found.beside[name]), pending.push(...(JSON_FIELDS.includes(name) ? [name] : []));
     if (found.repaired) broken.push(key);
-    const taken = `taken out as ${names.length === 1 ? 'its own field' : 'their own fields'}`;
     const whole = found.repaired ? `${key} arrived as text whose JSON was broken: repaired and read, this result's lines show what it changed` : `${key} arrived as the text of its JSON: read as JSON`;
-    notes.push(text ? `${whole}${names.length === 0 ? '' : `, and ${andList(names)} inside it ${taken}`}.` : `${andList(names)} arrived inside ${key}, beside its operations: ${taken}.`);
+    notes.push(`${whole}${names.length === 0 ? '' : `, and ${andList(names)} inside it taken out as ${names.length === 1 ? 'its own field' : 'their own fields'}`}.`);
   }
 }
 
 /** The `changes` a call sent: a text, or the text its JSON holds; anything else is one note. */
-function changesOf(sent: unknown, notes: string[]): string | undefined {
+function changesSent(sent: unknown, notes: string[]): string | undefined {
   if (typeof sent !== 'string') return void notes.push(`changes must be a text; got ${kind(sent)}: nothing changed.`);
   if (!/^\s*"[^]*"\s*$/.test(sent)) return sent;
   try {
@@ -197,73 +150,55 @@ function changesOf(sent: unknown, notes: string[]): string | undefined {
   }
 }
 
+/** A line that ticks or moves items or closes its thread, as core/patch.ts reads them. */
+const ACTS = /^(?:(?:[-+]\s*)?(?:x(?=[\s[])|\[x\]|✓)\s*(?:\[?\d|$)|>\s*(?:\[?\d|$)|closed\s*:)/i;
 /** A line of `changes` that begins a change or a heading, as core/patch.ts reads them; a number the text ended inside of too. */
-const BEGINS = /^(?:#|\+|next\s*[:=]|-\s*(?:\[?\d|$)|\[(?:\d|$))/i;
+const BEGINS = new RegExp(`${ACTS.source}|^(?:#|\\+|next\\s*[:=]|-\\s*(?:\\[?\\d|$)|\\[(?:\\d|$))`, 'i');
 /**
  * `changes` that ended inside its text, without the change it ended inside of where half of it would do harm: a half
- * heading, number or place names another one, and half a text in a held item's place loses the rest of it. A new item
- * and a next keep what arrived, and so does a numbered item of a `rewrite`, which is a new one.
+ * heading or number names another one, half a result ends a step or a thread on it, and half a text in a held item's
+ * place loses the rest of it. A new item and a next keep what arrived, and so does a numbered item of a `rewrite`,
+ * which is a new one.
  */
 function beforeCut(changes: string, rewrite: boolean): string {
   const lines = changes.split('\n'), last = lines.at(-1)!, at = lines.findLastIndex((line) => BEGINS.test(line)), begun = lines[at] ?? '';
   if (last.trim() === '') return changes;
-  if (begun.startsWith('[') && !(rewrite && begun.includes(']'))) return lines.slice(0, at).join('\n');
+  if (ACTS.test(begun) || (begun.startsWith('[') && !(rewrite && begun.includes(']')))) return lines.slice(0, at).join('\n');
   return at < 0 || /^[#-]/.test(begun) || /^\+\s*(?:(?:before|after)\b[^:]*)?$/i.test(last) ? lines.slice(0, -1).join('\n') : changes;
 }
 
 /**
- * Reads the model's tool input; nothing is refused. `changes` is passed on as its text, an older call's text and list changes as sent, for lists.ts to read
- * leniently, after a value sent as the text of its JSON is read as JSON (`unstring`). An unknown field's text joins findings under its name, one that holds nothing is ignored; `standing_orders` entries join orders as adds;
- * `lifted` is answered by a note; drop_files, drop_skills, reply_next (the reply now travels as `reply`) and a load file's `later` are ignored;
- * each with one note. keep_skills is read leniently (carry.ts `keepNamesOf`). A load file's relative path is resolved against `cwd`, the session's directory, when known.
- * `$.fs.stat` checks (V12-V15) are the adapter's, through `loadFileNote`. A whole input that arrived unparsed
- * (repair.ts `unparsedCall`) is read from its repaired text like any call, with one note; one no repair reads joins findings whole.
- * Its text reads as cut, and the call waits (`endedBroken`), unless the text closed its own object or its end is one
- * closer short and its last argument held a field written after its operations: there the model dropped that list's
- * closer and wrote on, so nothing after it is missing.
+ * Reads the model's tool input; nothing is refused. `changes` is passed on as its text; storage, load_files and
+ * keep_skills are read as JSON where they arrived as its text (`unstring`). A field there is none of is ignored with a
+ * note, and the call waits, so what it held can still be sent in `changes`. A load file's relative path is resolved
+ * against `cwd`, the session's directory, when known; its `$.fs.stat` checks (V12-V15) are the adapter's, through
+ * `loadFileNote`. A whole input that arrived unparsed (repair.ts `unparsedCall`) is read from its repaired text like any
+ * call, with one note, and the call waits unless the text closed its own object; one no repair reads changes nothing,
+ * and its note asks for it again.
  */
 export function parseCall(input: unknown, cwd?: string): ParsedCall {
   const whole = unparsedCall(input), sent = whole === undefined ? (isObject(input) ? input : {}) : whole.read?.args ?? {};
-  const { fields, notes, last: folded } = unfold(sent), broken: string[] = [], hosts: string[] = [];
-  if (whole?.read !== undefined) notes.unshift(`This call's arguments arrived as JSON that did not parse: repaired and read, this result's lines show what they changed.`);
-  unstring(fields, notes, broken, hosts);
-  const call: ParsedCall = { texts: {}, lists: {}, extra: {}, loadAt: [], notes };
-  if (broken.length > 0) call.broken = broken;
+  const { fields, notes, last: folded } = unfold(sent), broken: string[] = [];
+  if (whole !== undefined) notes.unshift(whole.read === undefined ? `This call's arguments arrived as JSON no repair could read: nothing changed. Send them again.` : `This call's arguments arrived as JSON that did not parse: repaired and read, this result's lines show what they changed.`);
+  unstring(fields, notes, broken);
+  const call: ParsedCall = { loadAt: [], notes };
   const last = folded ?? Object.keys(sent).at(-1); // the arguments as the model wrote them, in its order: `fields` also holds what was taken out of a text
-  const cut = whole !== undefined && !(whole.read !== undefined && (whole.read.open === 0 || (whole.read.open === 1 && last !== undefined && hosts.includes(last))));
-  if (cut || (last !== undefined && broken.includes(last))) call.endedBroken = true;
-  if (fields.changes !== undefined) call.changes = changesOf(fields.changes, notes);
-  if (call.changes !== undefined && cut && last === 'changes' && whole.read?.inText === true) call.changes = beforeCut(call.changes, flagOf('rewrite', fields.rewrite).on === true);
-  for (const name of TEXTS) if (fields[name] !== undefined) call.texts[name] = fields[name];
-  for (const name of LISTS) if (fields[name] !== undefined) call.lists[name] = fields[name];
+  const cut = whole !== undefined && whole.read?.open !== 0, unknown = Object.keys(fields).filter((key) => !FIELDS.includes(key)), lost = unknown.filter((key) => !hollow(fields[key]));
+  if (cut || lost.length > 0 || (last !== undefined && broken.includes(last))) call.endedBroken = true;
+  if (unknown.length > 0) notes.push(`${andList(unknown)} ${unknown.length === 1 ? 'is no field' : 'are no fields'}: ignored.${lost.length === 0 ? '' : ` Send what ${lost.length === 1 ? 'it holds' : 'they hold'} as lines of changes.`}`);
+
+  const rewrite = flagOf('rewrite', fields.rewrite, notes), now = flagOf('now', fields.now, notes), cache1h = flagOf('cache_1h', fields.cache_1h, notes);
+  if (rewrite !== undefined) call.rewrite = rewrite;
+  if (now !== undefined) call.now = now;
+  if (cache1h !== undefined) call.cache1h = cache1h;
+  const changes = fields.changes === undefined ? undefined : changesSent(fields.changes, notes);
+  if (changes !== undefined) call.changes = cut && last === 'changes' && whole?.read?.inText === true ? beforeCut(changes, rewrite === true) : changes;
   if (fields.storage !== undefined) call.storage = fields.storage;
-  if (fields.places !== undefined) call.places = fields.places;
-  const join = (name: ListName, text: string): void => void (call.extra[name] ??= []).push(text);
-  if (whole !== undefined && whole.read === undefined) (join('findings', `[this call's arguments, as they arrived]\n${whole.raw}`), notes.push(`This call's arguments arrived as JSON no repair could read: kept whole as one finding. Send them again.`));
-  for (const key of Object.keys(fields)) {
-    if (FIELDS.includes(key)) continue;
-    const value = fields[key];
-    if (key === 'objective') { if (!(cut && last === key)) call.objective = value; else notes.push(goalNotes.objective('it arrived cut off where the call ended, ignored')); } // the older text goals replaced: taken by applyCall, never a finding; one the call ended inside is never taken, as its end may be missing
-    else if (key === 'model') call.model = value; // main's model switch (model-switch.ts): a schema field FIELDS_ARE never names, so no note invites it
-    else if (key === KEEP_FIELD) call.keepSkills = keepNamesOf(value, notes);
-    else if (key === 'cache_1h') { const flag = flagOf(key, value); if (flag.on !== undefined) call.cache1h = flag.on; if (flag.note !== undefined) notes.push(flag.note); } // like model, a schema field FIELDS_ARE never names
-    else if (key === 'rewrite') { const flag = flagOf(key, value); if (flag.on !== undefined) call.rewrite = flag.on; if (flag.note !== undefined) notes.push(flag.note); } // like model, a schema field FIELDS_ARE never names
-    else if (key === 'now') { const flag = flagOf(key, value); if (flag.on !== undefined) call.now = flag.on; if (flag.note !== undefined) notes.push(flag.note); }
-    else if (key === 'reply') { if (typeof value === 'string' && value.trim() !== '' && !(cut && last === key)) call.reply = value; else notes.push(`${typeof value !== 'string' ? `reply must be text; got ${kind(value)}` : value.trim() === '' ? 'reply held no text' : 'reply arrived cut off where the call ended'}: ignored, so nothing is delivered and your turn goes on.`); } // like model, a schema field FIELDS_ARE never names; a reply the call ended inside is delivered never, as its end may be missing
-    else if (key === 'standing_orders') {
-      const entries = Array.isArray(value) ? value : [value];
-      const orders = entries.map((o) => (typeof o === 'string' ? o : isObject(o) && typeof o.order === 'string' ? o.order : '')).filter((o) => o.trim() !== '');
-      for (const order of orders) join('orders', order);
-      notes.push(`standing_orders is now orders: its ${orders.length} ${orders.length === 1 ? 'entry is' : 'entries are'} taken as orders.add.`);
-    } else if (key === 'lifted') notes.push('lifted is no field: to lift an order, send `- ` and its number under orders in changes. Nothing lifted.');
-    else if (key === 'reply_next') notes.push('reply_next is no field: pass your final message as reply, and the call delivers it and ends your turn. Ignored.');
-    else if (OLD_FIELDS.includes(key)) notes.push(`${key} is no field: ignored.`);
-    else if (hollow(value)) notes.push(`unknown field "${key}" held nothing: ignored. ${FIELDS_ARE}`);
-    else {
-      join('findings', `[${key}, an argument handoff_compaction does not take]\n${typeof value === 'string' ? value : JSON.stringify(value)}`);
-      notes.push(`unknown field "${key}" added to findings. ${FIELDS_ARE}`);
-    }
-  }
+  if (fields.model !== undefined) call.model = fields.model;
+  if (fields.keep_skills !== undefined) call.keepSkills = keepNamesOf(fields.keep_skills, notes);
+  const { reply } = fields;
+  if (typeof reply === 'string' && reply.trim() !== '' && !(cut && last === 'reply')) call.reply = reply; // one the call ended inside is never delivered, as its end may be missing
+  else if (reply !== undefined) notes.push(`${typeof reply !== 'string' ? `reply must be text; got ${kind(reply)}` : reply.trim() === '' ? 'reply held no text' : 'reply arrived cut off where the call ended'}: ignored, so nothing is delivered and your turn goes on.`);
   /** A path as sent, or resolved against `cwd`; a relative one is named in `notes` under `at`. */
   const resolve = (at: string, sent: string): string => {
     if (isAbsolutePath(sent)) return sent;
@@ -295,39 +230,21 @@ export function parseCall(input: unknown, cwd?: string): ParsedCall {
   return call;
 }
 
-/** What one call did to the held frontier: the frontier after it, the result's lines and notes, each list and text changed with the values that left (for disk.ts), each list's counts, what it still lacks (lists.ts `missingOf`), whether it replaced the whole frontier and the storage change to apply (storage.ts `storageApply`): the call's own. */
-export type Applied = { held: Held; lines: string[]; notes: string[]; changed: { key: ListName | TextName | 'places'; left: Left[] | string[] }[]; counts: Partial<Record<ListName, ListCount>>; missing: string[]; rewrote: boolean; storage?: unknown };
+/** What one call did: the frontier after it, each change, the result's lines and notes, the values that left (for disk.ts), how many changes of each kind (the log's), what the frontier still lacks (lists.ts `missingOf`), whether it replaced the whole frontier, and the storage change to apply (storage.ts `storageApply`): the call's own. */
+export type Applied = { held: Held; changes: Change[]; lines: string[]; notes: string[]; left: Left[]; counts: Partial<Record<Change['op'], number>>; missing: string[]; rewrote: boolean; storage?: unknown };
 
-/** Applies a call's `changes` to `held` (core/patch.ts `readPatch`, core/frontier.ts `frontierApply`, a rewrite too). An older field of a list, places or next stands where `changes` says nothing of it; a list both change takes the field after it, as it does an item joined from outside its list (`extra`). Each item added takes `now`, the adapter's clock, as its `added` (ISO 8601 UTC). Storage is storage.ts's. */
-export function applyCall(held: Held, call: ParsedCall, now?: number): Applied {
-  const objective = call.objective === undefined ? undefined : objectiveChange(held, call.objective, call.rewrite);
-  const before = { lists: held.lists, places: held.places ?? {}, next: held.next }, patch = call.changes === undefined ? undefined : readPatch(call.changes, before, call.rewrite);
-  const sent = { ...call.lists, ...patch?.lists }, sentNext = patch?.next ?? call.texts.next;
-  const more = [...(objective?.change === undefined ? [] : [{ list: 'goals' as const, change: objective.change }]), ...LISTS.flatMap((list) => [...(patch?.lists[list] === undefined || call.lists[list] === undefined ? [] : [{ list, change: call.lists[list] }]), ...(call.extra[list] === undefined ? [] : [{ list, change: { add: call.extra[list] } }])])];
-  const { frontier, changes, skipped, notes, rewrote } = frontierApply(
-    before,
-    { lists: sent, more, named: patch?.named, places: patch?.places ?? call.places, next: sentNext },
-    { round: held.rounds, addedAt: now === undefined ? undefined : new Date(now).toISOString(), words: WORDS, placeWords: PLACE_WORDS, rewrite: call.rewrite, cut: call.endedBroken },
-  );
-  const next = textApply('next', frontier.next, sentNext), { places: _held, next: _old, ...rest } = held;
-  const out: Applied = { held: { ...rest, lists: frontier.lists, ...(Object.keys(frontier.places).length > 0 ? { places: frontier.places } : {}), ...(next.text === undefined ? {} : { next: next.text }) }, lines: [], notes: [...call.notes, ...(patch?.notes ?? []), ...(objective === undefined ? [] : [objective.note]), ...notes, ...next.notes], changed: [], counts: {}, missing: [], rewrote, storage: call.storage };
-  const lists = changes.filter((c) => c.list !== 'places'), closed = lists.filter((c) => c.op === 'close'), placed = changes.filter((c) => c.list === 'places');
-  for (const name of LISTS) {
-    const own = lists.filter((c) => c.list === name && c.op !== 'close'), again = skipped.filter((s) => s.list === name).map((s) => s.id);
-    if (own.length + again.length === 0 && sent[name] === undefined) continue;
-    const { lines, left, count } = listOutcome(name, own, again);
-    out.lines.push(...lines), (out.counts[name] = count);
-    if (own.length > 0) out.changed.push({ key: name, left });
-  }
-  if (closed.length > 0) (out.lines.push(...closed.map((c) => closedLine(c.id, c.old!.text, c.result!))), out.changed.push({ key: 'goals', left: closed.map((c) => leaving(c.old!, 'closed')) }, { key: 'done', left: [] }));
-  if (placed.length > 0) {
-    const removed = placed.filter((c) => c.op === 'remove').length;
-    out.lines.push(placedLine(placed.length - removed, removed)), out.changed.push({ key: 'places', left: [] });
-  }
-  out.lines.push(...next.lines);
-  if (next.text !== held.next) out.changed.push({ key: 'next', left: held.next === undefined ? [] : [held.next] });
-  out.missing = missingOf(out.held);
-  return out;
+/** Applies a call's `changes` to `held` (core/patch.ts `applyPatch`), which is left as it was. Each item added takes `now`, the adapter's clock, as its `added` (ISO 8601 UTC). Storage is storage.ts's. */
+export function applyCall(before: Held, call: ParsedCall, now?: number): Applied {
+  const { frontier: held, notes, rewrote } = applyPatch(call.changes ?? '', before, {
+    ...(call.rewrite === undefined ? {} : { rewrite: call.rewrite }),
+    ...(now === undefined ? {} : { addedAt: new Date(now).toISOString() }),
+    cut: call.endedBroken === true,
+    was: before.was !== undefined,
+  });
+  const changes = changesOf(before, held), counts: Applied['counts'] = {};
+  for (const { op } of changes) counts[op] = (counts[op] ?? 0) + 1;
+  const lines = [...resultLines(changes), ...(held.next !== undefined && held.next === before.next ? [nextKeptLine(held.next)] : [])];
+  return { held, changes, lines, notes: [...call.notes, ...notes], left: leftOf(before, held), counts, missing: missingOf(held), rewrote, storage: call.storage };
 }
 
 /** What the adapter learned from `$.fs.stat(path)` on one load file: its stat, or `absent` (ENOENT), or the error text of any other throw. */

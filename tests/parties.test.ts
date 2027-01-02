@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { compactsFrom } from '../plugins/handoff-compaction/src/nudge.ts';
 import { heldShown, Parties, type StoredFrontier } from '../plugins/handoff-compaction/src/parties.ts';
 import { PartyFiles } from '../plugins/handoff-compaction/src/disk.ts';
+import { held as heldBy } from './fakes/held.ts';
 import { emptyHeld } from '../plugins/handoff-compaction/src/lists.ts';
 
 const LANDING = { kind: 'frontier' as const, label: 'main', before: 70_000, chars: 10, facts: 1, kept: 0, dropped: 0 };
@@ -227,12 +228,11 @@ describe('frontierAt', () => {
 
 describe('installed', () => {
   it('counts one more round for a party holding an item, its count due in its file, and none for a party holding no item', () => {
-    const parties = new Parties(), files = new PartyFiles('/r'), held = emptyHeld();
-    held.lists.done.items.push({ id: 1, text: 'a' });
+    const parties = new Parties(), files = new PartyFiles('/r'), held = heldBy('## T1 P\ndone:\n+ a');
     Object.assign(parties.get('main'), { held, files });
     parties.get('agent:a1').held = emptyHeld();
     parties.installed('main'), parties.installed('main'), parties.installed('agent:a1');
-    expect([parties.get('main').held?.rounds, [...files.dirty], parties.get('agent:a1').held?.rounds]).toEqual([2, ['rounds'], undefined]);
+    expect([parties.get('main').held?.rounds, [...files.dirty], parties.get('agent:a1').held?.rounds]).toEqual([2, ['rounds'], 0]);
   });
 
   it('clears the frontier, the nudges and the reading, counts the install and holds the landing', () => {
@@ -434,9 +434,7 @@ describe('the floor a party\'s nudges are timed from', () => {
 
 describe('heldShown: a step that waits on an agent or the user', () => {
   const agent = (id: string, status: string, name?: string) => ({ id, type: 'flights:foreman', status, description: 'build', ...(name !== undefined ? { name } : {}) });
-  const held = emptyHeld();
-  held.lists.goals = { next_id: 2, items: [{ id: 1, text: 'ship it' }] };
-  held.lists.remaining = { next_id: 6, items: [['a1', 1], ['builder', 2], ['a9', 3], ['user', 4], [undefined, 5]].map(([waits, id]) => ({ id: id as number, text: `step ${id}`, ...(waits !== undefined ? { waits: waits as string } : {}) })) };
+  const held = heldBy('## T1 P\n+ todo step 1 (waits on a1)\n+ todo step 2 (waits on builder)\n+ todo step 3 (waits on a9)\n+ todo step 4 (waits on user)\n+ todo step 5\n+ goal ship it');
   const steps = (frontier: string) => frontier.split('\n').filter((l) => l.startsWith('[') && l.includes(' step ')).join('\n');
 
   it('prints beside each step the live state of the agent it names, by id or name, gone once the list lacks it, and the user', () => {

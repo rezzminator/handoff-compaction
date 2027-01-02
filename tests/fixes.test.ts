@@ -19,7 +19,7 @@ afterEach(() => {
 
 const FORWARD = 'mcp__handoff-compaction__handoff_compaction';
 const LOOK_BACK = 'mcp__handoff-compaction__look_back';
-const SECTIONS = { goals: { add: ['Fix the audit.'] }, next: 'Write its test.', done: { add: ['Item 20.'] }, remaining: { add: ['Item 21.'] } };
+const SECTIONS = { changes: '## T1 Audit\ngoals:\n+ Fix the audit.\ntodo:\n+ Item 21.\ndone:\n+ Item 20.\nnext: Write its test.' };
 const A1 = 'a1b2c3d4e5';
 
 async function begin(script: Script = {}): Promise<Fake> {
@@ -429,7 +429,7 @@ describe('L7: a rejected turn-end install is an error unless a turn in flight re
 describe('a turn-end compaction Claude Code ran without installing the frontier', () => {
   const call = (f: Fake, id = 'tu-h') => f.dispatch('tool.call', { tool: FORWARD, tool_use_id: id, ...SECTIONS }, async () => ({ result: 'not ours' }));
   const ask = async (f: Fake, trigger: string, signal?: AbortSignal) => f.dispatch('session.compact', { trigger, messages: [{ role: 'user', text: 'go', toolUses: [], handle: 'h0' }] }, async () => ({ messages: [] }), signal);
-  const installed = (wake: { messages?: { text: string }[] }) => (wake.messages ?? []).filter((m) => m.text.includes('## Goals\n[1] Fix the audit.')).length;
+  const installed = (wake: { messages?: { text: string }[] }) => (wake.messages ?? []).filter((m) => m.text.includes('## T1 Audit\ngoals:\n[1] Fix the audit.')).length;
   const passedOver = (cause: string) => `Claude Code ran its own summary at main's turn end and did not install its frontier: ${cause}. The frontier stays held for Claude Code's next compaction ask; no later turn end compacts for it again.`;
 
   it.each<[string, (f: Fake) => Promise<unknown>, string]>([
@@ -529,7 +529,7 @@ describe('L8 + L9: one row per registration failure, and every error and warning
     expect((await call()).result).toBe('not ours');
     f.advance(30_000);
     await turn();
-    expect((await call()).result.split('\n')[6]).toMatch(/^Frontier stored\. /);
+    expect((await call()).result.split('\n')[7]).toMatch(/^Frontier stored\. /);
   });
 });
 

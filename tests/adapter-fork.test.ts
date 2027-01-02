@@ -7,9 +7,9 @@ import { fakeEngine, type Script } from './fakes/engine.ts';
 import { A1, logged, rows, spawn, store } from './fakes/session.ts';
 
 const FORWARD = 'mcp__handoff-compaction__handoff_compaction';
-const SECTIONS = { goals: { add: ['Ship U5.'] }, next: 'Wire session.compact.', done: { add: ['The fake.'] }, remaining: { add: ['The adapter.'] } };
-const FORKED = { next: 'Write the docs.', remaining: { add: ['The docs.'] } };
-const FRONTIER = '## Goals\n[1] Ship U5.\n\n## Remaining\n[1] The adapter.\n[2] The docs.\n\n## Done\n[1] The fake.\n\n## Next\nWrite the docs.';
+const SECTIONS = { changes: '## T1 U5\ngoals:\n+ Ship U5.\ntodo:\n+ The adapter.\ndone:\n+ The fake.\nnext: Wire session.compact.' };
+const FORKED = { changes: '## T1\ntodo:\n+ The docs.\nnext: Write the docs.' };
+const FRONTIER = '## T1 U5\ngoals:\n[1] Ship U5.\ntodo:\n[2] The adapter.\n[4] The docs.\ndone:\n[3] The fake.\n\n## next\nWrite the docs.';
 const USAGE = { input_tokens: 3, output_tokens: 400, cache_read_input_tokens: 50_000, cache_creation_input_tokens: 0 };
 const ANSWER = { isAnswered: true, text: JSON.stringify(FORKED), usage: USAGE, effort: 'low' };
 /** A mid-turn transcript: main's last call is answered by a result the model has not answered yet. */
@@ -64,16 +64,16 @@ describe('a /compact typed in an idle main chat', () => {
     const f = await begin({ fork: () => ANSWER });
     await step(f, 51_000);
     const [longer, longest] = ['b', 'c'].map((letter) => letter.repeat(6_500)); // a done list over 12,000 characters: the prompt and the wake show every item
-    await call(f, { ...SECTIONS, done: { add: ['The fake.', longer!, longest!] } });
+    await call(f, { changes: SECTIONS.changes.replace('The fake.', `The fake.\n+ ${longer!}\n+ ${longest!}`) });
     const out = await compact(f, END, 'keep the parser');
     expect(f.forkCalls.map((c) => c.effort)).toEqual(['low']);
     const { prompt } = f.forkCalls[0]!;
     expect(prompt.split('\n\n')[2]).toBe('The user typed this with /compact: keep the parser');
-    expect(prompt.endsWith(`## done\n[1] The fake.\n[2] ${longer}\n[3] ${longest}\n## remaining\n[1] The adapter.\n## blocked: none\n## findings: none\n## places`)).toBe(true);
+    expect(prompt.endsWith(`done:\n[3] The fake.\n[4] ${longer}\n[5] ${longest}`)).toBe(true);
     expect(out.messages.at(-1)).toEqual(END[1]);
     const head = out.messages.at(-2).text as string;
-    expect(head.startsWith(`[handoff-compaction: frontier] Below is your frontier, brought up to date by handoff-compaction from the conversation at this compaction: continue from its ## Next.\n\n=== frontier ===`)).toBe(true);
-    expect(head).toContain(`=== frontier ===\n${FRONTIER.replace('[1] The fake.', `[1] The fake.\n[2] ${longer}\n[3] ${longest}`)}\n=== end of frontier ===`);
+    expect(head.startsWith(`[handoff-compaction: frontier] Below is your frontier, brought up to date by handoff-compaction from the conversation at this compaction: continue from its ## next.\n\n=== frontier ===`)).toBe(true);
+    expect(head).toContain(`=== frontier ===\n${FRONTIER.replace('[4] The docs.', '[6] The docs.').replace('[3] The fake.', `[3] The fake.\n[4] ${longer}\n[5] ${longest}`)}\n=== end of frontier ===`);
     const all = await rows(f);
     expect(picked(all, 'stored', ['writer', 'compacts'])).toEqual([{ writer: undefined, compacts: true }, { writer: 'fork', compacts: true }]);
     expect(picked(all, 'fork', ['trigger', 'outcome', 'effort', 'usage', 'trailing'])).toEqual([{ trigger: 'manual', outcome: 'applied', effort: 'low', usage: { input: 3, cacheRead: 50_000, cacheWritten: 0, output: 400 }, trailing: 1 }]);
@@ -106,7 +106,7 @@ describe('a /compact typed in an idle main chat', () => {
     await step(f, 20_000);
     const out = await compact(f);
     expect(f.forkCalls[0]!.prompt.split('\n\n')[2]!.startsWith('Reply with one JSON object')).toBe(true);
-    expect(out.messages.at(-2).text).toContain('=== frontier ===\n## Goals\n[1] Ship U5.\n\n## Remaining\n[1] The adapter.\n\n## Done\n[1] The fake.\n\n## Next\nWire session.compact.\n=== end of frontier ===');
+    expect(out.messages.at(-2).text).toContain('=== frontier ===\n## T1 U5\ngoals:\n[1] Ship U5.\ntodo:\n[2] The adapter.\ndone:\n[3] The fake.\n\n## next\nWire session.compact.\n=== end of frontier ===');
     expect(picked(await rows(f), 'compact', ['decision', 'why'])).toEqual([{ decision: 'install', why: 'fork' }]);
   });
 
@@ -217,7 +217,7 @@ describe('a /compact whose fork Claude Code refuses', () => {
     const out = await compact(f, TOOLS);
     expect(f.completeCalls.length).toBe(1);
     const head = out.messages.at(-1).text as string;
-    expect(head).toContain('=== frontier ===\n## Goals\n[1] Ship U5.\n\n## Remaining\n[1] The adapter.\n\n## Done\n[1] The fake.\n\n## Next\nWire session.compact.\n=== end of frontier ===');
+    expect(head).toContain('=== frontier ===\n## T1 U5\ngoals:\n[1] Ship U5.\ntodo:\n[2] The adapter.\ndone:\n[3] The fake.\n\n## next\nWire session.compact.\n=== end of frontier ===');
     expect(head).toContain('The user asked for this compaction with /compact at 51k tokens, whose fork Claude Code refused and whose own frontier request failed, before a handoff_compaction call compacted it, so the plugin compacted it mechanically');
     const all = await rows(f);
     expect(picked(all, 'compact', ['decision', 'why', 'fork', 'route'])).toEqual([{ decision: 'mechanical', why: 'fork-failed', fork: outcome, route: 'complete' }]);
@@ -297,7 +297,7 @@ describe("a held main's notice ends with the user's prompts since its last front
     await f.dispatch('prompt.submit', { text, origin: { kind: 'composer' } }, async () => ({}));
     await f.dispatch('session.append', { door: 'delivery', origin: { kind: 'composer' }, uuid: `u-${text}`, message: { type: 'user', role: 'user', content: [{ type: 'text', text }] } }, async (e) => e);
   };
-  const SHOWN = 'next: Wire session.compact.\n## goals\n[1] Ship U5.\n## orders: none\n## decisions: none\n## done\n[1] The fake.\n## remaining\n[1] The adapter.\n## blocked: none\n## findings: none\n## places';
+  const SHOWN = 'next: Wire session.compact.\n## T1 U5\ngoals:\n[1] Ship U5.\ntodo:\n[2] The adapter.\ndone:\n[3] The fake.';
   const BLOCK = (...lines: string[]) => `\n\nThe user's messages since your last frontier call (${lines.length}):\n${lines.map((l) => `- "${l}"`).join('\n')}\nEach one's outcome goes in this call.`;
 
   it.each<[string, string[], string[], string[]]>([
@@ -313,7 +313,7 @@ describe("a held main's notice ends with the user's prompts since its last front
     await step(f, 51_000);
     const notice = (await read(f, 'tu-1')).at(-1);
     expect(notice!.startsWith('handoff-compaction: context 51k. A context here stays under 80k.')).toBe(true);
-    expect(notice!.endsWith(`carry on without it.${listed.length === 0 ? '' : BLOCK(...listed)}\n\n${heldBlock(SHOWN)}`)).toBe(true);
+    expect(notice!.endsWith(`carry on without it.${listed.length === 0 ? '' : BLOCK(...listed)}\n\n${heldBlock(SHOWN, false)}`)).toBe(true);
     expect(notice!.includes("The user's messages since")).toBe(listed.length > 0);
   });
 

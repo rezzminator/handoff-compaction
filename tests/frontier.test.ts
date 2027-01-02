@@ -11,110 +11,80 @@ import {
   toolInput,
   type ParsedCall,
 } from '../plugins/handoff-compaction/src/frontier.ts';
-import { LISTS } from '../plugins/handoff-compaction/core/frontier.ts';
+import { held as heldBy } from './fakes/held.ts';
 import { emptyHeld } from '../plugins/handoff-compaction/src/lists.ts';
 
 // The call contract: the model sends changes, never a whole frontier; nothing is refused, whatever cannot be read is one note.
 
 const notes = (input: unknown, cwd?: string): string[] => parseCall(input, cwd).notes;
-const FIELDS_NOTE = 'The fields are changes, storage and load_files.';
 /** A call's input as Claude Code hands it over when the JSON the model wrote for the whole call did not parse. */
 const unparsed = (raw: string): unknown => ({ __unparsedToolInput: { raw, len: raw.length } });
 const UNPARSED_NOTE = "This call's arguments arrived as JSON that did not parse: repaired and read, this result's lines show what they changed.";
 
 describe('parseCall passes each change on as sent and names every argument it reads another way', () => {
-  it('passes texts, lists, storage and model on untouched, and has no load files when the call sends none', () => {
-    const input = { goals: { add: ['ship it'] }, next: 'wire the hook', done: { add: ['parser'] }, remaining: 'not an object', storage: { add: [{ name: 'a.md' }] } };
-    expect(parseCall(input)).toEqual({ texts: { next: 'wire the hook' }, lists: { goals: { add: ['ship it'] }, done: { add: ['parser'] }, remaining: 'not an object' }, extra: {}, storage: { add: [{ name: 'a.md' }] }, loadAt: [], notes: [] });
-    expect(parseCall({ objective: 'ship it' })).toEqual({ texts: {}, lists: {}, extra: {}, loadAt: [], notes: [], objective: 'ship it' });
+  it('passes changes, storage, model and rewrite on untouched, and has no load files when the call sends none', () => {
+    const changes = 'next: wire the hook\n## T1\n+ done Parser: built';
+    expect(parseCall({ changes, storage: { add: [{ name: 'a.md' }] }, model: 'opus', rewrite: true })).toEqual({ changes, storage: { add: [{ name: 'a.md' }] }, model: 'opus', rewrite: true, loadAt: [], notes: [] });
     expect(parseCall({ load_files: [] })).toMatchObject({ loadFiles: [], notes: [] });
-    expect(parseCall({ places: { gate: 'b.ts:2' }, rewrite: true })).toEqual({ texts: {}, lists: {}, extra: {}, loadAt: [], notes: [], places: { gate: 'b.ts:2' }, rewrite: true });
-    expect(parseCall({ next: 'go', model: 'opus' })).toEqual({ texts: { next: 'go' }, lists: {}, extra: {}, loadAt: [], notes: [], model: 'opus' });
-    for (const input of ['## Objective', undefined, null]) expect(parseCall(input)).toEqual({ texts: {}, lists: {}, extra: {}, loadAt: [], notes: [] });
+    for (const input of ['## Objective', undefined, null]) expect(parseCall(input)).toEqual({ loadAt: [], notes: [] });
   });
 
-  it.each([
-    [{ notes: 'keep the cache warm' }, { findings: ['[notes, an argument handoff_compaction does not take]\nkeep the cache warm'] }, [`unknown field "notes" added to findings. ${FIELDS_NOTE}`]],
-    [{ extra: { a: 1 } }, { findings: ['[extra, an argument handoff_compaction does not take]\n{"a":1}'] }, [`unknown field "extra" added to findings. ${FIELDS_NOTE}`]],
-    [{ standing_orders: [{ order: 'never push' }, 'Write no files.', { order: ' ' }] }, { orders: ['never push', 'Write no files.'] }, ['standing_orders is now orders: its 2 entries are taken as orders.add.']],
-    [{ standing_orders: { order: 'never push' } }, { orders: ['never push'] }, ['standing_orders is now orders: its 1 entry is taken as orders.add.']],
-    [{ lifted: [{ order: 'never push', by: 'push it' }] }, {}, ['lifted is no field: to lift an order, send `- ` and its number under orders in changes. Nothing lifted.']],
-    [{ drop_skills: ['notes'] }, {}, ['drop_skills is no field: ignored.']],
-    [{ drop_files: ['/a'] }, {}, ['drop_files is no field: ignored.']],
-    [{ reply_next: true }, {}, ['reply_next is no field: pass your final message as reply, and the call delivers it and ends your turn. Ignored.']],
-    [{ done_remove_placeholder: [] }, {}, [`unknown field "done_remove_placeholder" held nothing: ignored. ${FIELDS_NOTE}`]],
-    [{ note: ' ' }, {}, [`unknown field "note" held nothing: ignored. ${FIELDS_NOTE}`]],
-    [unparsed('{"done": {"add": ["parser", oops'), { findings: ['[this call\'s arguments, as they arrived]\n{"done": {"add": ["parser", oops'] }, ["This call's arguments arrived as JSON no repair could read: kept whole as one finding. Send them again."]],
-    [{ __unparsedToolInput: { len: 3 } }, { findings: ['[__unparsedToolInput, an argument handoff_compaction does not take]\n{"len":3}'] }, [`unknown field "__unparsedToolInput" added to findings. ${FIELDS_NOTE}`]],
-  ])('%j joins %j', (input, extra, want) => {
+  // A field of an older call, or one never there: what it held can still be sent, so the call waits one request.
+  it.each<[unknown, string[], boolean]>([
+    [{ notes: 'keep the cache warm' }, ['notes is no field: ignored. Send what it holds as lines of changes.'], true],
+    [{ goals: { add: ['ship it'] }, next: 'wire the hook' }, ['goals and next are no fields: ignored. Send what they hold as lines of changes.'], true],
+    [{ standing_orders: [{ order: 'never push' }], done: [] }, ['standing_orders and done are no fields: ignored. Send what it holds as lines of changes.'], true],
+    [{ drop_skills: [] }, ['drop_skills is no field: ignored.'], false],
+    [{ note: ' ' }, ['note is no field: ignored.'], false],
+    [unparsed('{"done": {"add": ["parser", oops'), ["This call's arguments arrived as JSON no repair could read: nothing changed. Send them again."], true],
+    [{ __unparsedToolInput: { len: 3 } }, ['__unparsedToolInput is no field: ignored. Send what it holds as lines of changes.'], true],
+  ])('ignores %j with one note, and waits when it held something', (input, want, waits) => {
     const call = parseCall(input);
-    expect([call.extra, call.notes]).toEqual([extra, want]);
+    expect([call.changes, call.notes, call.endedBroken === true]).toEqual([undefined, want, waits]);
   });
 
   it.each<[string, unknown, ParsedCall['keepSkills'], string[], Partial<ParsedCall>]>([
     ['an array of names, an entry that is no name skipped by its place', ['notes', 3, ' '], [{ name: 'notes', at: 0 }], ['keep_skills[1] must be a non-blank string; got number: skipped.', 'keep_skills[2] must be a non-blank string; got string: skipped.'], {}],
     ['one name sent as a string', ' notes ', [{ name: 'notes' }], [], {}],
     ['the text of its JSON', '["notes"]', [{ name: 'notes', at: 0 }], ['keep_skills arrived as the text of its JSON: read as JSON.'], {}],
-    ['the text of its broken JSON, repaired as a list is', '["notes"', [{ name: 'notes', at: 0 }], ["keep_skills arrived as text whose JSON was broken: repaired and read, this result's lines show what it changed."], { broken: ['keep_skills'], endedBroken: true }],
+    ['the text of its broken JSON, repaired as a list is', '["notes"', [{ name: 'notes', at: 0 }], ["keep_skills arrived as text whose JSON was broken: repaired and read, this result's lines show what it changed."], { endedBroken: true }],
     ['null', null, [], ['keep_skills must be an array of skill or command names; got null: none kept.'], {}],
     ['an empty array', [], [], [], {}],
   ])('reads keep_skills sent as %s', (_name, value, keepSkills, notes, more) => {
-    const call = parseCall({ next: 'go', keep_skills: value });
-    expect([call.keepSkills, call.notes, call.broken, call.endedBroken]).toEqual([keepSkills, notes, more.broken, more.endedBroken]);
+    const call = parseCall({ changes: 'next: go', keep_skills: value });
+    expect([call.keepSkills, call.notes, call.endedBroken]).toEqual([keepSkills, notes, more.endedBroken]);
   });
 
   it('reads keep_skills from a whole input that arrived unparsed, cut inside its array', () => {
-    const call = parseCall(unparsed('{"next": "go", "keep_skills": ["notes", "plans"'));
+    const call = parseCall(unparsed('{"changes": "next: go", "keep_skills": ["notes", "plans"'));
     expect([call.keepSkills, call.notes, call.endedBroken]).toEqual([[{ name: 'notes', at: 0 }, { name: 'plans', at: 1 }], ["This call's arguments arrived as JSON that did not parse: repaired and read, this result's lines show what they changed."], true]);
   });
 
-  it.each([
-    ['a list sent as the text of its change', { done: '{"add": ["parser"], "remove": [2]}' }, { done: { add: ['parser'], remove: [2] } }, ['done arrived as the text of its JSON: read as JSON.']],
-    ['the fields written after it inside the same text', { next: 'go', done: '{"add":["parser"],"remaining":{"edit":[{"id":1,"text":"docs"}]},"findings":{"add":["plan"]}}' }, { done: { add: ['parser'] }, remaining: { edit: [{ id: 1, text: 'docs' }] }, findings: { add: ['plan'] } }, ['done arrived as the text of its JSON: read as JSON, and remaining and findings inside it taken out as their own fields.']],
-    ['a text holding only another field', { done: '{"remaining":{"remove":[2]}}' }, { remaining: { remove: [2] } }, ['done arrived as the text of its JSON: read as JSON, and remaining inside it taken out as its own field.']],
-    ['a list sent as the text of an array', { done: '["a", "b"]' }, { done: ['a', 'b'] }, ['done arrived as the text of its JSON: read as JSON.']],
-    ['a text holding a field the call also sent stays one text', { remaining: { remove: [1] }, done: '{"add":["parser"],"remaining":{"remove":[2]}}' }, { remaining: { remove: [1] }, done: '{"add":["parser"],"remaining":{"remove":[2]}}' }, []],
-    ['a text holding a key that is no field stays one text', { done: '{"add":["parser"],"status":"ok"}' }, { done: '{"add":["parser"],"status":"ok"}' }, []],
-    ['a text that only starts like JSON as one text, and the JSON text after it', { done: '[4] tokens fixed, tests pass', remaining: '{"remove": [2]}' }, { done: '[4] tokens fixed, tests pass', remaining: { remove: [2] } }, ['remaining arrived as the text of its JSON: read as JSON.']],
-    ['an array of numbers stays one text', { done: '[1, 2]' }, { done: '[1, 2]' }, []],
-    ['an empty object or array sent as text as nothing sent', { done: '{}', remaining: '[]', findings: '{"add": ["plan"]}' }, { findings: { add: ['plan'] } }, ['done arrived as the text of its JSON: read as JSON.', 'remaining arrived as the text of its JSON: read as JSON.', 'findings arrived as the text of its JSON: read as JSON.']],
-    ['the fields written inside a list\'s object, beside its operations', { next: 'go', done: { add: ['parser'], remaining: { remove: [2] }, findings: { add: ['plan'] } } }, { done: { add: ['parser'] }, remaining: { remove: [2] }, findings: { add: ['plan'] } }, ['remaining and findings arrived inside done, beside its operations: taken out as their own fields.']],
-    ['a field written two lists deep', { done: { add: ['parser'], remaining: { remove: [2], findings: { add: ['plan'] } } } }, { done: { add: ['parser'] }, remaining: { remove: [2] }, findings: { add: ['plan'] } }, ['remaining arrived inside done, beside its operations: taken out as its own field.', 'findings arrived inside remaining, beside its operations: taken out as its own field.']],
-    ['a list\'s object holding only another field', { done: { remaining: { remove: [2] } } }, { remaining: { remove: [2] } }, ['remaining arrived inside done, beside its operations: taken out as its own field.']],
-    ['a list\'s object holding a key that is no field as sent', { done: { add: ['parser'], status: 'ok' } }, { done: { add: ['parser'], status: 'ok' } }, []],
-    ['a list\'s object holding a field the call also sent as sent', { remaining: { remove: [1] }, done: { add: ['parser'], remaining: { remove: [2] } } }, { remaining: { remove: [1] }, done: { add: ['parser'], remaining: { remove: [2] } } }, []],
-    ['a whole call whose JSON did not parse, one closer short before its last argument, as a live call sent it', unparsed('{"next": "go", "done": {"add": ["parser"], "findings": {"add": ["plan"]}}'), { done: { add: ['parser'] }, findings: { add: ['plan'] } }, [UNPARSED_NOTE, 'findings arrived inside done, beside its operations: taken out as its own field.']],
-    // The four shapes real calls sent when the JSON the model wrote for an argument did not parse.
-    ['a text one closer short, with the fields written after its operations', { next: 'go', done: '{"add":["sink fixed"],"remaining":{"edit":[{"id":1,"text":"ledger"}]},"findings":{"add":["plan"]}' }, { done: { add: ['sink fixed'] }, remaining: { edit: [{ id: 1, text: 'ledger' }] }, findings: { add: ['plan'] } }, [`done arrived as text whose JSON was broken: repaired and read, this result's lines show what it changed, and remaining and findings inside it taken out as their own fields.`]],
-    ['a text whose array closes before its last object', { remaining: '{"edit": [{"id": 2, "text": "verify"}, {"id": 3, "text": "report [done]"]}' }, { remaining: { edit: [{ id: 2, text: 'verify' }, { id: 3, text: 'report [done]' }] } }, [`remaining arrived as text whose JSON was broken: repaired and read, this result's lines show what it changed.`]],
-    ['operations written bare', { orders: 'add: ["No git writes.", "Scratch under /tmp/x, never \\"/tmp\\"."]' }, { orders: { add: ['No git writes.', 'Scratch under /tmp/x, never "/tmp".'] } }, [`orders arrived as text whose JSON was broken: repaired and read, this result's lines show what it changed.`]],
-    ['two bare operations, one named inside an item', { done: 'add: ["a, remove: b"], remove: [2]' }, { done: { add: ['a, remove: b'], remove: [2] } }, [`done arrived as text whose JSON was broken: repaired and read, this result's lines show what it changed.`]],
-    ['operations named by a leaked tool-call tag, the form that ended a real call early', { objective: 'ship it', orders: '\n<parameter name="add">["No git writes.", "Worktree only."]' }, { orders: { add: ['No git writes.', 'Worktree only.'] } }, [`orders arrived as text whose JSON was broken: repaired and read, this result's lines show what it changed.`]],
-    ['a broken text no repair reads as one text', { done: '{"add": ["parser", oops' }, { done: '{"add": ["parser", oops' }, []],
-    ['a plain text that starts like an operation as one text', { remaining: 'add: retry logic to the parser' }, { remaining: 'add: retry logic to the parser' }, []],
-  ])('reads %s', (_name, input, lists, notes) => {
-    const call = parseCall(input);
-    expect([call.lists, call.notes]).toEqual([lists, notes]);
-    expect(call.broken ?? []).toEqual(notes.filter((note) => note.includes('JSON was broken')).map((note) => note.split(' ')[0]));
+  it.each<[string, unknown, Partial<ParsedCall>, string[]]>([
+    ['storage and load_files sent as the text of their JSON', { storage: '{"add": [{"name": "a.md"}]}', load_files: '[{"path": "/a"}]' }, { storage: { add: [{ name: 'a.md' }] }, loadFiles: [{ path: '/a' }] }, ['storage arrived as the text of its JSON: read as JSON.', 'load_files arrived as the text of its JSON: read as JSON.']],
+    ['a load_files text that holds no array, left to its own note', { load_files: '{"path": "/a"}' }, {}, ['load_files must be an array of {path, lines?, why}: none carried.']],
+    ['the changes written after a storage value closed early, as a real call sent it', { storage: '{"add":[{"name":"ledger.md","value":"P216 · FIXED\\n"}]},"changes":"## T1\\n- 3"}' }, { storage: { add: [{ name: 'ledger.md', value: 'P216 · FIXED\n' }] }, changes: '## T1\n- 3', endedBroken: true }, [`storage arrived as text whose JSON was broken: repaired and read, this result's lines show what it changed, and changes inside it taken out as its own field.`]],
+    ['a storage text holding a field the call also sent, which stays one text', { changes: 'next: go', storage: '{"add":[]},"changes":"- 1"}' }, { changes: 'next: go', storage: '{"add":[]},"changes":"- 1"}' }, []],
+    ['a storage text holding a name that is no field, which stays one text', { storage: '{"add":[]},"status":"ok"}' }, { storage: '{"add":[]},"status":"ok"}' }, []],
+    ['storage operations written bare', { storage: 'add: [{"name": "a, remove: b"}], remove: ["c"]' }, { storage: { add: [{ name: 'a, remove: b' }], remove: ['c'] }, endedBroken: true }, [`storage arrived as text whose JSON was broken: repaired and read, this result's lines show what it changed.`]],
+    ['storage operations named by a leaked tool-call tag, the form that ended a real call early', { changes: 'next: go', storage: '\n<parameter name="remove">["a.md"]' }, { changes: 'next: go', storage: { remove: ['a.md'] }, endedBroken: true }, [`storage arrived as text whose JSON was broken: repaired and read, this result's lines show what it changed.`]],
+    ['a load_files text whose array closes before its last object', { load_files: '[{"path": "/a"}, {"path": "/b [c]"]' }, { loadFiles: [{ path: '/a' }, { path: '/b [c]' }], endedBroken: true }, [`load_files arrived as text whose JSON was broken: repaired and read, this result's lines show what it changed.`]],
+    ['a broken storage text no repair reads as one text', { storage: '{"add": [{"name", oops' }, { storage: '{"add": [{"name", oops' }, []],
+    ['a whole call whose JSON did not parse', unparsed('{"changes": "next: go", "storage": {"remove": ["a.md"}'), { changes: 'next: go', storage: { remove: ['a.md'] }, endedBroken: true }, [UNPARSED_NOTE]],
+  ])('reads %s', (_name, input, want, notes) => {
+    const { notes: got, loadAt: _at, ...call } = parseCall(input);
+    expect([call, got]).toEqual([want, notes]);
   });
 
   it.each([
-    ['the last argument, the form that ended a real call early', { objective: 'ship it', orders: '\n<parameter name="add">["No git writes."]' }, ['orders'], true],
-    ['followed by a whole list, as in a real call whose reply then showed twice', { remaining: { remove: [1] }, done: '{"add":["pilot found"]', findings: { add: ['plan'] } }, ['done'], false],
-    ['followed by a plain text', { done: '{"add":["a"]', next: 'go' }, ['done'], false],
-    ['followed by another broken field, the last argument', { done: 'add: ["a"]', findings: 'add: ["b"]' }, ['done', 'findings'], true],
-    ['the last argument, written inside the text before it after its markup closed that text early', { objective: 'ship it', next: 'go</next>\n<parameter name="done">{"add":["a"]' }, ['done'], true],
-    ['written inside the text before it after its markup closed that text early, a later argument written after it', { objective: 'ship it', next: 'go</next>\n<parameter name="done">{"add":["a"]</done>\n<parameter name="remaining">{"remove":[1]}' }, ['done'], false],
-    ['the last argument, the fields written after it inside its own text', { next: 'go', storage: '{"add":[{"name":"l.md","value":"x"}]},"done":{"add":["d"]}}' }, ['storage'], true],
-    ['a whole unparsed call one closer short, a later argument written inside the list left open', unparsed('{"objective": "ship it", "next": "go", "done": {"add": ["a"], "findings": {"add": ["b"]}}'), [], false],
-    ['a whole unparsed call whose text closes its own object', unparsed('{"objective": "ship it", "done": {"add": ["a"}, "next": "go"}'), [], false],
-    ['a whole unparsed call one closer short, no argument after the last list', unparsed('{"objective": "ship it", "next": "go", "done": {"add": ["a"]}'), [], true],
-    ['a whole unparsed call two closers short, a later argument written inside the list left open', unparsed('{"objective": "ship it", "done": {"add": ["a"], "findings": {"add": ["b"]}'), [], true],
-    ['a whole unparsed call cut inside a string', unparsed('{"objective": "ship it", "next": "go", "done": {"add": ["a'), [], true],
-    ['a whole unparsed call no repair reads', unparsed('{"done": {"add": ["parser", oops'), [], true],
-  ])('tells whether a broken field ended its call: %s', (_name, input, broken, ended) => {
-    const call = parseCall(input);
-    expect([call.broken ?? [], call.endedBroken ?? false]).toEqual([broken, ended]);
+    ['the last argument', { changes: 'next: go', storage: 'remove: ["a"]' }, true],
+    ['followed by another argument', { storage: 'remove: ["a"]', changes: 'next: go' }, false],
+    ['the last argument, written inside the text before it after its markup closed that text early', { changes: 'next: go</changes>\n<parameter name="reply">Done.</reply>\n<parameter name="storage">{"remove":["a"]}' }, false],
+    ['a whole unparsed call whose text closes its own object', unparsed('{"storage": {"remove": ["a"}, "changes": "next: go"}'), false],
+    ['a whole unparsed call one closer short', unparsed('{"changes": "next: go", "storage": {"remove": ["a"]}'), true],
+    ['a whole unparsed call cut inside a string', unparsed('{"storage": {}, "changes": "next: g'), true],
+  ])('tells whether a broken field ended its call: %s', (_name, input, ended) => {
+    expect(parseCall(input).endedBroken ?? false).toBe(ended);
   });
 
   it.each([
@@ -123,17 +93,12 @@ describe('parseCall passes each change on as sent and names every argument it re
     ['a blank text', { reply: ' \n ' }, undefined, ['reply held no text: ignored, so nothing is delivered and your turn goes on.']],
     ['a number', { reply: 1 }, undefined, ['reply must be text; got number: ignored, so nothing is delivered and your turn goes on.']],
     ['null', { reply: null }, undefined, ['reply must be text; got null: ignored, so nothing is delivered and your turn goes on.']],
-    ['the text a whole unparsed call was cut inside, its end perhaps missing', unparsed('{"next": "go", "reply": "All three parsers sh'), undefined, [UNPARSED_NOTE, 'reply arrived cut off where the call ended: ignored, so nothing is delivered and your turn goes on.']],
-    ['a text closed before a later argument the call was cut inside', unparsed('{"reply": "Done.", "next": "go", "done": {"add": ["a'), 'Done.', [UNPARSED_NOTE]],
-    ['written inside the text before it after its markup closed that text early', { next: 'go</next>\n<parameter name="reply">Done.' }, 'Done.', ['reply arrived inside next, after "</next>": your call\'s markup closed next early; taken back out as its own field.']],
-  ])('reads reply sent as %s, never as a finding', (_name, input, reply, notes) => {
+    ['the text a whole unparsed call was cut inside, its end perhaps missing', unparsed('{"changes": "next: go", "reply": "All three parsers sh'), undefined, [UNPARSED_NOTE, 'reply arrived cut off where the call ended: ignored, so nothing is delivered and your turn goes on.']],
+    ['a text closed before a later argument the call was cut inside', unparsed('{"reply": "Done.", "changes": "next: go'), 'Done.', [UNPARSED_NOTE]],
+    ['written inside the text before it after its markup closed that text early', { changes: 'next: go</changes>\n<parameter name="reply">Done.' }, 'Done.', ['reply arrived inside changes, after "</changes>": your call\'s markup closed changes early; taken back out as its own field.']],
+  ])('reads reply sent as %s', (_name, input, reply, notes) => {
     const call = parseCall(input);
-    expect([call.reply, call.notes, call.extra]).toEqual([reply, notes, {}]);
-  });
-
-  it('takes an older objective whole, and never one the call ended inside', () => {
-    expect([parseCall(unparsed('{"next": "go", "objective": "Ship the par')).objective, parseCall(unparsed('{"next": "go", "objective": "Ship the par')).notes]).toEqual([undefined, [UNPARSED_NOTE, 'objective is no field now: it arrived cut off where the call ended, ignored. Send goals.']]);
-    expect(parseCall(unparsed('{"objective": "Ship it.", "next": "go", "done": {"add": ["a')).objective).toBe('Ship it.');
+    expect([call.reply, call.notes]).toEqual([reply, notes]);
   });
 
   it.each([
@@ -142,38 +107,28 @@ describe('parseCall passes each change on as sent and names every argument it re
     ['the text of true', { cache_1h: 'true' }, true, ['cache_1h arrived as the text "true": read as true.']],
     ['a number', { cache_1h: 1 }, undefined, ['cache_1h must be true or false; got number: ignored.']],
     ['null', { cache_1h: null }, undefined, ['cache_1h must be true or false; got null: ignored.']],
-  ])('reads cache_1h sent as %s, never as a finding', (_name, input, on, notes) => {
+  ])('reads cache_1h sent as %s', (_name, input, on, notes) => {
     const call = parseCall(input);
-    expect([call.cache1h, call.notes, call.extra]).toEqual([on, notes, {}]);
-  });
-
-  it('reads storage and load_files sent as the text of their JSON, and leaves one of the wrong shape to its own note', () => {
-    const call = parseCall({ storage: '{"add": [{"name": "a.md"}]}', load_files: '[{"path": "/a"}]' });
-    expect([call.storage, call.loadFiles, call.notes]).toEqual([{ add: [{ name: 'a.md' }] }, [{ path: '/a' }], ['storage arrived as the text of its JSON: read as JSON.', 'load_files arrived as the text of its JSON: read as JSON.']]);
-    expect(parseCall({ load_files: '{"path": "/a"}' }).notes).toEqual(['load_files must be an array of {path, lines?, why}: none carried.']);
-    // A storage value closed early, the call's other arguments written after it in the same text, as a real call sent it.
-    const early = parseCall({ next: 'go', storage: '{"add":[{"name":"ledger.md","value":"P216 · FIXED\\n"}]},"done":{"add":["costsink done"]},"remaining":{"remove":[3,4]}}' });
-    expect([early.storage, early.lists, early.notes]).toEqual([{ add: [{ name: 'ledger.md', value: 'P216 · FIXED\n' }] }, { done: { add: ['costsink done'] }, remaining: { remove: [3, 4] } }, [`storage arrived as text whose JSON was broken: repaired and read, this result's lines show what it changed, and done and remaining inside it taken out as their own fields.`]]);
+    expect([call.cache1h, call.notes]).toEqual([on, notes]);
   });
 
   it('takes back out the parameters a broken call folded into a text after its closing tag, naming each', () => {
-    const out = parseCall({ next: 'wire the hook</next>\n<parameter name="done">{"add": ["parser"]}</done>\n<parameter name="goals">{"add": ["ship it"]}' });
-    expect([out.texts, out.lists, out.notes]).toEqual([{ next: 'wire the hook' }, { done: { add: ['parser'] }, goals: { add: ['ship it'] } }, [
-      'done arrived inside next, after "</next>": your call\'s markup closed next early; taken back out as its own field.',
-      'goals arrived inside next, after "</next>": your call\'s markup closed next early; taken back out as its own field.',
+    const out = parseCall({ changes: 'next: go</changes>\n<parameter name="storage">{"remove": ["a.md"]}</storage>\n<parameter name="reply">Done.' });
+    expect([out.changes, out.storage, out.reply, out.notes]).toEqual(['next: go', { remove: ['a.md'] }, 'Done.', [
+      'storage arrived inside changes, after "</changes>": your call\'s markup closed changes early; taken back out as its own field.',
+      'reply arrived inside changes, after "</changes>": your call\'s markup closed changes early; taken back out as its own field.',
     ]]);
-    expect(parseCall({ next: 'a</next>\n<parameter name="done">parser, tested' }).lists).toEqual({ done: 'parser, tested' });
-    const sent = parseCall({ next: 'a</next>\n<parameter name="done">other', done: 'mine' });
-    expect([sent.texts, sent.lists, sent.notes]).toEqual([{ next: 'a\n\n[done, as it arrived inside next]\nother' }, { done: 'mine' }, ['done arrived inside next, after "</next>", but the call also sent done: kept in next as it arrived.']]);
-    const unknown = parseCall({ next: 'a</next>\n<parameter name="notes">keep this' });
-    expect([unknown.texts, unknown.notes]).toEqual([{ next: 'a\n\n[notes, as it arrived inside next]\nkeep this' }, ['notes arrived inside next, after "</next>", but notes is no field: kept in next as it arrived.']]);
-    const broken = parseCall({ next: 'a</next>\n<parameter name="storage">[{"name": "x"</storage>' });
-    expect(broken.notes).toEqual([`storage arrived inside next, after "</next>", but it is not JSON (${(() => { try { JSON.parse('[{"name": "x"'); } catch (e) { return (e as Error).message; } })()}): kept in next as it arrived.`]);
-    expect(parseCall({ next: 'a </b> <parameter name="done">x' }).texts).toEqual({ next: 'a </b> <parameter name="done">x' });
+    const sent = parseCall({ changes: 'next: a</changes>\n<parameter name="reply">other', reply: 'mine' });
+    expect([sent.changes, sent.reply, sent.notes]).toEqual(['next: a\n\n[reply, as it arrived inside changes]\nother', 'mine', ['reply arrived inside changes, after "</changes>", but the call also sent reply: kept in changes as it arrived.']]);
+    const unknown = parseCall({ changes: 'next: a</changes>\n<parameter name="notes">keep this' });
+    expect([unknown.changes, unknown.notes]).toEqual(['next: a\n\n[notes, as it arrived inside changes]\nkeep this', ['notes arrived inside changes, after "</changes>", but notes is no field: kept in changes as it arrived.']]);
+    const broken = parseCall({ changes: 'next: a</changes>\n<parameter name="storage">[{"name": "x"</storage>' });
+    expect(broken.notes).toEqual([`storage arrived inside changes, after "</changes>", but it is not JSON (${(() => { try { JSON.parse('[{"name": "x"'); } catch (e) { return (e as Error).message; } })()}): kept in changes as it arrived.`]);
+    expect(parseCall({ changes: 'next: a </b> <parameter name="reply">x' }).changes).toBe('next: a </b> <parameter name="reply">x');
   });
 
   it('V7 load_files that is not an array carries no file, and the earlier call\'s stay', () => {
-    for (const bad of ['a', {}, null, 3]) expect(parseCall({ load_files: bad })).toEqual({ texts: {}, lists: {}, extra: {}, loadAt: [], notes: ['load_files must be an array of {path, lines?, why}: none carried.'] });
+    for (const bad of ['a', {}, null, 3]) expect(parseCall({ load_files: bad })).toEqual({ loadAt: [], notes: ['load_files must be an array of {path, lines?, why}: none carried.'] });
   });
 
   it('V8 has no count cap: every well-formed entry is carried, none named', () => {
@@ -208,34 +163,30 @@ describe('parseCall passes each change on as sent and names every argument it re
   });
 });
 
-describe('applyCall changes the held frontier by item number', () => {
-  const first = applyCall(emptyHeld(), parseCall({ goals: { add: ['ship it'] }, next: 'wire the hook', done: { add: ['parser'] }, remaining: { add: ['adapter', 'docs'] }, extra: 'a note' }));
+describe('applyCall answers a call with what it changed', () => {
+  const first = applyCall(emptyHeld(), parseCall({ changes: '## T1 Hook\ngoals:\n+ ship it\ntodo:\n+ adapter\n+ docs\ndone:\n+ parser\nnext: wire the hook', storage: { remove: ['a'] } }));
 
-  it('a first call of adds numbers each item from 1, next last, an outside item after its list\'s own', () => {
-    expect(first.lines).toEqual(['Added to goals: [1]', 'Added to done: [1]', 'Added to remaining: [1], [2]', 'Added to findings: [1]', 'next set']);
-    expect(first.notes).toEqual([`unknown field "extra" added to findings. ${FIELDS_NOTE}`]);
-    expect([first.held.lists.goals, first.held.next, first.held.lists.remaining, first.held.lists.findings]).toEqual([{ next_id: 2, items: [{ id: 1, text: 'ship it' }] }, 'wire the hook', { next_id: 3, items: [{ id: 1, text: 'adapter' }, { id: 2, text: 'docs' }] }, { next_id: 2, items: [{ id: 1, text: '[extra, an argument handoff_compaction does not take]\na note' }] }]);
-    expect(first.changed.map((c) => c.key)).toEqual(['goals', 'done', 'remaining', 'findings', 'next']);
-    expect([first.missing, first.counts.remaining]).toEqual([[], { added: 2, removed: 0, edited: 0, skipped: 0 }]);
+  it('a first call: the thread opened, each item numbered, next last', () => {
+    expect([first.lines, first.notes, first.left, first.missing]).toEqual([['Opened T1 Hook', 'Added to T1 goals: [1]', 'Added to T1 todo: [2], [3]', 'Added to T1 done: [4]', 'next set'], [], [], []]);
+    expect([first.counts, first.storage, first.rewrote]).toEqual([{ open: 1, add: 4, next: 1 }, { remove: ['a'] }, false]);
   });
 
-  it('a second call removes and edits by number and adds, never reusing a number, and leaves every list it does not name', () => {
-    const second = applyCall(first.held, parseCall({ remaining: { remove: [1], edit: [{ id: 2, text: 'docs and README' }], add: ['gate'] } }));
-    expect(second.lines).toEqual(['Added to remaining: [3]', 'Removed from remaining: [1] adapter', 'Edited in remaining: [2], was: docs', 'next kept: wire the hook']);
-    expect(second.held.lists.remaining).toEqual({ next_id: 4, items: [{ id: 2, text: 'docs and README' }, { id: 3, text: 'gate' }] });
-    expect(second.held.lists.done).toBe(first.held.lists.done);
-    expect(second.changed).toEqual([{ key: 'remaining', left: [{ id: 2, text: 'docs', left: 'edited' }, { id: 1, text: 'adapter', left: 'removed' }] }]);
+  it('a second call: each change, what left for the history, the next that stays, and the frontier before it untouched', () => {
+    const before = structuredClone(first.held), second = applyCall(first.held, parseCall({ changes: '## T1\n- 2\n[3] docs and README\ntodo:\n+ gate' }));
+    expect(second.lines).toEqual(['Removed from T1 todo: [2] adapter', 'Edited in T1 todo: [3], was: docs', 'Added to T1 todo: [5]', 'next kept: wire the hook']);
+    expect(second.left.map(({ id, text, left }) => [id, text, left])).toEqual([[2, 'adapter', 'removed'], [3, 'docs', 'edited']]);
+    expect([second.counts, first.held]).toEqual([{ add: 1, edit: 1, remove: 1 }, before]);
   });
 
-  it('gives every item a call adds, in every list and joined from outside its list, the call\'s time in ISO 8601 UTC, and an edit keeps it', () => {
-    const at = Date.UTC(2026, 9, 27, 14, 53), stamped = applyCall(emptyHeld(), parseCall({ orders: { add: ['never push'] }, done: { add: ['parser'] }, extra: 'a note' }), at);
-    expect([stamped.held.lists.orders.items, stamped.held.lists.done.items, stamped.held.lists.findings.items.map((item) => item.added)]).toEqual([[{ id: 1, text: 'never push', added: '2026-10-27T14:53:00.000Z' }], [{ id: 1, text: 'parser', added: '2026-10-27T14:53:00.000Z' }], ['2026-10-27T14:53:00.000Z']]);
-    expect(applyCall(stamped.held, parseCall({ done: { edit: [{ id: 1, text: 'parser merged' }] } }), at + 60_000).held.lists.done.items).toEqual([{ id: 1, text: 'parser merged', added: '2026-10-27T14:53:00.000Z' }]);
+  it("gives every item a call adds the call's time in ISO 8601 UTC, and an edit keeps it", () => {
+    const at = Date.UTC(2026, 9, 27, 14, 53), stamped = applyCall(emptyHeld(), parseCall({ changes: '## orders\n+ never push\n## T1 Work\ndone:\n+ parser' }), at);
+    const edited = applyCall(stamped.held, parseCall({ changes: '## T1\n[2] parser merged' }), at + 60_000);
+    expect([stamped.held.orders[0]!.added, edited.held.threads[0]!.items[0]]).toMatchObject(['2026-10-27T14:53:00.000Z', { text: 'parser merged', added: '2026-10-27T14:53:00.000Z' }]);
   });
 
   it('names an open goal and next as missing while the frontier lacks them, and a replaced next leaves its old value', () => {
-    expect(applyCall(emptyHeld(), parseCall({ done: { add: ['x'] } })).missing).toEqual(['goals', 'next']);
-    expect(applyCall(first.held, parseCall({ next: 'run the gate' })).changed).toEqual([{ key: 'next', left: ['wire the hook'] }]);
+    expect(applyCall(emptyHeld(), parseCall({ changes: '## T1 Work\ndone:\n+ x' })).missing).toEqual(['goals', 'next']);
+    expect(applyCall(first.held, parseCall({ changes: 'next: run the gate' })).left).toEqual([{ at: 'next', text: 'wire the hook', left: 'edited' }]);
   });
 });
 
@@ -408,51 +359,39 @@ describe('toolInput keeps the event envelope out of the arguments', () => {
   });
 });
 
-describe('changes: the lines a call sends for its lists, places and next', () => {
-  const held = () => applyCall(emptyHeld(), parseCall({ changes: 'next: old\n## goals\n+ ship it\n## decisions\n+ The first sentence stays. The second one changes. The third one stays.\n+ Batch stays.\n## places\ngate: a.ts:1' })).held;
-  const texts = (h: ReturnType<typeof held>, list: (typeof LISTS)[number]): string[] => h.lists[list].items.map((item) => `[${item.id}] ${item.text}`);
-  const after = (input: unknown) => applyCall(held(), parseCall(input));
-
-  it('adds, edits one sentence by its letter, removes, closes, and sets places and next', () => {
-    const { held: now, notes } = after({ changes: 'next: new\n## goals\n[1] closed: merged\n## decisions\n[1b] The second one changed.\n- 2\n+ Third.\n## places\n- gate\ndoor: b.ts:2' });
-    expect([texts(now, 'goals'), texts(now, 'decisions'), now.places, now.next, notes]).toEqual([[], ['[1] The first sentence stays. The second one changed. The third one stays.', '[3] Third.'], { door: 'b.ts:2' }, 'new', []]);
-    expect(texts(now, 'done').join()).toContain('merged');
-  });
-
-  it("takes an older call's fields beside it: its next and places stand, a list both change takes the field after it", () => {
-    const { held: now } = after({ changes: 'next: new\n## decisions\n+ from changes\n## places\ndoor: b.ts:2', next: 'field', places: { door: 'field' }, decisions: { add: ['from field'] }, findings: { add: ['a finding'] } });
-    expect([texts(now, 'decisions').slice(2), texts(now, 'findings'), now.next, now.places]).toEqual([['[3] from changes', '[4] from field'], ['[1] a finding'], 'new', { gate: 'a.ts:1', door: 'b.ts:2' }]);
-  });
-
+describe('changes: the one text a call sends', () => {
   it('reads changes sent as the text of its JSON, and names one that is no text', () => {
-    expect(texts(after({ changes: '"## done\\n+ x"' }).held, 'done')).toEqual(['[1] x']);
-    expect(texts(after({ changes: '"## done"\n+ "x"' }).held, 'decisions')).toEqual(texts(held(), 'decisions')); // quotes of its own, no JSON
-    const { held: now, notes } = after({ changes: { done: ['x'] } });
-    expect([now.lists, notes]).toEqual([held().lists, ['changes must be a text; got object: nothing changed.']]);
+    expect(parseCall({ changes: '"## T1\\n- 1"' }).changes).toBe('## T1\n- 1');
+    expect(parseCall({ changes: '"a"\n+ "x"' }).changes).toBe('"a"\n+ "x"'); // quotes of its own, no JSON
+    const held = heldBy('## T1 Work\ngoals:\n+ x'), out = applyCall(held, parseCall({ changes: { done: ['x'] } }));
+    expect([out.held, out.notes]).toEqual([held, ['changes must be a text; got object: nothing changed.']]);
   });
 
   const cut = (changes: string, before = '') => unparsed(`{${before}"keep_skills": [], "changes": ${JSON.stringify(changes).slice(0, -1)}`);
   it.each<[string, string, string]>([
-    ['half an edit', '## decisions\n+ kept\n[1] One. Tw', '## decisions\n+ kept'],
-    ['half an edit on its second line', '## decisions\n+ kept\n[1] One.\nTw', '## decisions\n+ kept'],
-    ['half a number of an edit', '## decisions\n+ kept\n[1', '## decisions\n+ kept'],
-    ['a removal whose number may go on', '## decisions\n+ kept\n- 1', '## decisions\n+ kept'],
-    ['half a heading', '## decisions\n+ kept\n## fin', '## decisions\n+ kept'],
-    ['half a place', '## decisions\n+ kept\n## places\ngate: b.t', '## decisions\n+ kept\n## places'],
-    ['a new item with its place and no text yet', '## decisions\n+ kept\n+ before 2', '## decisions\n+ kept'],
-    ['a new item, which keeps what arrived', '## decisions\n+ half a te', '## decisions\n+ half a te'],
-    ['a next, which keeps what arrived', '## decisions\n+ kept\nnext: Run the g', '## decisions\n+ kept\nnext: Run the g'],
-    ['nothing: it ended with its line', '## decisions\n- 1\n', '## decisions\n- 1\n'],
+    ['half an edit', '## T1\n+ kept\n[1] One. Tw', '## T1\n+ kept'],
+    ['half an edit on its second line', '## T1\n+ kept\n[1] One.\nTw', '## T1\n+ kept'],
+    ['half a number of an edit', '## T1\n+ kept\n[1', '## T1\n+ kept'],
+    ['a removal whose number may go on', '## T1\n+ kept\n- 1', '## T1\n+ kept'],
+    ['half a heading', '## T1\n+ kept\n## fin', '## T1\n+ kept'],
+    ['half a place', '## T1\n+ kept\n## places\ngate: b.t', '## T1\n+ kept\n## places'],
+    ['a new item with its place and no text yet', '## T1\n+ kept\n+ before 2', '## T1\n+ kept'],
+    ['a new item, which keeps what arrived', '## T1\n+ half a te', '## T1\n+ half a te'],
+    ['half a tick', '## T1\n+ kept\nx 4: bui', '## T1\n+ kept'],
+    ['half a move', '## T1\n+ kept\n> 4, 1', '## T1\n+ kept'],
+    ['half a result of a closed thread', '## T1\n+ kept\n## T2\nclosed: mer', '## T1\n+ kept\n## T2'],
+    ['a next, which keeps what arrived', '## T1\n+ kept\nnext: Run the g', '## T1\n+ kept\nnext: Run the g'],
+    ['nothing: it ended with its line', '## T1\n- 1\n', '## T1\n- 1\n'],
   ])('a call cut off inside changes leaves out %s', (_name, sent, read) => {
     const call = parseCall(cut(sent));
     expect([call.changes, call.endedBroken]).toEqual([read, true]);
   });
 
   it('a rewrite cut off inside a numbered item keeps what arrived of it: there it is a new item', () => {
-    expect(parseCall(cut('## goals\n[1] ship it\n## decisions\n[1] half a te', '"rewrite": true, ')).changes).toBe('## goals\n[1] ship it\n## decisions\n[1] half a te');
+    expect(parseCall(cut('## goals\n[1] ship it\n## T1\n[1] half a te', '"rewrite": true, ')).changes).toBe('## goals\n[1] ship it\n## T1\n[1] half a te');
   });
 
   it('a call whose JSON lacks only its last brace loses none of its changes', () => {
-    expect(parseCall(unparsed('{"keep_skills": [], "changes": "## decisions\\n- 1"')).changes).toBe('## decisions\n- 1');
+    expect(parseCall(unparsed('{"keep_skills": [], "changes": "## T1\\n- 1"')).changes).toBe('## T1\n- 1');
   });
 });

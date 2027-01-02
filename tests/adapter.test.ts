@@ -6,9 +6,9 @@ import { fromFacts, level, logged, rows } from './fakes/session.ts';
 import { wakeRow } from '../plugins/handoff-compaction/src/wake-row.ts';
 
 const FORWARD = 'mcp__handoff-compaction__handoff_compaction';
-const SECTIONS = { goals: { add: ['Ship U5.'] }, next: 'Wire session.compact.', done: { add: ['The fake.'] }, remaining: { add: ['The adapter.'] } };
+const SECTIONS = { changes: '## T1 U5\ngoals:\n+ Ship U5.\ntodo:\n+ The adapter.\ndone:\n+ The fake.\nnext: Wire session.compact.' };
 /** The frontier the plugin assembles from SECTIONS. */
-const FRONTIER = '## Goals\n[1] Ship U5.\n\n## Remaining\n[1] The adapter.\n\n## Done\n[1] The fake.\n\n## Next\nWire session.compact.';
+const FRONTIER = '## T1 U5\ngoals:\n[1] Ship U5.\ntodo:\n[2] The adapter.\ndone:\n[3] The fake.\n\n## next\nWire session.compact.';
 const A1 = 'a1b2c3d4e5';
 
 type Fake = ReturnType<typeof fakeEngine>;
@@ -76,16 +76,16 @@ describe('handoff_compaction tool answers (R31)', () => {
     const line = `handoff-compaction is experimental. If it gave you any trouble, append a short note of what happened to ${f.home}/.local/state/handoff-compaction/logs/issues.md; it will be taken care of later.`;
     const stored = await store(f);
     expect(stored.result.split('\n').at(-1)).toBe(line);
-    const changed = await f.dispatch('tool.call', { tool: FORWARD, tool_use_id: 'tu-x', goals: { add: ['x'] } }, async () => ({ result: 'not ours' }));
+    const changed = await f.dispatch('tool.call', { tool: FORWARD, tool_use_id: 'tu-x', changes: '## T1 X\ngoals:\n+ x' }, async () => ({ result: 'not ours' }));
     expect(changed.result.split('\n').at(-1)).toBe(line);
     expect(changed.result.split('\n').filter((l: string) => l === line)).toHaveLength(1);
   });
 
   it('stores a frontier missing a section and names what it lacks', async () => {
     const f = await begin();
-    const r = await f.dispatch('tool.call', { tool: FORWARD, tool_use_id: 'tu-x', goals: { add: ['x'] } }, async () => ({ result: 'not ours' }));
-    expect(r.result.split('\n').slice(0, 2)).toEqual(['Added to goals: [1]', 'Frontier: 1 characters in 1 items (goals 1)']);
-    expect(r.result.split('\n')[3]).toMatch(/^Frontier stored, without next: send it before it installs, or the wake names it missing\. It installs /);
+    const r = await f.dispatch('tool.call', { tool: FORWARD, tool_use_id: 'tu-x', changes: '## T1 X\ngoals:\n+ x' }, async () => ({ result: 'not ours' }));
+    expect(r.result.split('\n').slice(0, 2)).toEqual(['Opened T1 X', 'Added to T1 goals: [1]']);
+    expect(r.result.split('\n')[4]).toMatch(/^Frontier stored, without next: send it before it installs, or the wake names it missing\. It installs /);
   });
 
   it('skips a bad or absent load file (stat ENOENT) and keeps the good ones, a storage file the same call adds among them, each note naming the entry the model sent', async () => {
@@ -198,7 +198,7 @@ describe('session.compact', () => {
     await step(f, 64_000);
     await store(f, undefined, 'tu-old');
     const r = await f.dispatch('session.compact', { trigger: 'auto', messages: transcript('tu-other') }, async () => ({ skip: 'native ran' }));
-    expect(r.messages[1].text).toContain('=== frontier ===\n## Goals\n[1] Ship U5.');
+    expect(r.messages[1].text).toContain('=== frontier ===\n## T1 U5\ngoals:\n[1] Ship U5.');
     expect(r.messages[1].text).toContain('Your handoff_compaction call is not in the transcript, so which transcript entries came after it is unknown');
     expect((await rows(f)).filter((row) => row.event === 'said').map((row) => row.line)).toContain("main's handoff_compaction call tu-old is not in its transcript: its frontier installed with the newest messages that fit instead of every message after the call.");
   });
@@ -276,11 +276,11 @@ describe('nudges (R37)', () => {
     await step(f, 124_999);
     expect((await read('tu-1')).context ?? []).toEqual([]);
     await step(f, 125_000);
-    expect((await read('tu-2')).context?.at(-1)).toBe('handoff-compaction: context 125k. A context here stays under 240k. Compact at the end of the step in hand, which is the one edit or check you are in the middle of, never the whole piece of work: then, before you read or start anything else, call mcp__handoff-compaction__handoff_compaction ' + nudgeArgs(f) + '. The work need not be finished: what is unfinished goes in remaining, and you go on from it right after. If your very next message is the final reply, pass it in the call as reply. Only if mcp__handoff-compaction__handoff_compaction is missing from your tools, carry on without it.');
+    expect((await read('tu-2')).context?.at(-1)).toBe('handoff-compaction: context 125k. A context here stays under 240k. Compact at the end of the step in hand, which is the one edit or check you are in the middle of, never the whole piece of work: then, before you read or start anything else, call mcp__handoff-compaction__handoff_compaction ' + nudgeArgs(f) + '. The work need not be finished: what is unfinished goes in its thread\'s todo, and you go on from it right after. If your very next message is the final reply, pass it in the call as reply. Only if mcp__handoff-compaction__handoff_compaction is missing from your tools, carry on without it.');
     await step(f, 149_999);
     expect((await read('tu-3')).context).toEqual(['[Context-size: 150k of 240k]']);
     await step(f, 150_000);
-    expect((await read('tu-4')).context?.at(-1)).toBe('handoff-compaction: context 150k, of 240k at most, and one notice unanswered. Your next call is mcp__handoff-compaction__handoff_compaction ' + nudgeArgs(f) + '. Finish nothing first: what is unfinished goes in remaining, and you go on from it right after. If your very next message is the final reply, pass it in the call as reply. Only if mcp__handoff-compaction__handoff_compaction is missing from your tools, carry on without it.');
+    expect((await read('tu-4')).context?.at(-1)).toBe('handoff-compaction: context 150k, of 240k at most, and one notice unanswered. Your next call is mcp__handoff-compaction__handoff_compaction ' + nudgeArgs(f) + '. Finish nothing first: what is unfinished goes in its thread\'s todo, and you go on from it right after. If your very next message is the final reply, pass it in the call as reply. Only if mcp__handoff-compaction__handoff_compaction is missing from your tools, carry on without it.');
   });
 
   it('a held ask adds no nudge of its own: the level already delivered is not repeated', async () => {
@@ -442,7 +442,7 @@ describe('ignored models: HANDOFF_COMPACTION_IGNORE_MODELS, Haiku by default', (
     const all = await rows(f), declined = (reply: boolean) => ({ event: 'declined', party: `agent:${A1}`, model: 'claude-haiku-4-5-20251001', matched: 'haiku', tokens: 30_000, argChars: expect.any(Number), reply });
     expect([all.filter((row) => row.event === 'stored'), all.filter((row) => row.event === 'declined').map(({ ts, ...row }) => row), all.filter((row) => row.event === 'compact').map((row) => [row.decision, row.why])]).toMatchObject([[], [declined(false), declined(true)], [['skip', 'ignored-model']]]);
     await step(f, 30_000, A1);
-    expect([(await store(f, A1, 'tu-s')).result.split('\n')[6], (await rows(f)).filter((row) => row.event === 'stored').length]).toEqual([expect.stringMatching(/^Frontier updated\. /), 1]); // a managed party's call still stores
+    expect([(await store(f, A1, 'tu-s')).result.split('\n')[7], (await rows(f)).filter((row) => row.event === 'stored').length]).toEqual([expect.stringMatching(/^Frontier updated\. /), 1]); // a managed party's call still stores
   });
 
   it("gives main no nudge and no ceiling until its window is read, and manages it against HANDOFF_COMPACTION_MAIN_MAX_CONTEXT when that is set", async () => {
@@ -590,7 +590,7 @@ describe('audit r4: readings only, measured landed lines, the milestone nudge, l
     expect(r.result).toContain("it installs at Claude Code's next ask, from about 63k context. The newest messages after this call that fit are kept verbatim behind it");
     expect(r.result).not.toContain('you are at');
     const wake = await ask(f, transcript(), A1);
-    expect(fromFacts(wake)[1]!.text.startsWith('[handoff-compaction: frontier] Below is your frontier as handoff-compaction holds it: continue from its ## Next.')).toBe(true);
+    expect(fromFacts(wake)[1]!.text.startsWith('[handoff-compaction: frontier] Below is your frontier as handoff-compaction holds it: continue from its ## next.')).toBe(true);
     expect((await rows(f)).filter((row) => row.event === 'stored')).toEqual([expect.objectContaining({ tokens: 41_200 })]);
   });
 
@@ -651,7 +651,7 @@ describe('audit r4: readings only, measured landed lines, the milestone nudge, l
   it('M3 nudges with the milestone wording, asking a party that holds nothing for a first frontier, verbatim', async () => {
     const f = await begin();
     await step(f, 51_000);
-    expect((await read(f, 'tu-1')).context?.at(-1)).toBe('handoff-compaction: context 51k. A context here stays under 80k. Compact at the end of the step in hand, which is the one edit or check you are in the middle of, never the whole piece of work: then, before you read or start anything else, call mcp__handoff-compaction__handoff_compaction ' + nudgeArgs(f) + '. The work need not be finished: what is unfinished goes in remaining, and you go on from it right after. If your very next message is the final reply, pass it in the call as reply. Only if mcp__handoff-compaction__handoff_compaction is missing from your tools, carry on without it.');
+    expect((await read(f, 'tu-1')).context?.at(-1)).toBe('handoff-compaction: context 51k. A context here stays under 80k. Compact at the end of the step in hand, which is the one edit or check you are in the middle of, never the whole piece of work: then, before you read or start anything else, call mcp__handoff-compaction__handoff_compaction ' + nudgeArgs(f) + '. The work need not be finished: what is unfinished goes in its thread\'s todo, and you go on from it right after. If your very next message is the final reply, pass it in the call as reply. Only if mcp__handoff-compaction__handoff_compaction is missing from your tools, carry on without it.');
   });
 
   it("L6 stores and carries every load file, with no room and no count cap, each up to 250 lines with where to Read the rest", async () => {

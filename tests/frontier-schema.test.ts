@@ -14,7 +14,7 @@ const WORDS = {
   model: "The model to continue on, as the user names it, only when he asks for it (a sub-agent: when its brief does); never /model or a reload.",
   cache_1h: "true: the main chat's prompt cache lasts 1 hour from this compaction on; false: 5 minutes. Leave it out to keep it as it is.",
   now: "true only when the user asks to compact now: this call compacts at any context size.",
-  rewrite: "true when a notice says your frontier is over-sized, or when the user asks you to rewrite it: this one call then holds the whole frontier, every item with `+`, whatever it leaves out is gone, and it compacts at once at any context size. Merge duplicates, drop what is lifted or wrong, copy orders and remaining word for word.",
+  rewrite: "true when a notice says your frontier is over-sized, or when the user asks you to rewrite it: this one call then holds the whole frontier, every item with `+`, whatever it leaves out is gone, and it compacts at once at any context size. Merge duplicates, drop what is lifted or wrong, copy orders and todo word for word.",
 };
 
 describe('the handoff_compaction tool as registered', () => {
@@ -50,6 +50,6 @@ describe('the handoff_compaction tool as registered', () => {
 
   // The definition as the model reads it, its description and its input schema as JSON: what it costs in every request.
   it('stays within its size', () => {
-    expect(FORWARD_TOOL_DESCRIPTION.length + JSON.stringify(FORWARD_INPUT_SCHEMA).length).toBeLessThanOrEqual(7_700);
+    expect(FORWARD_TOOL_DESCRIPTION.length + JSON.stringify(FORWARD_INPUT_SCHEMA).length).toBeLessThanOrEqual(8_600);
   });
 });

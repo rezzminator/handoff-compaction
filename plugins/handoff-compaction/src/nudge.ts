@@ -3,7 +3,7 @@ import { FIRST_FRONTIER_BRIEF, PROMPTS_RESULT_CLOSING, promptsOlder, promptsResu
 import type { Parties, PartyState } from './parties';
 import { DEFAULTS, grownBy, lastNotice, mostFor, tokensIn } from '../core/sizes';
 import { storageDir } from './storage';
-import { LISTS } from '../core/frontier';
+import { isEmpty, mixed } from '../core/frontier';
 import { letteredFrontier } from '../core/patch';
 import { PROMPT_CHARS } from '../core/limits';
 import type { Held } from './lists';
@@ -131,11 +131,11 @@ export function withPrompts(text: string, prompts: readonly string[]): string {
 /** The lines (a blank one first) that end main's frontier call result: its prompts since the previous call no notice showed; none with no prompt. */
 export const resultPrompts = (prompts: readonly string[]): string[] => (prompts.length === 0 ? [] : ['', ...promptsBlock(prompts, promptsResultHeading, PROMPTS_RESULT_CLOSING)]);
 
-/** Whether a party holds a frontier: any live item or a next. */
-export const holds = (held: Held | undefined): boolean => held !== undefined && (held.next !== undefined || LISTS.some((name) => held.lists[name].items.length > 0));
+/** Whether a party holds a frontier: any item, closed thread or next. */
+export const holds = (held: Held | undefined): held is Held => held !== undefined && !isEmpty(held);
 
-/** The frontier a party holds, every sentence with its letter, as it ends each text that asks the party for its changes (core/notice.ts `heldBlock`); its wake's own lists stand far back by then. */
-export const heldText = ({ lists, places = {}, next }: Held): string => heldBlock(letteredFrontier({ lists, places, next }));
+/** The frontier a party holds, every sentence with its letter, as it ends each text that asks the party for its changes (core/notice.ts `heldBlock`); its wake's own stands far back by then. */
+export const heldText = (held: Held): string => heldBlock(letteredFrontier(held), mixed(held));
 
 /**
  * The marks a notice is decided by, in tokens (window.ts `Marks`): the context at which the party's nudges start;

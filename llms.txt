@@ -1,6 +1,6 @@
 # handoff-compaction
 
-> A Claude Code plugin that replaces the built-in compaction. The working model writes its own handoff (orders, goals, decisions, done, remaining, next) through one tool, `handoff_compaction`, and the plugin installs it in place of the old conversation, with the user's messages word for word. It covers the main chat and every sub-agent offered the tool: from 125k tokens of context the model is asked for its handoff, every 25k more firmly, with 250k named as the most it may reach (sooner under a lower ceiling: a main chat on a 200k window is first asked at 70k).
+> A Claude Code plugin that replaces the built-in compaction. The working model writes its own handoff (a thread for each piece of work with its goals, steps, finished work, rulings and facts, beside orders, places and next) through one tool, `handoff_compaction`, and the plugin installs it in place of the old conversation, with the user's messages word for word. It covers the main chat and every sub-agent offered the tool: from 125k tokens of context the model is asked for its handoff, every 25k more firmly, with 250k named as the most it may reach (sooner under a lower ceiling: a main chat on a 200k window is first asked at 70k).
 
 [For agents](README.md#for-agents): the install command, the oldest Claude Code it runs on, what it runs, writes and sends, how to check it loaded, how to remove it. Every option is a `HANDOFF_COMPACTION_*` environment variable; the defaults need no change.
 

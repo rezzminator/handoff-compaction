@@ -2,7 +2,7 @@
 // input Claude Code could not parse: its brackets are balanced and it is read again. Hand-written: the plugin's sandbox
 // loads no dependency, and the slips are few and known.
 
-import { isObject } from '../core/frontier';
+import { isObject } from '../core/values';
 
 const CLOSER: Record<string, string> = { '{': '}', '[': ']' };
 const BARE_OP = /^(add|remove|edit)\s*:/;

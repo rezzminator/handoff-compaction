@@ -115,7 +115,7 @@ export type ForkPromptInput = { held: Held; storage: readonly StorageEntry[]; to
 
 /** The prompt `$.model.fork` is sent, and each section's characters for the debug row. */
 export function forkPrompt({ held, storage, tool, schema, instructions }: ForkPromptInput): { text: string; sizes: Record<string, number> } {
-  const frontier = holds(held) ? heldText(held) : letteredFrontier({ lists: held.lists, places: held.places ?? {}, next: held.next });
+  const frontier = holds(held) ? heldText(held) : letteredFrontier(held);
   const files = storage.length === 0 ? 'none' : storage.map((entry) => `- ${entry.name}: ${entry.description}`).join('\n');
   const typed = instructions?.trim() ?? '';
   const fields = forkFields(schema).join('\n');
@@ -130,10 +130,10 @@ export function forkPrompt({ held, storage, tool, schema, instructions }: ForkPr
       '## How to write it',
       '',
       '- Send changes only, as the lines `changes` takes. What you leave out stays as it is.',
-      '- Clean as you go: remove each `remaining` step that is finished, replaced or listed twice, each `blocked` question the user answered, each `findings` item the rest of the work no longer needs. A finished step becomes one `done` item saying how it was verified.',
+      '- Clean as you go: tick each step that is finished with what came out of it and how it was verified; remove each step that is replaced or listed twice, each question the user answered, each `known` item the rest of its thread no longer needs.',
       '- `next` every time: the first action after the wake, exact enough to take with nothing else in view. When a step was in progress, name it and what it waits for: a running agent or command by its name or id, a file half edited.',
       '- Keep what cannot be found again: a ruling or number the user gave, a decision of your own with its reason, an error text, a command that worked, an id or path the next steps need. For what a file or a command holds, name the path or the command instead of copying it.',
-      "- The user's words stay the user's words: a ruling goes to `decisions`, a rule that binds the rest of the work to `orders`, quoted as given. Add no order the user did not give.",
+      "- The user's words stay the user's words: a ruling goes to its thread's `rulings`, a rule that binds all work to `orders`, quoted as given. Add no order the user did not give.",
       '- Write only what the conversation shows: a result not seen is not recorded as done.',
     ].join('\n'),
     "The reply is one JSON object, the call's arguments, and nothing else.",

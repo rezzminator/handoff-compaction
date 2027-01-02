@@ -1,5 +1,5 @@
-// Handoff compaction for omp: the extension. The model holds its frontier, numbered lists, and sends only changes to
-// them; code builds every text from what is held, so no compaction makes a model write a summary.
+// Handoff compaction for omp: the extension. The model holds its frontier, a thread for each piece of its work, and
+// sends only changes to it; code builds every text from what is held, so no compaction makes a model write a summary.
 // The omp loader starts this entry point beside core/.
 //
 // The frontier is a custom entry of the session, the newest on the branch wins: branches, resumes and restarts follow it.
@@ -8,11 +8,12 @@
 // The rules both engines share are core/; what is here and beside it is omp's own.
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { foldFinished } from "../core/frontier";
 import { heldBlock } from "../core/notice";
 import { letteredFrontier } from "../core/patch";
 import { grown, lastNotice, reaches } from "../core/sizes";
 import { FIELDS } from "../core/tool";
-import { applyCall, emptyFrontier, isEmpty, KEEP, listsOf, oversized, type Applied, type Change, type Frontier, type Stored } from "./apply";
+import { applyCall, emptyFrontier, isEmpty, KEEP, mixed, oversized, upgraded, type Applied, type Change, type Frontier, type Stored } from "./apply";
 import { COMMANDS_KEPT } from "../core/limits";
 import { keptSaid } from "../core/said";
 import { CLOCK, factsOf, factsText, sinceClear, textOf, TYPED } from "./facts";
@@ -25,7 +26,7 @@ import type { Block, Entry, Job, Message, Model, Typed } from "./types";
 import { saveReplaced, wakeText } from "./wake";
 
 // What the chat starter (omp/newchat.ts), the tests and the spike scripts import of this extension.
-export { applyCall, emptyFrontier, frontierTokens, holdsTask, KEEP, oversized } from "./apply";
+export { applyCall, emptyFrontier, frontierTokens, holdsTask, isEmpty, KEEP, oversized, upgraded } from "./apply";
 export type { Applied, Change, Frontier, Item, LoadFile, Stored } from "./apply";
 export { factsOf, factsText, TAKEN, textOf } from "./facts";
 export { keptSaid } from "../core/said";
@@ -99,6 +100,12 @@ type Marks = {
 	notices: string[];
 };
 
+/** Whether a compaction's wake shows the frontier under its threads' numbers: one written before threads has the numbers of then. */
+const wokeOnThreads = ({ summary = "", details }: Entry) => {
+	const { by, facts: [from, length] = [0, 0] } = (details ?? {}) as Partial<Made>;
+	return by === KEEP && /\n## T\d/.test(summary.slice(from + length));
+};
+
 /** Reads what was appended to the branch since `was`. omp keeps one array for a branch as it grows and makes a new one when the user moves to another. */
 export function marksOf(branch: readonly Entry[], was?: Marks): Marks {
 	const fresh = (): Marks => ({ branch, read: 0, cleared: -1, compaction: -1, called: -1, unanswered: 0, notices: [] });
@@ -110,11 +117,12 @@ export function marksOf(branch: readonly Entry[], was?: Marks): Marks {
 		else if (e.type === "compaction") {
 			Object.assign(marks, { compaction: i, cut: undefined, cutText: undefined, first: undefined, shown: undefined, asked: undefined, unanswered: 0 });
 			if (marks.held) {
-				const { files: _files, model, ...rest } = marks.held;
+				// The wake shows the frontier folded, under its own numbers.
+				const { files: _files, model, was, ...rest } = foldFinished(marks.held);
 				// Ours went to the model asked for; one of omp's own methods leaves that to the next.
-				marks.held = { ...rest, rounds: rest.rounds + 1, ...(model && details?.by !== KEEP ? { model } : {}) };
+				marks.held = { ...rest, rounds: rest.rounds + 1, ...(model && details?.by !== KEEP ? { model } : {}), ...(was && !wokeOnThreads(e) ? { was } : {}) };
 			}
-		} else if (e.type === "custom" && e.customType === KEEP) Object.assign(marks, { called: i, held: (e.data as Stored).frontier, unanswered: 0 });
+		} else if (e.type === "custom" && e.customType === KEEP) Object.assign(marks, { called: i, held: upgraded(e.data as Stored).frontier, unanswered: 0 });
 		else if (e.type === "custom" && e.customType === SHOWN) {
 			const shown = e.data as Shown;
 			marks.shown = shown;
@@ -128,6 +136,11 @@ export function marksOf(branch: readonly Entry[], was?: Marks): Marks {
 		else if (e.type === "custom" && e.customType === "shake-delta-v1" && (e.data as { ops: { kind: string }[] }).ops.some((op) => op.kind.startsWith("tool"))) {
 			// Behind a wake of ours the chat shows every call but those since.
 			const from = (branch[marks.compaction]?.details as Made | undefined)?.by === KEEP ? marks.compaction : -1;
+			if (marks.called > from && marks.held) {
+				// The text in their place shows its numbers.
+				const { was: _was, ...rest } = marks.held;
+				marks.held = rest;
+			}
 			Object.assign(marks, { cut: marks.called > from ? marks.held : undefined, cutText: undefined, shown: undefined, asked: undefined, unanswered: 0 });
 		} else if (marks.compaction >= 0) marks.first ??= sizeOf(e) || undefined;
 	}
@@ -141,14 +154,17 @@ function shakenText(held: Frontier, made: Entry | undefined, id: string): string
 	if (details?.by !== KEEP) return wakeText(TEXT.shown, held, "");
 	const [from, length] = details.facts;
 	// The rounds as the wake counted them, before its own compaction was one.
-	return wakeText(TEXT.head(id, held.lists.orders.length > 0, held.next !== undefined), { ...held, rounds: held.rounds - 1 }, made?.summary?.slice(from, from + length) ?? "");
+	return wakeText(TEXT.head(id, held.orders.length > 0, held.next !== undefined), { ...held, rounds: held.rounds - 1 }, made?.summary?.slice(from, from + length) ?? "");
 }
 
 /** What to send with the call, as a notice or a question for it says it. */
 export const argsFor = (held: Frontier | undefined, sub: boolean) => (held && oversized(held) ? TEXT.argsRewrite : TEXT.args(held !== undefined && !isEmpty(held), sub));
 
 /** The frontier behind words that ask for the call; none where nothing is held, or where all of it is to be written anew. */
-const behind = (held: Frontier | undefined) => (held && !isEmpty(held) && !oversized(held) ? `\n\n${heldBlock(letteredFrontier({ ...held, lists: listsOf(held) }))}` : "");
+const behind = (held: Frontier | undefined) => (held && !isEmpty(held) && !oversized(held) ? `\n\n${heldBlock(letteredFrontier(held), mixed(held))}` : "");
+
+/** Whether a notice since the context last became small showed the frontier under its threads' numbers: none written before threads did. */
+const numbersShown = ({ asked }: Marks) => /\n## T\d/.test(asked?.notice ?? "");
 
 /** What a tool result adds at this size: the size once per percent of the window, a notice at `start` and each `every` after. */
 function dueAt(tokens: number, window: number, { start, every, most, ceiling }: Sizes, { branch, called, held, shown, asked, unanswered }: Marks, sub: boolean, cwd: string): { size?: string; notice?: string } {
@@ -266,14 +282,15 @@ const localOf = (ctx: Ctx) => localRoot(ctx.localProtocolOptions.getArtifactsDir
 const warn = (ctx: Ctx, cause: string) => ctx.ui.notify(`Handoff compaction failed: ${cause}`, "warning");
 
 /** The compaction omp stores: the wake, and from where on the chat stays word for word. */
-async function compactionOf({ firstKeptEntryId, tokensBefore }: Preparation, own: Own | undefined, switched: boolean, unread: string[], { branch, held = emptyFrontier() }: Marks, most: number | undefined, ctx: Ctx, signal: AbortSignal) {
+async function compactionOf({ firstKeptEntryId, tokensBefore }: Preparation, own: Own | undefined, switched: boolean, unread: string[], { branch, held: last = emptyFrontier() }: Marks, most: number | undefined, ctx: Ctx, signal: AbortSignal) {
 	const { id, kind } = ctx.agent;
 	const sub = kind === "sub";
+	const held = foldFinished(last);
 	const { call, reply, typed, made } = own ?? {};
 	const kept = reply ?? (call === undefined ? undefined : branch.findLast((e) => has(e, (b) => b.id === call))?.id) ?? firstKeptEntryId;
 	const next = held.next !== undefined;
 	const facts = factsOf(branch.slice(0, branch.findIndex((e) => e.id === kept)), sub, ctx.cwd);
-	const head = call === undefined && reply === undefined ? TEXT.uninvited(id, tokensOf(ctx), !isEmpty(held), next, sub) : TEXT.head(id, held.lists.orders.length > 0, next);
+	const head = call === undefined && reply === undefined ? TEXT.uninvited(id, tokensOf(ctx), !isEmpty(held), next, sub) : TEXT.head(id, held.orders.length > 0, next);
 	const jobs = ctx.getAsyncJobSnapshot()?.running ?? [];
 	const root = localOf(ctx);
 	const [carried, local] = await Promise.all([readCarried(held.files ?? [], ctx, root, signal), localNames(root)]);
@@ -423,10 +440,11 @@ export default async function (pi: Api) {
 		return cause;
 	};
 
-	/** Stores what a call changes, however it was made. */
-	const take = (ctx: Ctx, args: unknown, call?: string): Applied & { details: Stored } => {
-		const before = marksNow(ctx).held ?? emptyFrontier();
-		const applied = applyCall(before, args);
+	/** Stores what a call changes, however it was made. `shown`: what asked for it showed the frontier with its numbers. */
+	const take = (ctx: Ctx, args: unknown, call?: string, shown = false): Applied & { details: Stored } => {
+		const now = marksNow(ctx);
+		const before = now.held ?? emptyFrontier();
+		const applied = applyCall(before, args, !shown && !numbersShown(now));
 		const { frontier, changes, lines, unread, rewrote, model } = applied;
 		if (model !== undefined && ctx.model) {
 			const from = modelId(ctx.model);
@@ -471,6 +489,7 @@ export default async function (pi: Api) {
 		const tokens = tokensOf(ctx);
 		const args = argsFor(held, false);
 		const prompt = (typed === undefined ? TEXT.ended(tokens, args) : TEXT.typed(typed, args)) + behind(held);
+		const shown = behind(held) !== "";
 		const stop = new AbortController();
 		const own: NonNullable<typeof asking> = { prompt, stop };
 		const owner = { sessionId: ctx.sessionManager.getSessionId(), parentId: leaf };
@@ -511,7 +530,7 @@ export default async function (pi: Api) {
 				const unread: string[] = [];
 				const made = { changes: [] as Change[], rewrote: false };
 				for (const call of calls) {
-					const taken = take(ctx, call.arguments);
+					const taken = take(ctx, call.arguments, undefined, shown);
 					unread.push(...taken.unread);
 					made.changes.push(...taken.changes);
 					made.rewrote ||= taken.rewrote;
@@ -536,6 +555,8 @@ export default async function (pi: Api) {
 	const flipped = new Set<string>();
 	/** The frontier before the call being written. */
 	let base: Frontier | undefined;
+	/** The model that writes it has the numbers from before threads. */
+	let baseOld = false;
 	/** Set after a compaction, until a request has measured the context it left. */
 	let unmeasured = false;
 	const measured = new Map<string, number | undefined>();
@@ -551,7 +572,7 @@ export default async function (pi: Api) {
 	/** Opens the full screen at the call or compaction `from`, else at the newest call. */
 	const openFull = (ui: Kit, ctx: Ctx, from?: string) => {
 		const branch = sinceClear(ctx.sessionManager.getBranch());
-		const calls = branch.flatMap((e, i) => (e.type === "custom" && e.customType === KEEP ? [{ i, id: (e.data as Stored).call, at: e.timestamp ? CLOCK.format(new Date(e.timestamp)) : "", stored: e.data as Stored }] : []));
+		const calls = branch.flatMap((e, i) => (e.type === "custom" && e.customType === KEEP ? [{ i, id: (e.data as Stored).call, at: e.timestamp ? CLOCK.format(new Date(e.timestamp)) : "", stored: upgraded(e.data as Stored) }] : []));
 		const end = from === undefined ? -1 : (calls.find((c) => c.id === from)?.i ?? branch.findIndex((e) => e.id === from));
 		if (calls.length === 0) ctx.ui.notify("No frontier yet: the model has made no handoff_compaction call in this chat.", "info");
 		else fullScreen(ui, ctx, calls, end < 0 ? calls.length - 1 : Math.max(0, calls.findLastIndex((c) => c.i <= end))).catch((error: unknown) => warn(ctx, messageOf(error)));
@@ -584,16 +605,20 @@ export default async function (pi: Api) {
 			renderCall(args, { expanded, isPartial, cancelled }, theme) {
 				// The result's row says it all.
 				if (!isPartial && !cancelled) return undefined;
-				base ??= (chat && marksNow(chat).held) ?? emptyFrontier();
-				const sight = applyCall(base, args);
+				if (!base) {
+					const now = chat && marksNow(chat);
+					base = now?.held ?? emptyFrontier();
+					baseOld = !now || !numbersShown(now);
+				}
+				const sight = applyCall(base, args, baseOld);
 				return row(WRITING, expanded, theme, (r) => r.writing(sight, cancelled === true));
 			},
 			renderResult: ({ details, content }, { expanded }, theme) =>
-				row(details?.id ?? "", expanded, theme, (r) => (details?.outcome ? r.call(details, full(details.id)) : r.failed(content?.map((part) => part.text).join("\n") ?? ""))),
+				row(details?.id ?? "", expanded, theme, (r) => (details?.outcome ? r.call(upgraded(details), full(details.id)) : r.failed(content?.map((part) => part.text).join("\n") ?? ""))),
 		};
 		pi.registerMessageRenderer(ROW, ({ details }, { expanded }, theme) => {
 			keepClicks(ui);
-			return row(details.compaction, expanded, theme, (r) => r.wake(details, measure(details.compaction), full(details.compaction)));
+			return row(details.compaction, expanded, theme, (r) => r.wake(upgraded(details), measure(details.compaction), full(details.compaction)));
 		});
 		pi.registerCommand("frontier", {
 			description: "Open the frontier the model holds, and every earlier version of it",

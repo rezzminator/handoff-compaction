@@ -11,7 +11,7 @@ import { WHAT_TO_SEND, WHEN_TO_CALL } from '../core/tool';
  * of the run's.
  */
 export const BASE_PROMPT = [
-  "handoff-compaction replaces Claude Code's own compaction here. Your frontier, the numbered lists you write with this tool, is all you keep once a compaction drops what you have read: you wake to it and the recorded facts, and go on from its `next`, within its `orders`. look_back finds an exact old detail; which agents still run stands in the wake alone.",
+  "handoff-compaction replaces Claude Code's own compaction here. Your frontier, the threads and numbered lists you write with this tool, is all you keep once a compaction drops what you have read: you wake to it and the recorded facts, and go on from its `next`, within its `orders`. look_back finds an exact old detail; which agents still run stands in the wake alone.",
   `${WHEN_TO_CALL} With \`model\`, when the user asks for another one, or with \`rewrite\`, it always compacts. A call that compacts is the last thing you write in that message: no text and no other call after it. A final reply goes in the call as \`reply\`; otherwise you go on from the wake.`,
   WHAT_TO_SEND,
 ].join('\n\n');

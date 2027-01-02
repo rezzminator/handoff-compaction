@@ -1,21 +1,19 @@
 import { basename, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { fakeEngine, usage, type FileEntry, type Script } from './fakes/engine.ts';
-import { rows } from './fakes/session.ts';
+import { held as heldBy } from './fakes/held.ts';
+import { rows, SECTIONS } from './fakes/session.ts';
 import { callRow } from '../plugins/handoff-compaction/src/call-row.ts';
 import { applyCall, parseCall } from '../plugins/handoff-compaction/src/frontier.ts';
-import { oversized, replacedSave, replacedText, rewriteReceipt, rewriteWake } from '../plugins/handoff-compaction/src/frontier-rewrite.ts';
+import { oversized, replacedSave, replacedText, frontierTokens, rewriteReceipt, rewriteWake } from '../plugins/handoff-compaction/src/frontier-rewrite.ts';
 import { attentionBlock, ATTENTION_HEAD } from '../plugins/handoff-compaction/src/frontier-rewrite-text.ts';
 import { emptyHeld, type Held } from '../plugins/handoff-compaction/src/lists.ts';
 import type { Fs } from '../plugins/handoff-compaction/src/disk.ts';
 
-/** A frontier of 77 characters, 39 tokens at 2 a token: two orders, one goal holding a done and a remaining item, and next, two rounds passed. */
-const held = (): Held => ({
-  ...emptyHeld(),
-  next: 'Wire session.compact.',
-  rounds: 2,
-  lists: { ...emptyHeld().lists, orders: { next_id: 3, items: [{ id: 1, text: 'Never push.', round: 1 }, { id: 2, text: 'Tests in tests/.' }] }, goals: { next_id: 2, items: [{ id: 1, text: 'Ship U5.' }] }, done: { next_id: 2, items: [{ id: 1, text: 'The fake.' }] }, remaining: { next_id: 3, items: [{ id: 2, text: 'The adapter.' }] } },
-});
+/** Two orders, one thread holding a goal, an open step and a finished piece, and next, two rounds passed. */
+const held = (): Held => ({ ...heldBy('## orders\n+ Never push.\n+ Tests in tests/.\n## T1 U5\ngoals:\n+ Ship U5.\ntodo:\n+ The adapter.\ndone:\n+ The fake.\nnext: Wire session.compact.'), rounds: 2 });
+/** Every item as `[id, where, text]`, in the frontier's order. */
+const listed = (f: Held) => [...f.orders.map((i) => [i.id, 'orders', i.text]), ...f.threads.flatMap((t) => t.items.map((i) => [i.id, `T${t.id} ${i.kind}${i.done ? ' ✓' : ''}`, i.text]))];
 const NOW = Date.UTC(2026, 11, 18), ADDED = '2026-12-18T00:00:00.000Z';
 
 describe('oversized: the stored frontier against HANDOFF_COMPACTION_FRONTIER_MAX_TOKENS', () => {
@@ -27,87 +25,59 @@ describe('oversized: the stored frontier against HANDOFF_COMPACTION_FRONTIER_MAX
 });
 
 /** A rewrite call applied to `before`; `cut`: it ended cut off. */
-const rewrite = (before: Held, input: Record<string, unknown>, cut = false) => applyCall(before, { ...parseCall({ rewrite: true, ...input }), ...(cut ? { endedBroken: true } : {}) }, NOW);
+const rewrite = (before: Held, changes: string, cut = false) => applyCall(before, { ...parseCall({ rewrite: true, changes }), ...(cut ? { endedBroken: true } : {}) }, NOW);
 
 describe('applyCall: a rewrite call replaces the whole frontier', () => {
-  it('replaces every list by the texts sent, a copied item number cut from a text, numbers going on, empties a list left out, goals too, and gives each value that left to the files', () => {
-    const applied = rewrite(held(), { orders: ['[1] Never push.'], done: { add: ['The fake, merged.'] }, findings: ['x', 7], next: 'Run it.', keep_skills: [] });
-    const fresh = (id: number, text: string) => ({ id, text, round: 2, added: ADDED });
-    expect(applied.held).toEqual({
-      next: 'Run it.', rounds: 2, storage: [],
-      lists: { orders: { next_id: 4, items: [fresh(3, 'Never push.')] }, goals: { next_id: 2, items: [] }, decisions: { next_id: 1, items: [] }, done: { next_id: 3, items: [fresh(2, 'The fake, merged.')] }, remaining: { next_id: 3, items: [] }, blocked: { next_id: 1, items: [] }, findings: { next_id: 2, items: [fresh(1, 'x')] } },
-    });
-    expect(applied.notes).toEqual(['findings.add[1] must be a text; got number: skipped.']);
-    expect(applied.changed.map((c) => [c.key, c.left.length])).toEqual([['orders', 2], ['goals', 1], ['done', 1], ['remaining', 1], ['findings', 0], ['next', 1]]);
-    expect([applied.rewrote, applied.missing]).toEqual([true, []]); // goals held before and left out: finished work, nothing missing
+  it('holds what it was sent alone: an item said again keeps its number, a new one numbers on, and each that left goes to the files', () => {
+    const out = rewrite(held(), '## orders\n+ Never push.\n## T1 U5\ngoals:\n+ Ship U5.\ndone:\n+ The fake, merged.\nnext: Run it.');
+    expect([listed(out.held), out.held.next, out.held.rounds]).toEqual([[[1, 'orders', 'Never push.'], [3, 'T1 goal', 'Ship U5.'], [6, 'T1 todo ✓', 'The fake, merged.']], 'Run it.', 2]);
+    expect(out.held.threads[0]!.items.find((i) => i.text === 'The fake, merged.')).toMatchObject({ round: 2, added: ADDED });
+    expect([out.left.map((l) => [l.id, l.at, l.left]), out.rewrote, out.missing, out.notes]).toEqual([[[2, 'orders', 'removed'], [4, 'T1 todo', 'removed'], [5, 'T1 done', 'removed'], [undefined, 'next', 'edited']], true, [], []]);
   });
 
-  it('keeps a list sent as edits or removes alone and applies them, and a call that arrived cut off keeps every list and text it never reached', () => {
-    const changes = rewrite(held(), { orders: { remove: [1] }, done: { add: ['The fake, merged.'], edit: [{ id: 1, text: 'x' }] }, remaining: ['The adapter.'], goals: ['Ship U5.'], next: 'Run it.' });
-    expect([changes.held.lists.orders.items.map((i) => i.id), changes.held.lists.done.items.map((i) => [i.id, i.text]), changes.notes]).toEqual([[2], [[2, 'The fake, merged.']], ['done.edit[0]: [1] is not a live item: skipped.']]);
-    const cut = rewrite(held(), { orders: ['Never push.'] }, true);
-    expect([cut.held.lists.orders.items.map((i) => [i.id, i.text]), cut.held.lists.done, cut.held.lists.remaining, cut.held.lists.goals, cut.held.next]).toEqual([[[3, 'Never push.']], held().lists.done, held().lists.remaining, held().lists.goals, 'Wire session.compact.']);
-    expect(rewrite({ ...held(), places: { old: 'a.ts:1' } }, { goals: ['Ship U5.'], places: { new: 'b.ts:2' } }, true).held.places).toEqual({ old: 'a.ts:1', new: 'b.ts:2' });
+  it('keeps a part sent as edits or removes alone and applies them, and a call that arrived cut off keeps every part it never reached', () => {
+    const changes = rewrite(held(), '## orders\n- 1\n## T1 U5\ngoals:\n+ Ship U5.\nnext: Run it.');
+    expect([listed(changes.held), changes.notes]).toEqual([[[2, 'orders', 'Tests in tests/.'], [3, 'T1 goal', 'Ship U5.']], []]);
+    const cut = rewrite(held(), '## orders\n+ Never push.\n', true);
+    expect([listed(cut.held), cut.held.next]).toEqual([listed(held()).filter(([id]) => id !== 2), 'Wire session.compact.']);
   });
 
-  it('closes a goal it names, its result kept in done, the goal left as closed', () => {
-    const out = rewrite(held(), { goals: { add: ['Docs.'], close: [{ id: 1, result: 'merged' }] }, next: 'Run it.' });
-    expect([out.held.lists.goals.items.map((g) => g.text), out.held.lists.done.items.map((i) => i.text), out.changed.filter((c) => c.key === 'goals').map((c) => c.left), out.notes]).toEqual([
-      ['Docs.'], ['Goal 1 closed: Ship U5. — merged'], [[], [{ id: 1, text: 'Ship U5.', left: 'closed' }]], [],
-    ]);
+  it('ticks a goal it names, its result behind it', () => {
+    const out = rewrite(held(), '## T1 U5\ngoals:\n[3] Ship U5.\nx 3: merged\n+ Docs.\nnext: Run it.');
+    expect([listed(out.held), out.notes]).toEqual([[[3, 'T1 goal ✓', 'Ship U5. — merged'], [6, 'T1 goal', 'Docs.']], []]);
   });
 
   it('with no item in it keeps the frontier, takes what it does say, and tells the model', () => {
-    const out = rewrite(held(), { next: 'Run it.', remaining: { remove: [2] } });
-    expect([out.rewrote, out.held.lists.orders, out.held.lists.goals, out.held.lists.remaining.items, out.held.next, out.lines, out.notes]).toEqual([
-      false, held().lists.orders, held().lists.goals, [], 'Run it.', ['Removed from remaining: [2] The adapter.', 'next replaced'], ['rewrite held no item: your frontier stays, changed only as the lines here say.'],
+    const out = rewrite(held(), '## T1 U5\n- 4\nnext: Run it.');
+    expect([out.rewrote, listed(out.held), out.held.next, out.lines, out.notes]).toEqual([
+      false, listed(held()).filter(([id]) => id !== 4), 'Run it.', ['Removed from T1 todo: [4] The adapter.', 'next replaced'], ['rewrite held no item: your frontier stays, changed only as the lines here say.'],
     ]);
   });
 
-  it.each<[string, Record<string, unknown>, Record<string, string> | undefined, string[]]>([
-    ['not sent: the map stays', {}, { old: 'a.ts:1' }, []],
-    ['sent: it replaces the whole map, a null held by none noted', { places: { new: 'b.ts:2', gone: null } }, { new: 'b.ts:2' }, ['places["gone"] is not held: nothing removed.']],
-    ['sent empty: none are held', { places: {} }, undefined, []],
-    ['sent with nulls alone: those keys leave, the rest stay', { places: { absent: null } }, { old: 'a.ts:1' }, ['places["absent"] is not held: nothing removed.']],
-    ['sent with no place in it: the map stays', { places: { new: 7 } }, { old: 'a.ts:1' }, ['places["new"] must be a text or null; got number: skipped.']],
-  ])('places %s', (_name, sent, want, notes) => {
-    const applied = rewrite({ ...held(), places: { old: 'a.ts:1' } }, { goals: ['Ship U5.'], next: 'Run it.', ...sent });
-    expect([applied.held.places, applied.notes]).toEqual([want, notes]);
-    expect(applied.changed.some((c) => c.key === 'places')).toBe(JSON.stringify(want) !== JSON.stringify({ old: 'a.ts:1' }));
+  it.each<[string, string, string[]]>([
+    ['not named: they stay', '', ['old: a.ts:1']],
+    ['sent: they replace the whole list', '## places\n+ new: b.ts:2\n', ['new: b.ts:2']],
+    ['only removed from: the rest stay', '## places\n- absent\n', ['old: a.ts:1']],
+  ])('places %s', (_name, sent, want) => {
+    const out = rewrite(heldBy('## places\n+ old: a.ts:1', held()), `${sent}## T1 U5\ngoals:\n+ Ship U5.\nnext: Run it.`);
+    expect(out.held.places.map((p) => `${p.title}: ${p.text}`)).toEqual(want);
   });
 
-  it('keeps an item\'s title: the one sent with it, in orders too, and the one an item held when its text is sent again without one', () => {
-    const before = held();
-    before.lists.done.items[0]!.title = 'Fake built';
-    before.lists.orders.items[1]!.title = 'Test home';
-    const out = rewrite(before, { orders: [{ title: 'No push', text: 'Never push.' }, 'tests in  TESTS/.'], done: ['The fake.', { title: 'Adapter: ', text: 'The adapter.' }], next: 'Run it.' });
-    expect([out.held.lists.orders.items.map((i) => [i.id, i.title, i.text]), out.held.lists.done.items.map((i) => [i.id, i.title, i.text]), out.notes]).toEqual([
-      [[3, 'No push', 'Never push.'], [4, 'Test home', 'tests in  TESTS/.']],
-      [[2, 'Fake built', 'The fake.'], [3, 'Adapter', 'The adapter.']],
+  it("keeps an item's title and a step's wait: those sent with it, and the title it held when its text is sent again without one", () => {
+    const before = heldBy('## orders\n+ Test home: tests in tests/\n## T1 U5\ngoals:\n+ Ship U5.\ntodo:\n+ Ask: which port (waits on user)');
+    const out = rewrite(before, '## orders\n+ No push: never push\n+ tests in  TESTS/\n## T1 U5\ngoals:\n+ Ship U5.\ntodo:\n+ Ask: which port (waits on user)\n+ README (waits on builder)\nnext: Run it.');
+    expect([out.held.orders.map((i) => [i.title, i.text]), out.held.threads[0]!.items.map((i) => [i.title, i.text, i.waits]), out.notes]).toEqual([
+      [['No push', 'never push'], ['Test home', 'tests in tests/']],
+      [[undefined, 'Ship U5.', undefined], ['Ask', 'which port', 'user'], [undefined, 'README', 'builder']],
       [],
     ]);
   });
 
-  it('replaces each list whole, numbering on from where it was, and keeps a step\'s waits', () => {
-    const fresh = { round: 2, added: ADDED };
-    const tree = rewrite(held(), { goals: ['Ship U5.', 'Docs.'], remaining: [{ text: 'The adapter.' }, { text: 'README', waits: 'user' }, { text: 'Bench.' }], done: [{ text: 'The fake.' }], next: 'Run it.' });
-    expect([tree.held.lists.goals, tree.held.lists.remaining, tree.held.lists.done]).toEqual([
-      { next_id: 4, items: [{ id: 2, text: 'Ship U5.', ...fresh }, { id: 3, text: 'Docs.', ...fresh }] },
-      { next_id: 6, items: [{ id: 3, text: 'The adapter.', ...fresh }, { id: 4, text: 'README', waits: 'user', ...fresh }, { id: 5, text: 'Bench.', ...fresh }] },
-      { next_id: 3, items: [{ id: 2, text: 'The fake.', ...fresh }] },
-    ]);
-    expect(tree.notes).toEqual([]);
-    const objective = rewrite(held(), { objective: 'Ship U5 now.', remaining: ['The adapter.'], next: 'Run it.' });
-    expect([objective.held.lists.goals.items, objective.held.lists.remaining.items, objective.notes]).toEqual([[{ id: 2, text: 'Ship U5 now.', ...fresh }], [{ id: 3, text: 'The adapter.', ...fresh }], ['objective is no field now: taken as a new goal. Send goals.']]);
-    const kept = (input: Record<string, unknown>, endedBroken: boolean) => rewrite(held(), input, endedBroken).held.lists.goals.items.map((g) => g.text);
-    expect([kept({ objective: 'Docs.', next: 'Run it.' }, true), kept({ objective: 'Docs.', goals: { remove: [1] }, next: 'Run it.' }, false)]).toEqual([['Ship U5.', 'Docs.'], ['Ship U5.', 'Docs.']]); // goals a cut-off call never reached, or sent in a shape that keeps them: the objective joins them
-  });
-
-  it('receipts the whole frontier and each list old → new in tokens, and says when the rewrite is still over the limit, not at it', () => {
-    const after = rewrite(held(), { orders: ['Never push.'], done: ['The fake, merged.'], findings: ['x'], next: 'Run it.' }).held;
-    const lines = ['Frontier rewritten: 5 → 3 items, 39 → 18 tokens', 'orders: 2 → 1 items, 14 → 6 tokens', 'goals: 1 → 0 items, 4 → 0 tokens', 'done: 1 → 1 items, 5 → 9 tokens', 'remaining: 1 → 0 items, 6 → 0 tokens', 'findings: 0 → 1 items, 0 → 1 tokens'];
-    expect(rewriteReceipt(held(), after, 18)).toEqual(lines);
-    expect(rewriteReceipt(held(), after, 17)).toEqual([...lines, 'Still over-sized: 18 tokens, over the 17 limit. It is stored as sent; your next compaction call is handoff_compaction with "rewrite": true again.']);
+  it('receipts the whole frontier and each part old → new in tokens, and says when the rewrite is still over the limit, not at it', () => {
+    const after = rewrite(held(), '## orders\n+ Never push.\n## T1 U5\ngoals:\n+ Ship U5.\nknown:\n+ x\nnext: Run it.').held;
+    const size = frontierTokens(after), lines = rewriteReceipt(held(), after, size);
+    expect([size, lines]).toEqual([14, ['Frontier rewritten: 5 → 3 items, 39 → 14 tokens', 'orders: 2 → 1 items, 14 → 6 tokens', 'T1 U5: 3 → 2 items, 15 → 5 tokens']]);
+    expect(rewriteReceipt(held(), after, size - 1)).toEqual([...lines, `Still over-sized: ${size} tokens, over the ${size - 1} limit. It is stored as sent; your next compaction call is handoff_compaction with "rewrite": true again.`]);
   });
 });
 
@@ -121,15 +91,15 @@ describe('rewriteWake: what a wake shows of the over-sized state', () => {
 });
 
 describe('the replaced frontier saved whole', () => {
-  const REPLACED = '## Orders\n[1] Never push.\n[2] Tests in tests/.\n\n## Goals\n[1] Ship U5.\n\n## Remaining\n[2] The adapter.\n\n## Done\n[1] The fake.\n\n## Next\nWire session.compact.\n';
-  it('holds orders and every section, each list numbered as it was, no rounds tag; an empty frontier says so', () => {
+  const REPLACED = '## orders\n[1] Never push.\n[2] Tests in tests/.\n\n## T1 U5\ngoals:\n[3] Ship U5.\ntodo:\n[4] The adapter.\ndone:\n[5] The fake.\n\n## next\nWire session.compact.\n';
+  it('holds orders, every thread and next, numbered as they were, no rounds tag, each wait said; an empty frontier says so', () => {
     expect(replacedText(held())).toBe(REPLACED);
     expect(replacedText(emptyHeld())).toBe('The replaced frontier held nothing.\n');
-    expect(replacedText({ ...emptyHeld(), lists: { ...emptyHeld().lists, remaining: { next_id: 3, items: [{ id: 1, text: 'Merge.', waits: 'builder' }, { id: 2, text: 'Ask.', waits: 'user' }] } } })).toBe('## Remaining\n[1] Merge. (waits on builder)\n[2] Ask. (waiting on the user)\n');
+    expect(replacedText(heldBy('## T1 U5\ntodo:\n+ Merge. (waits on builder)\n+ Ask. (waits on user)'))).toBe('## T1 U5\ntodo:\n[1] Merge. (waits on builder)\n[2] Ask. (waiting on the user)\n');
   });
   it('writes each rewrite its own file, never over an earlier one', async () => {
     const disk = new Map<string, string>();
-    const fs = { exists: async (p: string) => disk.has(p), write: async (p: string, t: string) => void disk.set(p, t), read: async (p: string) => disk.get(p)!, rename: async (from: string, to: string) => void (disk.set(to, disk.get(from)!), disk.delete(from)), remove: async () => {}, mtime: async () => 0 } as Fs;
+    const fs = { exists: async (p: string) => disk.has(p), write: async (p: string, t: string) => void disk.set(p, t), read: async (p: string) => disk.get(p)!, rename: async (from: string, to: string) => void (disk.set(to, disk.get(from)!), disk.delete(from)), remove: async () => {} } as Fs;
     expect([await replacedSave(fs, '/s', held()), await replacedSave(fs, '/s', emptyHeld())]).toEqual(['/s/frontier-replaced.md', '/s/frontier-replaced.2.md']);
     expect([...disk.entries()]).toEqual([['/s/frontier-replaced.md', REPLACED], ['/s/frontier-replaced.2.md', 'The replaced frontier held nothing.\n']]);
   });
@@ -137,8 +107,7 @@ describe('the replaced frontier saved whole', () => {
 
 // The flow through the adapter: the same door as a handoff_compaction call, its state on disk.
 const FORWARD = 'mcp__handoff-compaction__handoff_compaction', A1 = 'a1b2c3d4e5';
-const SECTIONS = { goals: { add: ['Ship U5.'] }, next: 'Wire session.compact.', done: { add: ['The fake.'] }, remaining: { add: ['The adapter.'] } }; // 50 characters: 25 tokens
-const FRONTIER = '## Goals\n[1] Ship U5.\n\n## Remaining\n[1] The adapter.\n\n## Done\n[1] The fake.\n\n## Next\nWire session.compact.';
+const FRONTIER = '## T1 U5\ngoals:\n[1] Ship U5.\ntodo:\n[2] The adapter.\ndone:\n[3] The fake.\n\n## next\nWire session.compact.'; // SECTIONS in a wake: 50 characters, 25 tokens
 type Fake = ReturnType<typeof fakeEngine>;
 const fakes: Fake[] = [], disks = new Map<Fake, Record<string, FileEntry>>();
 afterEach(() => {
@@ -187,16 +156,16 @@ describe('the over-sized frontier through the adapter', () => {
     await call(f, FORWARD, 'tu-h', { ...SECTIONS, keep_skills: [] });
     await install(f, 'tu-h');
     await step(f, 30_000);
-    const first = ((await call(f, FORWARD, 'tu-r1', { rewrite: true, goals: ['Ship U5.'], next: 'Wire session.compact.', done: ['The fake.'], remaining: ['The adapter.'], findings: ['xxxxxxxxxx'], keep_skills: [] })).result as string).split('\n');
-    expect(first.slice(0, 7)).toEqual(['Frontier rewritten: 3 → 4 items, 25 → 30 tokens', 'goals: 1 → 1 items, 4 → 4 tokens', 'done: 1 → 1 items, 5 → 5 tokens', 'remaining: 1 → 1 items, 6 → 6 tokens', 'findings: 0 → 1 items, 0 → 5 tokens', 'Still over-sized: 30 tokens, over the 20 limit. It is stored as sent; your next compaction call is handoff_compaction with "rewrite": true again.', `The frontier you replaced is saved whole in ${root(f)}/frontier-replaced.md.`]);
-    const second = ((await call(f, FORWARD, 'tu-r2', { rewrite: true, goals: ['Ship.'], next: 'Go.', done: ['The fake.'], keep_skills: [] })).result as string).split('\n');
-    expect(second.slice(0, 6)).toEqual(['Frontier rewritten: 4 → 2 items, 30 → 9 tokens', 'goals: 1 → 1 items, 4 → 3 tokens', 'done: 1 → 1 items, 5 → 5 tokens', 'remaining: 1 → 0 items, 6 → 0 tokens', 'findings: 1 → 0 items, 5 → 0 tokens', `The frontier you replaced is saved whole in ${root(f)}/frontier-replaced.2.md.`]);
+    const first = ((await call(f, FORWARD, 'tu-r1', { rewrite: true, changes: `${SECTIONS.changes.replace('\nnext', '\nknown:\n+ xxxxxxxxxx\nnext')}`, keep_skills: [] })).result as string).split('\n');
+    expect(first.slice(0, 4)).toEqual(['Frontier rewritten: 3 → 4 items, 25 → 30 tokens', 'T1 U5: 3 → 4 items, 15 → 20 tokens', 'Still over-sized: 30 tokens, over the 20 limit. It is stored as sent; your next compaction call is handoff_compaction with "rewrite": true again.', `The frontier you replaced is saved whole in ${root(f)}/frontier-replaced.md.`]);
+    const second = ((await call(f, FORWARD, 'tu-r2', { rewrite: true, changes: '## T1 U5\ngoals:\n+ Ship.\ndone:\n+ The fake.\nnext: Go.', keep_skills: [] })).result as string).split('\n');
+    expect(second.slice(0, 3)).toEqual(['Frontier rewritten: 4 → 2 items, 30 → 9 tokens', 'T1 U5: 4 → 2 items, 20 → 7 tokens', `The frontier you replaced is saved whole in ${root(f)}/frontier-replaced.2.md.`]);
     expect(fileText(f, 'frontier-replaced.md')).toBe(`${FRONTIER}\n`);
-    expect(fileText(f, 'frontier-replaced.2.md')).toBe('## Goals\n[2] Ship U5.\n\n## Remaining\n[2] The adapter.\n\n## Findings\n[1] xxxxxxxxxx\n\n## Done\n[2] The fake.\n\n## Next\nWire session.compact.\n');
+    expect(fileText(f, 'frontier-replaced.2.md')).toBe('## T1 U5\ngoals:\n[1] Ship U5.\ntodo:\n[2] The adapter.\ndone:\n[3] The fake.\nknown:\n[4] xxxxxxxxxx\n\n## next\nWire session.compact.\n');
     expect(await stored(f)).toEqual([[false, true], [true, true], [true, false]]);
     await step(f, 130_000);
     const wake = await install(f, 'tu-r2');
-    expect(wake).toContain(`=== frontier ===\n## Goals\n[3] Ship.\n\n## Done\n[3] The fake.\n\n## Next\nGo.\n=== end of frontier ===\n\nThe frontier your rewrite call replaced is saved whole, every list numbered as it was, in ${root(f)}/frontier-replaced.2.md; the frontier each earlier rewrite replaced is beside it, as frontier-replaced*.md.`);
+    expect(wake).toContain(`=== frontier ===\n## T1 U5\ngoals:\n[5] Ship.\ndone:\n[3] The fake. [1 round unchanged]\n\n## next\nGo.\n=== end of frontier ===\n\nThe frontier your rewrite call replaced is saved whole, every item under its number, in ${root(f)}/frontier-replaced.2.md; the frontier each earlier rewrite replaced is beside it, as frontier-replaced*.md.`);
     expect(wake.includes('ATTENTION')).toBe(false);
   });
 
@@ -207,7 +176,7 @@ describe('the over-sized frontier through the adapter', () => {
     await install(f, 'tu-h');
     await step(f, 30_000);
     const shown = f.texts();
-    await call(f, FORWARD, 'tu-r1', { rewrite: true, goals: ['Ship.'], next: 'Go.', keep_skills: [] });
+    await call(f, FORWARD, 'tu-r1', { rewrite: true, changes: '## T1 U5\ngoals:\n+ Ship.\nnext: Go.', keep_skills: [] });
     expect(f.texts()).toEqual(shown);
     expect((await rows(f)).filter((row) => row.event === 'hook-aborted').map((row) => [row.where, row.file])).toEqual([['applyForward', 'frontier-replaced']]);
   });
@@ -219,7 +188,7 @@ describe('the over-sized frontier through the adapter', () => {
     (await f.dispatch('tool.call', { tool: FORWARD, tool_use_id: id, ...who(agentId), ...input }, async () => ({ result: 'not ours' }))).result as string;
   const ask = (f: Fake, agentId: string | undefined, id: string) => f.dispatch('session.compact', { trigger: 'auto', ...who(agentId), messages: transcript(id) }, async () => ({ skip: 'native ran' }));
   const folder = (f: Fake, agentId?: string) => (agentId === undefined ? join(root(f), '../..') : root(f));
-  const REWRITE = { rewrite: true, goals: ['Ship.'], next: 'Go.', keep_skills: [] };
+  const REWRITE = { rewrite: true, changes: '## T1 U5\ngoals:\n+ Ship.\nnext: Go.', keep_skills: [] };
 
   it.each<[string, string, string | undefined]>([
     ['of a sub-agent no notice asked', '1000', A1],
@@ -235,7 +204,7 @@ describe('the over-sized frontier through the adapter', () => {
     const shown = JSON.stringify(callRow({ tool: FORWARD, input: REWRITE, output: result, isErrored: false }));
     expect([shown.includes(' · compacts'), shown.includes('nothing compacts')]).toEqual([true, false]);
     expect(disks.get(f)![join(folder(f, agentId), 'frontier-replaced.md')]?.content).toBe(`${FRONTIER}\n`);
-    expect((await ask(f, agentId, 'tu-r')).messages.map((m: { text: string }) => m.text).join('\n')).toContain('=== frontier ===\n## Goals\n[2] Ship.\n\n## Next\nGo.\n=== end of frontier ===');
+    expect((await ask(f, agentId, 'tu-r')).messages.map((m: { text: string }) => m.text).join('\n')).toContain('=== frontier ===\n## T1 U5\ngoals:\n[4] Ship.\n\n## next\nGo.\n=== end of frontier ===');
     expect((await rows(f)).filter((row) => row.event === 'stored').map((row) => [row.rewrite ?? false, row.compacts, row.forced ?? false])).toEqual([[false, false, false], [true, true, true]]);
   });
 
@@ -252,15 +221,15 @@ describe('the over-sized frontier through the adapter', () => {
     const f = await begin('1000');
     await step(f, 10_000);
     await forward(f, A1, 'tu-h', { ...SECTIONS, keep_skills: [] });
-    const result = await forward(f, A1, 'tu-r', { rewrite: true, next: 'Go.', keep_skills: [] });
+    const result = await forward(f, A1, 'tu-r', { rewrite: true, changes: 'next: Go.', keep_skills: [] });
     expect([result.includes('rewrite held no item: your frontier stays'), result.includes('Nothing compacts'), result.includes('Frontier rewritten')]).toEqual([true, true, false]);
-    expect([result.includes('(goals 1, done 1, remaining 1)'), fileText(f, 'frontier-replaced.md')]).toEqual([true, undefined]);
+    expect([result.includes('(T1 U5 3)'), fileText(f, 'frontier-replaced.md')]).toEqual([true, undefined]);
   });
 
   it('a rewrite without its next waits one request before it installs, as any call does', async () => {
     const f = await begin('1000');
     await step(f, 10_000);
-    expect(await forward(f, A1, 'tu-r', { rewrite: true, goals: ['Ship.'], keep_skills: [] })).toContain('without next');
+    expect(await forward(f, A1, 'tu-r', { rewrite: true, changes: '## T1 U5\ngoals:\n+ Ship.', keep_skills: [] })).toContain('without next');
     expect((await ask(f, A1, 'tu-r')).skip).toContain('for one request');
     expect((await ask(f, A1, 'tu-r')).messages).toBeDefined();
   });

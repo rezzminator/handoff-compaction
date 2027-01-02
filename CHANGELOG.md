@@ -6,7 +6,9 @@ Every release of handoff-compaction, named sub-agent-compact before 1.0.0. Versi
 
 ### Changed
 
-- **A `handoff_compaction` call sends its changes as plain lines.** One text, `changes`, takes the place of an object for each list: `+` adds an item, `- 2` removes one, `[2]` rewrites it, and `[2b]` changes one sentence of it and leaves the rest. A call that still sends the lists as fields is read as before.
+- **Breaking: the handoff holds a thread for each piece of work.** Each thread keeps its own goals, steps left, finished steps, rulings and findings; your orders and the places are shared, and a finished thread becomes one line. A handoff stored before is read into threads when it loads, and a version before this one cannot read it back.
+- **Breaking: a `handoff_compaction` call sends its changes as plain lines.** One text, `changes`, takes the place of a field for each list: `+` adds an item, `x 2` ticks one off, `- 2` removes one, `[2]` rewrites it, and `[2b]` changes one sentence of it and leaves the rest. A list sent as a field is no longer read: the reply asks for it in `changes`.
+- A call's row shows each thread with its lists, a parked one folded to one line.
 - **A notice shows the model its frontier as it stands**, each sentence with its letter, so it changes what is out of date right there. An over-sized frontier, which is to be rewritten, is not shown.
 - The omp extension installs from the enabled plugin. Existing handoffs and settings stay in place.
 

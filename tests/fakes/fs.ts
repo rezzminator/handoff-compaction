@@ -1,12 +1,10 @@
-// The plugin's file seam (disk.ts `Fs`) in memory, as `$.fs` answers it, each write a step of its own clock (`mtimes`): a missing file rejects as the host does, an Error whose message ends in ENOENT and with no `code`; `fail` makes a path's write or read reject with that error.
+// The plugin's file seam (disk.ts `Fs`) in memory, as `$.fs` answers it: a missing file rejects as the host does, an Error whose message ends in ENOENT and with no `code`; `fail` makes a path's write or read reject with that error.
 import type { Fs } from '../../plugins/handoff-compaction/src/disk.ts';
 
-export function memFs(files: Record<string, string> = {}, fail: { write?: Record<string, string>; read?: Record<string, string>; rename?: Record<string, string>; remove?: Record<string, string> } = {}, mtimes: Record<string, number> = {}): Required<Fs> & { files: Record<string, string>; mtimes: Record<string, number> } {
+export function memFs(files: Record<string, string> = {}, fail: { write?: Record<string, string>; read?: Record<string, string>; rename?: Record<string, string>; remove?: Record<string, string> } = {}): Required<Fs> & { files: Record<string, string> } {
   const enoent = (path: string) => new Error(`handoff-compaction: $.fs.read(${path}) failed: ENOENT`);
-  let clock = Math.max(0, ...Object.values(mtimes));
   return {
     files,
-    mtimes,
     read: async (path) => {
       if (fail.read?.[path] !== undefined) throw new Error(fail.read[path]);
       if (!(path in files)) throw enoent(path);
@@ -20,25 +18,19 @@ export function memFs(files: Record<string, string> = {}, fail: { write?: Record
         throw new Error(fail.write![failing]);
       }
       files[path] = text;
-      mtimes[path] = ++clock;
     },
     exists: async (path) => path in files,
     /** `fail.rename` is keyed by the target path. */
     rename: async (from, to) => {
       if (fail.rename?.[to] !== undefined) throw new Error(fail.rename[to]);
       if (!(from in files)) throw enoent(from);
-      (files[to] = files[from]!), (mtimes[to] = mtimes[from] ?? ++clock);
-      delete files[from], delete mtimes[from];
+      files[to] = files[from]!;
+      delete files[from];
     },
     remove: async (path) => {
       if (fail.remove?.[path] !== undefined) throw new Error(fail.remove[path]);
       if (!(path in files)) throw enoent(path);
-      delete files[path], delete mtimes[path];
-    },
-    /** A file given no time was written before every write here. */
-    mtime: async (path) => {
-      if (!(path in files)) throw enoent(path);
-      return mtimes[path] ?? 0;
+      delete files[path];
     },
   };
 }

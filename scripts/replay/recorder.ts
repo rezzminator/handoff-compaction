@@ -131,14 +131,13 @@ function envSet($: EngineInterface, name: string, value: string | undefined): un
 }
 
 /** The plugin's state keys: Claude Code requires each ref's plugin and key as string literals, so each is spelled out; `tests/replay.test.ts` holds this list to the adapter's. */
-export const STATE_KEYS = ['calls', 'cards', 'copies', 'orders', 'prompts', 'shells', 'skills', 'tasks'] as const;
+export const STATE_KEYS = ['calls', 'cards', 'copies', 'prompts', 'shells', 'skills', 'tasks'] as const;
 
 function stateGet($: EngineInterface, ref: { key: string; id?: string }): unknown {
   switch (ref.key) {
     case 'calls': return $.state.get({ plugin: 'handoff-compaction', key: 'calls' } as never);
     case 'cards': return $.state.get({ plugin: 'handoff-compaction', key: 'cards' } as never);
     case 'copies': return $.state.get({ plugin: 'handoff-compaction', key: 'copies' } as never);
-    case 'orders': return $.state.get({ plugin: 'handoff-compaction', key: 'orders', id: ref.id } as never);
     case 'prompts': return $.state.get({ plugin: 'handoff-compaction', key: 'prompts', id: ref.id } as never);
     case 'shells': return $.state.get({ plugin: 'handoff-compaction', key: 'shells' } as never);
     case 'skills': return $.state.get({ plugin: 'handoff-compaction', key: 'skills', id: ref.id } as never);
@@ -152,7 +151,6 @@ function stateSet($: EngineInterface, ref: { key: string; id?: string }, value: 
     case 'calls': return $.state.set({ plugin: 'handoff-compaction', key: 'calls' } as never, value as never);
     case 'cards': return $.state.set({ plugin: 'handoff-compaction', key: 'cards' } as never, value as never);
     case 'copies': return $.state.set({ plugin: 'handoff-compaction', key: 'copies' } as never, value as never);
-    case 'orders': return $.state.set({ plugin: 'handoff-compaction', key: 'orders', id: ref.id } as never, value as never);
     case 'prompts': return $.state.set({ plugin: 'handoff-compaction', key: 'prompts', id: ref.id } as never, value as never);
     case 'shells': return $.state.set({ plugin: 'handoff-compaction', key: 'shells' } as never, value as never);
     case 'skills': return $.state.set({ plugin: 'handoff-compaction', key: 'skills', id: ref.id } as never, value as never);

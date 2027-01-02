@@ -3,7 +3,7 @@
 // lists and unlists entries, and copies every value that leaves (overwritten or removed) to `history/storage/`. The
 // file API has no move or delete, so a removed entry's file stays in `storage/`, unlisted.
 import { absent, STORAGE_DIR, type Fs, type PartyFiles } from './disk';
-import { isObject, kind } from '../core/frontier';
+import { isObject, kind } from '../core/values';
 import { num, type StorageEntry } from './lists';
 
 /** The longest name before `.md`: a longer one is cut, so the file's name stays under every file system's 255-byte limit. */

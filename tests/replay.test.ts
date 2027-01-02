@@ -11,8 +11,7 @@ import { ANSWERS, SYNTHETIC_HANDLE, SYNTHETIC_MODEL, loadFixture, invocations, r
 import { DRAWN, ENV_NAMES, PATHS, PART_CHARS, RECORDED, STATE_KEYS, register as recorder, rowFiles, type Row } from '../scripts/replay/recorder.ts';
 import { contextTokens } from '../plugins/handoff-compaction/src/decide.ts';
 import { applyCall, parseCall, toolInput } from '../plugins/handoff-compaction/src/frontier.ts';
-import { emptyHeld, roundPassed } from '../plugins/handoff-compaction/src/lists.ts';
-import { renderFrontier } from '../plugins/handoff-compaction/src/goals.ts';
+import { emptyHeld, renderFrontier, roundPassed } from '../plugins/handoff-compaction/src/lists.ts';
 import { WAKE_OPENING, type WakeCard } from '../plugins/handoff-compaction/src/wake-row.ts';
 import { resolveOptions, subagentWindow } from '../plugins/handoff-compaction/src/options.ts';
 import { askPointOf, partyMarks } from '../plugins/handoff-compaction/src/window.ts';
@@ -46,16 +45,17 @@ const frontierOf = (view: View, call: Invocation): string => {
     .reduce((held, t) => (t.hook === 'tool.call' ? applyCall(held, parseCall(toolInput(t.input))).held : roundPassed(held)), emptyHeld()));
 };
 /**
- * Whether a wake carries `frontier` verbatim. A recorded wake was rendered by the build that recorded it, before the
- * frontier was shown as `## Goals` (2.1.336: `## Objective`, then each list in its own order): it must carry the same
- * sections, each whole, in any order, its objective read as goal 1, the goal a stored objective loads as.
+ * Whether a wake carries `frontier` verbatim. A recorded wake was rendered by the build that recorded it, before threads
+ * (2.1.336: `## Objective`, then ten flat lists, each numbered from 1): it must hold the same texts, each as often and
+ * as many rounds old, whatever its heading and number; that build gave its objective no rounds.
  */
 const carriesFrontier = (wake: string, frontier: string, recorded: boolean): boolean => {
   if (!recorded) return wake.includes(`=== frontier ===\n${frontier}\n=== end of frontier ===`);
   const from = wake.indexOf('=== frontier ===\n'), to = wake.indexOf('\n=== end of frontier ===', from);
   if (from < 0 || to < 0) return false;
-  const sections = (text: string): string[] => text.split(/\n\n(?=## )/).map((s) => s.replace(/^## Objective\n/, '## Goals\n[1] ')).sort();
-  return JSON.stringify(sections(wake.slice(from + '=== frontier ===\n'.length, to))) === JSON.stringify(sections(frontier));
+  const said = (text: string): string[] => text.split('\n').filter((line) => line !== '' && !/^## |^(goals|todo|done|rulings|known):$/.test(line)).map((line) => line.replace(/^\[\d+\] /, '')).sort();
+  const today = frontier.replace(/(?<=\ngoals:\n.*) \[\d+ rounds? unchanged\]$/m, '');
+  return JSON.stringify(said(wake.slice(from + '=== frontier ===\n'.length, to))) === JSON.stringify(said(today));
 };
 /** What a delivery reaching a sub-agent mid-turn (`session.append` door `delivery`) says: its row's text blocks. */
 const delivered = (inv: Invocation): string => (inv.input?.message?.content ?? []).filter((b: any) => b?.type === 'text' && typeof b.text === 'string').map((b: any) => b.text).join('\n');
@@ -163,8 +163,8 @@ export const INVARIANTS: Record<Name, (view: View, recorded: boolean) => Verdict
       }
       for (const c of view.filter((i) => party(i.input) === `agent:${spawn.nextResult!.result.agentId}` && wakeOf(i) !== undefined)) {
         subjects++;
-        // A woken sub-agent either reads that its brief is not carried, over a frontier holding a goal and a next, and the brief stands nowhere in its wake, or it reads the brief whole (every wake of the recording's build, before its facts).
-        const wake = texts(wakeOf(c)!), task = wake.includes('Your brief is not carried: ') && wake.includes('\n## Goals\n[') && wake.includes('\n## Next\n');
+        // A woken sub-agent either reads that its brief is not carried, over a frontier holding a thread's goal and a next, and the brief stands nowhere in its wake, or it reads the brief whole (every wake of the recording's build, before its facts).
+        const wake = texts(wakeOf(c)!), task = wake.includes('Your brief is not carried: ') && wake.includes('\ngoals:\n[') && wake.includes('\n## next\n');
         if (task === wake.includes(spawn.input.prompt)) failures.push(`I6 ${at(c)}: the wake ${task ? `says agent.spawn #${spawn.id}'s prompt is not carried, and carries it` : `neither carries agent.spawn #${spawn.id}'s prompt nor holds its task in the frontier`}`);
       }
     }

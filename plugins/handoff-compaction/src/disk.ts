@@ -1,19 +1,20 @@
 // The files that keep one party's frontier and the plugin's own state across a plugin reload and a restart, under
 // `$HOME/.local/state/handoff-compaction/{project}/{session id}/` (a sub-agent's under `agents/{agent id}/`):
-// `frontier.json`, every list and text whole; `state.json`, the party's floor, its count of compactions installed, its
+// `frontier.json`, the frontier whole; `state.json`, the party's floor, its count of compactions installed, its
 // model switch (model-switch.ts) and the plugin's own values for it (`PartyFiles.keep`); the storage listing and files; the
-// history every value that left is appended to; the facts journal (ledger-journal.ts). They are the plugin's one
+// history every value that left is appended to (`history/items.jsonl`); the facts journal (ledger-journal.ts). They are the plugin's one
 // source of truth: a new process or a reloaded plugin reads them back. Every whole-file write goes to a temporary file
 // beside its name, then is renamed over it (`writeWhole`), so no reader finds one part written.
 // The plugin alone writes them; a session's whole folder goes only by state-retention.ts, 30 days after its last change. A file that cannot be written loses no change: it stays dirty
 // in memory and the next call writes it again. Pure but for the file calls, which arrive as `Fs`.
+import { emptyFrontier, itemsOf, upgrade, type Flat, type Frontier, type Item } from '../core/frontier';
 import { titleOf } from '../core/items';
-import { LISTS, type Item, type List, type ListName } from '../core/frontier';
-import { emptyHeld, listApply, TEXTS, type Held, type Left, type StorageEntry, type TextName } from './lists';
+import { isObject } from '../core/values';
+import type { Held, Left, StorageEntry } from './lists';
 import { switchRead } from './model-switch';
 
-/** The file calls the adapter hands in: `$.fs.read`, `$.fs.write` (which creates directories), `$.fs.exists`, `$.fs.rename` (one step, over a file at its target), `$.fs.remove` and `mtime`, `$.fs.stat`'s `mtimeMs` (rejecting for a missing path). `rename` and `remove` are absent on a Claude Code whose API lacks them (lacked-calls.ts). The API has no append: a file that grows is written whole. */
-export type Fs = { read: (path: string) => Promise<string>; write: (path: string, text: string) => Promise<void>; exists: (path: string) => Promise<boolean>; rename?: (from: string, to: string) => Promise<void>; remove?: (path: string) => Promise<void>; mtime: (path: string) => Promise<number> };
+/** The file calls the adapter hands in: `$.fs.read`, `$.fs.write` (which creates directories), `$.fs.exists`, `$.fs.rename` (one step, over a file at its target) and `$.fs.remove`. `rename` and `remove` are absent on a Claude Code whose API lacks them (lacked-calls.ts). The API has no append: a file that grows is written whole. */
+export type Fs = { read: (path: string) => Promise<string>; write: (path: string, text: string) => Promise<void>; exists: (path: string) => Promise<boolean>; rename?: (from: string, to: string) => Promise<void>; remove?: (path: string) => Promise<void> };
 
 let temps = 0;
 /** How often a whole-file write is tried while Claude Code refuses it with `EBUSY`. */
@@ -83,33 +84,29 @@ const tryRemove = async (fs: Fs, path: string): Promise<void> => { try { await f
 
 /** Where every session's folder lives, under the home directory. */
 export const STATE_DIR = '.local/state/handoff-compaction';
-/** What a change marks due: a list, a text, the places map, the storage listing, and the parts of `state.json`; `objective`, the text goals replaced, is only read (`load`). */
-export type FileKey = ListName | TextName | 'objective' | 'places' | 'storage' | 'rounds' | 'floor' | 'modelSwitch' | 'kept';
-/** Every list and text, whole, with each list's next number. */
+/** What a change marks due: the frontier, the storage listing, and the parts of `state.json`. */
+export type FileKey = 'frontier' | 'storage' | 'rounds' | 'floor' | 'modelSwitch' | 'kept';
+/** Orders, places, threads, closed threads and next, whole, with the next numbers. */
 export const FRONTIER_FILE = 'frontier.json';
 /** The party's floor, round count and model switch, and the plugin's own values for it (`PartyFiles.keep`). */
 export const STATE_FILE = 'state.json';
 /** The file each key lives in, relative to the party's folder. */
-export const fileOf = (key: FileKey): string => (key === 'storage' ? 'storage.json' : hasHistory(key) || key === 'objective' || key === 'places' ? FRONTIER_FILE : STATE_FILE);
-/** The layout before `frontier.json` and `state.json`, one file per key: read once when the new file is absent, then moved to `LEGACY_DIR` once the new one is written (`PartyFiles.load`). */
-/** Where a migration moves the old layout's files, under the same names: never read again; moving them back to the folder's root rolls the folder back for the earlier build. */
-export const LEGACY_DIR = 'history/legacy-layout';
-const OLD_FILE: Record<Exclude<FileKey, 'storage' | 'kept' | 'places'>, string> = {
-  orders: 'orders.json',
-  ...(Object.fromEntries([...LISTS.filter((l) => l !== 'orders'), ...TEXTS, 'objective'].map((k) => [k, `data/${k}.json`])) as Record<Exclude<ListName | TextName | 'objective', 'orders'>, string>),
-  rounds: 'rounds.json',
-  floor: 'floor.json',
-  modelSwitch: 'model-switch.json',
-};
-/** A list or a text: each value that left it is appended to `history/`; the others are written over. */
-const hasHistory = (key: FileKey): key is ListName | TextName => (LISTS as readonly string[]).includes(key) || (TEXTS as readonly string[]).includes(key);
+export const fileOf = (key: FileKey): string => (key === 'storage' ? 'storage.json' : key === 'frontier' ? FRONTIER_FILE : STATE_FILE);
+/** The flat lists `frontier.json` held before threads. */
+const FLAT_LISTS = ['orders', 'goals', 'remaining', 'blocked', 'done', 'decisions', 'findings'] as const;
+/**
+ * The layout before `frontier.json` and `state.json`, one file per key: read when the new file is missing, and left where
+ * it is, as the new file then wins every later load.
+ */
+const OLD_FRONTIER: Record<string, string> = { orders: 'orders.json', ...Object.fromEntries([...FLAT_LISTS.slice(1), 'next', 'objective'].map((k) => [k, `data/${k}.json`])) };
+const OLD_STATE: Record<string, string> = { rounds: 'rounds.json', floor: 'floor.json', modelSwitch: 'model-switch.json' };
 export const STORAGE_DIR = 'storage';
 /** What a file that could not be read at load means for the party, as the line naming it ends. */
 export const UNREAD_MEANS = 'it is shown empty and left as it is until a call changes it';
 /** What a torn file read from its whole copy means, as the line naming it ends. */
 export const COPY_MEANS = 'a write to it was cut short, so the whole copy beside it was read in its place';
-/** One history file per list and text, one JSON line appended per value that left. */
-export const historyFile = (key: ListName | TextName): string => `history/${key}.jsonl`;
+/** Each value that left the frontier, one JSON line appended (lists.ts `Left`). */
+export const HISTORY_FILE = 'history/items.jsonl';
 
 const message = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 /**
@@ -148,21 +145,67 @@ const isInt = (v: unknown): v is number => Number.isInteger(v) && (v as number) 
 /** An item's `added` as the plugin writes it, an ISO 8601 UTC time; anything else is dropped at load. */
 const isAdded = (v: unknown): v is string => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/.test(v) && !Number.isNaN(Date.parse(v));
 
-/** A live list file's value, or undefined when it is not one. `next_id` is raised past every live number, so none is reused. */
-function asList(v: unknown): List | undefined {
-  if (typeof v !== 'object' || v === null) return undefined;
-  const { next_id, items } = v as Record<string, unknown>;
-  if (!isInt(next_id) || !Array.isArray(items) || !items.every((i) => typeof i === 'object' && i !== null && isInt(i.id) && typeof i.text === 'string')) return undefined;
-  const kept = items.map(({ id, text, round, added, waits, title }) => ({ id: id as number, text: text as string, ...(isInt(round) ? { round } : {}), ...(isAdded(added) ? { added } : {}), ...(typeof waits === 'string' && waits.trim() !== '' ? { waits } : {}), ...(titleOf(title) !== undefined ? { title: titleOf(title)! } : {}) }));
-  return { next_id: Math.max(next_id, ...kept.map((i) => i.id + 1)), items: kept };
+const isText = (v: unknown): v is string => typeof v === 'string' && v.trim() !== '';
+
+/** The stored items that can be read, each field checked; `bad` is told of every other one. */
+function itemsRead(v: unknown, kinds: readonly Item['kind'][], name: string, bad: (what: string) => void): Item[] {
+  if (v === undefined) return [];
+  if (!Array.isArray(v)) return (bad(`${name} is not a list`), []);
+  return v.flatMap((i: unknown) => {
+    if (!isObject(i) || !isInt(i.id) || typeof i.text !== 'string' || !kinds.some((k) => k === i.kind)) return (bad(`an item of ${name} has no number, text or kind`), []);
+    return [{
+      id: i.id, kind: i.kind as Item['kind'], text: i.text, round: isInt(i.round) ? i.round : 0,
+      ...(titleOf(i.title) === undefined ? {} : { title: i.kind === 'place' ? (i.title as string) : titleOf(i.title)! }),
+      ...(i.done === true ? { done: true as const } : {}), ...(isAdded(i.added) ? { added: i.added } : {}), ...(isText(i.waits) ? { waits: i.waits } : {}),
+    }];
+  });
 }
-/** The highest number an unparsable live list's text still names: its items' ids and, less one, its next number. */
-function rawMax(raw: string | undefined): number {
-  let max = 0;
-  for (const m of (raw ?? '').matchAll(/"(next_id|id)"\s*:\s*(\d+)/g)) max = Math.max(max, Number(m[2]) - (m[1] === 'next_id' ? 1 : 0));
-  return max;
+
+/** The frontier a stored value holds, one from before threads upgraded; `bad` is told of each part that cannot be read, which is left out. */
+function frontierRead(v: Record<string, unknown>, bad: (what: string) => void): Frontier {
+  if (!('threads' in v)) return flatRead(v, bad);
+  const f = emptyFrontier();
+  f.orders = itemsRead(v.orders, ['order'], 'orders', bad);
+  f.places = itemsRead(v.places, ['place'], 'places', bad);
+  for (const t of listRead(v.threads, 'threads', bad)) {
+    if (isObject(t) && isInt(t.id) && typeof t.name === 'string') f.threads.push({ id: t.id, name: t.name, items: itemsRead(t.items, ['goal', 'todo', 'ruling', 'known'], `thread ${t.id}`, bad) });
+    else bad('a thread has no number or name');
+  }
+  for (const c of listRead(v.closed, 'closed', bad)) {
+    if (isObject(c) && isInt(c.id) && typeof c.name === 'string' && typeof c.text === 'string') f.closed.push({ id: c.id, name: c.name, text: c.text });
+    else bad('a closed thread has no number, name or text');
+  }
+  if (isText(v.next)) f.next = v.next;
+  else if (v.next !== undefined && v.next !== null) bad('next is not a text');
+  if (isObject(v.was)) f.was = Object.fromEntries(Object.entries(v.was).filter((e): e is [string, number] => isInt(e[1])));
+  f.next_id = Math.max(isInt(v.next_id) ? v.next_id : 1, ...itemsOf(f).map((i) => i.id + 1));
+  f.next_thread = Math.max(isInt(v.next_thread) ? v.next_thread : 1, ...[...f.threads, ...f.closed].map((t) => t.id + 1));
+  return f;
 }
-const asText = (v: unknown): string | undefined => (typeof v === 'object' && v !== null && typeof (v as Record<string, unknown>).text === 'string' ? ((v as Record<string, unknown>).text as string) : undefined);
+const listRead = (v: unknown, name: string, bad: (what: string) => void): unknown[] => (Array.isArray(v) ? v : (v !== undefined && bad(`${name} is not a list`), []));
+
+/** A frontier of flat lists (`{next_id, items}` each), a places map, next, and in the earliest builds an objective, which is its goal, as threads. */
+function flatRead(v: Record<string, unknown>, bad: (what: string) => void): Frontier {
+  const lists: Flat['lists'] = {};
+  for (const name of FLAT_LISTS) {
+    if (v[name] === undefined) continue;
+    const items = isObject(v[name]) ? v[name].items : null;
+    lists[name] = itemsRead(Array.isArray(items) ? items.map((i: unknown) => (isObject(i) ? { ...i, kind: 'known' } : i)) : items, ['known'], name, bad); // a flat item had no kind: `upgrade` gives it its list's
+  }
+  const text = (name: string): string | undefined => {
+    const t = isObject(v[name]) ? v[name].text : v[name]; // the layout before frontier.json held `{text}`
+    if (t !== undefined && t !== null && typeof t !== 'string') bad(`${name} is not a text`);
+    return isText(t) ? t : undefined;
+  };
+  const objective = text('objective'), next = text('next'), places: Record<string, string> = {};
+  if (objective !== undefined && (lists.goals === undefined || !('length' in lists.goals) || lists.goals.length === 0)) lists.goals = [{ id: 1, text: objective }];
+  if (v.places !== undefined && !isObject(v.places)) bad('places is not a map');
+  for (const [key, at] of Object.entries(isObject(v.places) ? v.places : {})) if (typeof at === 'string') places[key] = at; else bad(`place ${key} is not a text`);
+  return upgrade({ lists, places, ...(next === undefined ? {} : { next }) });
+}
+/** The next number a text that cannot be read as JSON leaves free: past its items' own, its `next_id` and, for threads, its `next_thread`. */
+const rawNext = (raw: string, name: 'next_id' | 'next_thread'): number =>
+  Math.max(1, ...[...raw.matchAll(/"(next_id|next_thread|id)"\s*:\s*(\d+)/g)].flatMap((m) => (m[1] === name ? [Number(m[2])] : m[1] === 'id' && name === 'next_id' ? [Number(m[2]) + 1] : [])));
 const asStorage = (v: unknown): StorageEntry[] | undefined => (Array.isArray(v) && v.every((e) => typeof e === 'object' && e !== null && typeof e.name === 'string' && typeof e.description === 'string') ? v.map(({ name, description }) => ({ name, description })) : undefined);
 
 /** A problem a file call met: the file, relative to the party's folder, and the error; `copy`, a load read its whole copy instead, so nothing is lost. */
@@ -176,140 +219,96 @@ export class PartyFiles {
   readonly dirty = new Set<FileKey>();
   /** Keys whose value could not be read at load: shown empty, and not written until a call changes their file. */
   readonly unreadable = new Set<FileKey>();
-  /** Files that could not be read at load, by the file now holding their keys: each is copied to `history/unreadable/` before the first write of that file. */
+  /** Files that could not be read whole at load, by the file now holding their keys: each is copied to `history/unreadable/` before the first write of that file. */
   private readonly unreadFiles = new Map<string, Set<string>>();
-  /** The old layout's files read at load, by the new file holding their keys: moved to `LEGACY_DIR` once it is written. */
-  private readonly oldFiles = new Map<string, string[]>();
   /** The plugin's own values `state.json` keeps beside the floor (`keep`): what was read at load, then what was kept since. */
   private kept: Record<string, unknown> = {};
-  /** History lines not yet appended, by history file. */
-  readonly history = new Map<string, string[]>();
+  /** History lines not yet appended. */
+  readonly history: string[] = [];
   /** Storage file writes not yet done, in order: a `save` copies a value that leaves to `history/storage/`, a `write` sets `storage/{name}`. */
   readonly storage: StorageOp[] = [];
-  /** No frontier file (`frontier.json`, or the old layout's `orders.json`) was found at load: the previous build's remembered orders may become the first numbered ones. */
-  ordersAbsent = false;
   /** Neither a frontier file nor a state file, of either layout, was found at load: the party is new to this folder. */
   fresh = false;
   /** The flush now running, which the next one waits for: two at once never write one file in mixed order or mark a change written that neither wrote. */
   private flushing: Promise<FileProblem[]> = Promise.resolve([]);
-  /** A list, text or places map of `frontier.json` that is none, as read: written back as it is until a call changes it. */
-  private readonly badValues = new Map<FileKey, unknown>();
-
   constructor(readonly root: string) {}
 
   /**
-   * The party's held frontier and state from its files. A missing file is empty; one that cannot be read or parsed is empty,
+   * The party's held frontier and state from its files. A missing file is empty; what cannot be read or parsed is left out,
    * named in `problems` and left as it is on disk until its file is next written, which copies it to `history/unreadable/`
-   * first. With `frontier.json` or `state.json` absent, the old layout's files (`OLD_FILE`) are read instead, once: their
-   * keys are due, so the next flush writes the new file and moves them to `LEGACY_DIR`. Every list's next number is past every number its
-   * history holds, and past those an unparsable file's own text names, so none is reused.
+   * first. With `frontier.json` or `state.json` missing, the old layout's files are read instead and the new file is due. A
+   * frontier of flat lists becomes threads (core `upgrade`). Numbers start past every one the history holds and every one an
+   * unparsable file's own text names, so none is reused.
    */
-  async load(fs: Fs): Promise<{ held: Held; problems: FileProblem[]; migrated: string[] }> {
-    const held = emptyHeld(), problems: FileProblem[] = [], migrated: string[] = [];
-    /** `file` could not be read: its keys shown empty, and its text copied to `history/unreadable/` before `into` is first written. */
-    const unread = (keys: readonly FileKey[], file: string, error: string, into: string = fileOf(keys[0]!)): void => {
+  async load(fs: Fs): Promise<{ held: Held; problems: FileProblem[] }> {
+    const problems: FileProblem[] = [];
+    /** `file` could not be read, or `key` in it: its text is copied to `history/unreadable/` before `key`'s file is first written. */
+    const unread = (key: FileKey, file: string, error: string): void => {
       problems.push({ file, error });
-      for (const key of keys) this.unreadable.add(key);
-      this.unreadFiles.set(into, new Set([...(this.unreadFiles.get(into) ?? []), file]));
+      this.unreadable.add(key);
+      this.unreadFiles.set(fileOf(key), new Set([...(this.unreadFiles.get(fileOf(key)) ?? []), file]));
     };
-    const readJson = async (file: string, keys: readonly FileKey[], into?: string): Promise<{ value?: unknown; missing?: true; raw?: string }> => {
+    const readJson = async (file: string, key: FileKey): Promise<{ value?: unknown; missing?: true; raw?: string }> => {
       const path = `${this.root}/${file}`, raw = await fs.read(path).catch((error: unknown) => ({ error }));
-      if (typeof raw !== 'string' && !absent(raw.error)) return (unread(keys, file, message(raw.error), into), {});
+      if (typeof raw !== 'string' && !absent(raw.error)) return (unread(key, file, message(raw.error)), {});
       let reason = 'it is missing';
-      if (typeof raw === 'string') try { return { value: JSON.parse(raw), raw }; } catch (error) { reason = message(error); }
+      if (typeof raw === 'string') try { return { value: JSON.parse(raw) }; } catch (error) { reason = message(error); }
       const beside = await fs.read(`${path}${WHOLE_COPY}`).catch(() => undefined);
       const copy = beside === undefined ? undefined : await Promise.resolve().then(() => ({ value: JSON.parse(beside) as unknown, raw: beside })).catch(() => undefined);
-      if (typeof raw === 'string' && copy === undefined) return (unread(keys, file, reason, into), { raw });
+      if (typeof raw === 'string' && copy === undefined) return (unread(key, file, reason), { raw });
       if (beside === undefined) return { missing: true };
       // A copy cut short with no file beside it is a first save that never landed: said, never read as a party with nothing.
-      if (copy === undefined) return (unread(keys, file, 'it is missing and the whole copy beside it was cut short', into), {});
+      if (copy === undefined) return (unread(key, file, 'it is missing and the whole copy beside it was cut short'), {});
       problems.push({ file, error: reason, copy: true });
       await fs.write(path, copy.raw).then(() => { torn.delete(path); }, () => { torn.add(path); }); // put back before the next save writes over the copy; one refused is written with that save
-      return copy;
+      return { value: copy.value };
     };
-    const mtime = (file: string): Promise<number | undefined> => fs.mtime(`${this.root}/${file}`).catch((error: unknown) => (absent(error) ? undefined : Promise.reject(error)));
-    /**
-     * Each key's value: from its new file, else its old one (`OLD_FILE`), each old file found due for its move after the new
-     * file is written. Both present (a flush cut short between, or an earlier build in another process wrote since), the newer
-     * by mtime wins, named in `migrated`; an old one unreadable then is copied to `history/unreadable/`, the new value kept.
-     */
-    const values = async (file: string, keys: readonly Exclude<FileKey, 'storage' | 'kept' | 'places'>[]): Promise<{ of: (key: string) => { value?: unknown; raw?: string; file: string }; missing: boolean }> => {
-      const whole = await readJson(file, keys), at = whole.missing ? undefined : await mtime(file).catch(() => Infinity); // a new file whose time cannot be read wins
-      const record = typeof whole.value === 'object' && whole.value !== null ? (whole.value as Record<string, unknown>) : undefined;
-      if (whole.value !== undefined && record === undefined) unread(keys, file, 'not an object');
-      const old = new Map<string, { value?: unknown; raw?: string; file: string }>();
-      for (const key of keys) {
-        const oldAt = await mtime(OLD_FILE[key]).catch(() => 0);
-        if (oldAt === undefined) continue;
-        this.oldFiles.set(file, [...(this.oldFiles.get(file) ?? []), OLD_FILE[key]]);
-        this.dirty.add(key);
-        if (at !== undefined && oldAt <= at) continue; // the new file is as new: the old one only goes
-        const read = await readJson(OLD_FILE[key], at === undefined ? [key] : [], file);
-        if (read.missing || (at !== undefined && read.value === undefined)) continue;
-        old.set(key, { ...read, file: OLD_FILE[key] });
-        if (at !== undefined) migrated.push(OLD_FILE[key]);
+    /** A file's record, else the old layout's files as one. */
+    const record = async (key: FileKey, old: Record<string, string>): Promise<{ value: Record<string, unknown>; missing: boolean; raw: string }> => {
+      const whole = await readJson(fileOf(key), key);
+      if (!whole.missing) {
+        if (whole.value !== undefined && !isObject(whole.value)) unread(key, fileOf(key), 'not an object');
+        return { value: isObject(whole.value) ? whole.value : {}, missing: false, raw: whole.raw ?? '' };
       }
-      return { of: (key) => old.get(key) ?? { value: record?.[key], raw: whole.raw, file }, missing: whole.missing === true && old.size === 0 };
+      const value: Record<string, unknown> = {}, raws: string[] = [];
+      let missing = true;
+      for (const [name, file] of Object.entries(old)) {
+        const read = await readJson(file, key);
+        if (read.missing) continue;
+        missing = false;
+        if (read.value !== undefined) value[name] = read.value;
+        raws.push(read.raw ?? '');
+      }
+      if (!missing) this.dirty.add(key);
+      return { value, missing, raw: raws.join('\n') };
     };
-    const bad = (key: FileKey, file: string, what: string, value?: unknown): void => void (unread([key], file, `${key} is not ${what}`), file === FRONTIER_FILE && this.badValues.set(key, value));
-    const frontier = await values(FRONTIER_FILE, [...LISTS, ...TEXTS, 'objective']);
-    this.ordersAbsent = frontier.missing;
-    for (const name of LISTS) {
-      const read = frontier.of(name), value = read.value; // an old list file held the list itself, as frontier.json holds it under its name
-      const list = value === undefined ? undefined : asList(value);
-      if (list === undefined && value !== undefined) bad(name, read.file, 'a list of {next_id, items}', value);
-      const past = Math.max(await this.historyMax(fs, name), list === undefined && (value !== undefined || this.unreadable.has(name)) ? rawMax(read.raw) : 0) + 1; // a list the file never held (goals, in an earlier build's file) starts at 1
-      held.lists[name] = list === undefined ? { next_id: past, items: [] } : { ...list, next_id: Math.max(list.next_id, past) };
-    }
-    for (const name of TEXTS) {
-      const read = frontier.of(name);
-      if (read.value === undefined || read.value === null) continue; // null: frontier.json holds no such text
-      const text = read.file === FRONTIER_FILE ? (typeof read.value === 'string' ? read.value : undefined) : asText(read.value); // an old text file held `{text}`
-      if (text !== undefined) held[name] = text;
-      else bad(name, read.file, read.file === FRONTIER_FILE ? 'a text' : 'a {text}', read.value);
-    }
-    const objective = frontier.of('objective'), was = typeof objective.value === 'string' ? objective.value : asText(objective.value); // an earlier build's objective: goal 1
-    if (was !== undefined && was.trim() !== '' && held.lists.goals.items.length === 0) {
-      const goal = held.lists.goals.next_id;
-      held.lists.goals = { next_id: goal + 1, items: [{ id: goal, text: was }] };
-      this.dirty.add('goals');
-    }
-    const places = frontier.of('places');
-    if (places.value !== undefined) {
-      const map = typeof places.value === 'object' && places.value !== null && !Array.isArray(places.value) && Object.values(places.value).every((v) => typeof v === 'string') ? (places.value as Record<string, string>) : undefined;
-      if (map === undefined) bad('places', places.file, 'a map of texts', places.value);
-      else if (Object.keys(map).length > 0) held.places = map;
-    }
-    const read = await readJson('storage.json', ['storage']);
-    if (read.value !== undefined) {
-      const entries = asStorage(read.value);
-      if (entries !== undefined) held.storage = entries;
-      else bad('storage', 'storage.json', 'a list of {name, description}');
-    }
-    const state = await values(STATE_FILE, ['rounds', 'floor', 'modelSwitch']);
-    this.fresh = frontier.missing && state.missing;
-    const field = (key: FileKey, name: string): unknown => {
-      const v = state.of(key);
-      return v.file === STATE_FILE ? v.value : typeof v.value === 'object' && v.value !== null ? (v.value as Record<string, unknown>)[name] : undefined; // an old file held `{rounds}`, `{floor, settled}`
-    };
-    const sent = field('rounds', 'rounds');
-    if (sent !== undefined && !isInt(sent) && sent !== 0) bad('rounds', state.of('rounds').file, 'a round count');
-    const rounds = Math.max(isInt(sent) ? sent : 0, ...LISTS.flatMap((name) => held.lists[name].items.map((item) => item.round ?? 0))); // never behind an item's own round
-    if (rounds > 0) held.rounds = rounds;
-    const floored = state.of('floor'), floor = field('floor', 'floor'), settled = floored.file === STATE_FILE ? state.of('settled').value : field('floor', 'settled');
-    if (floor !== undefined && floor !== null && !isInt(floor)) bad('floor', floored.file, 'a floor');
-    else if (isInt(floor) && settled === true) held.floor = floor; // one not settled (an install's first reading alone, as an earlier version kept every floor) is below the party's context: its next reading is its floor
-    const switching = state.of('modelSwitch'), switched = switching.value === undefined ? {} : switchRead(switching.value); // main's, or a sub-agent's own (model-switch.ts)
-    if (switched === undefined) bad('modelSwitch', switching.file, 'a model switch');
-    else if (switched.modelSwitch !== undefined) held.modelSwitch = switched.modelSwitch;
-    const kept = state.of('kept');
-    if (kept.file === STATE_FILE && typeof kept.value === 'object' && kept.value !== null) this.kept = kept.value as Record<string, unknown>;
-    return { held, problems, migrated };
-  }
 
-  /** Whether old-layout files were found at load and not yet moved (`load`). */
-  get migrating(): boolean {
-    return this.oldFiles.size > 0;
+    const stored = await record('frontier', OLD_FRONTIER), told = new Set<string>();
+    const frontier = frontierRead(stored.value, (what) => void (told.has(what) || (told.add(what), unread('frontier', FRONTIER_FILE, what))));
+    const past = await this.historyMax(fs);
+    const held: Held = { ...frontier, next_id: Math.max(frontier.next_id, past.item + 1, rawNext(stored.raw, 'next_id')), next_thread: Math.max(frontier.next_thread, past.thread + 1, rawNext(stored.raw, 'next_thread')), storage: [] };
+
+    const listing = await readJson('storage.json', 'storage');
+    if (listing.value !== undefined) {
+      const entries = asStorage(listing.value);
+      if (entries !== undefined) held.storage = entries;
+      else unread('storage', 'storage.json', 'storage is not a list of {name, description}');
+    }
+
+    const state = await record('rounds', OLD_STATE), { value } = state;
+    this.fresh = stored.missing && state.missing;
+    const field = (key: FileKey, name: string): unknown => (isObject(value[key]) ? value[key][name] : value[key]); // an old file held `{rounds}`, `{floor, settled}`
+    const bad = (key: FileKey, what: string): void => unread(key, STATE_FILE, `${key} is not ${what}`);
+    const rounds = field('rounds', 'rounds'), floor = field('floor', 'floor'), settled = isObject(value.floor) ? value.floor.settled : value.settled;
+    if (rounds !== undefined && !isInt(rounds) && rounds !== 0) bad('rounds', 'a round count');
+    held.rounds = Math.max(isInt(rounds) ? rounds : 0, ...itemsOf(held).map((i) => i.round)); // never behind an item's own round
+    if (floor !== undefined && floor !== null && !isInt(floor)) bad('floor', 'a floor');
+    else if (isInt(floor) && settled === true) held.floor = floor; // one not settled (an install's first reading alone, as an earlier version kept every floor) is below the party's context: its next reading is its floor
+    const switched = value.modelSwitch === undefined ? {} : switchRead(value.modelSwitch); // main's, or a sub-agent's own (model-switch.ts)
+    if (switched === undefined) bad('modelSwitch', 'a model switch');
+    else if (switched.modelSwitch !== undefined) held.modelSwitch = switched.modelSwitch;
+    if (isObject(value.kept)) this.kept = value.kept;
+    return { held, problems };
   }
 
   /** A file's text copied to `history/unreadable/` under a free name, before the first write over it. Throws when the file is there and cannot be read: it is never written over. */
@@ -321,26 +320,22 @@ export class PartyFiles {
     if (old !== undefined) await writeWhole(fs, await freeName(fs, `${this.root}/history/unreadable`, file.split('/').at(-1)!), old);
   }
 
-  /** The highest number a list's history holds, 0 when it holds none or cannot be read: a list whose live file is missing, stale or unreadable never reuses a number that left. */
-  private async historyMax(fs: Fs, name: ListName): Promise<number> {
-    const text = await fs.read(`${this.root}/${historyFile(name)}`).catch(() => '');
-    return text.split('\n').reduce((max, line) => {
-      try {
-        const id = (JSON.parse(line) as { id?: unknown }).id;
-        return isInt(id) ? Math.max(max, id) : max;
-      } catch {
-        return max;
-      }
-    }, 0);
+  /** The highest item and thread numbers the history holds, 0 when it holds none or cannot be read: a frontier whose file is missing, stale or unreadable never reuses a number that left. */
+  private async historyMax(fs: Fs): Promise<{ item: number; thread: number }> {
+    const max = { item: 0, thread: 0 };
+    for (const line of (await fs.read(`${this.root}/${HISTORY_FILE}`).catch(() => '')).split('\n')) {
+      let left: Partial<Left>;
+      try { left = JSON.parse(line) as Partial<Left>; } catch { continue; } // blank, or cut short: it names no number
+      const thread = left.at === 'closed' ? left.id : Number(/^T(\d+)\b/.exec(left.at ?? '')?.[1]);
+      if (isInt(thread)) max.thread = Math.max(max.thread, thread);
+      if (left.at !== 'closed' && isInt(left.id)) max.item = Math.max(max.item, left.id);
+    }
+    return max;
   }
 
-  /** A list or text a call changed: its live file is due, and each value that left is due in its history. */
-  changed(key: FileKey, left: readonly Left[] | readonly string[] = []): void {
-    this.dirty.add(key), this.badValues.delete(key);
-    if (!hasHistory(key) || left.length === 0) return;
-    const lines = left.map((l) => JSON.stringify(typeof l === 'string' ? { text: l } : l));
-    const file = historyFile(key);
-    this.history.set(file, [...(this.history.get(file) ?? []), ...lines]);
+  /** A part changed: its file is due, and each value that left the frontier is due in the history. */
+  changed(key: FileKey, left: readonly Left[] = []): void {
+    this.dirty.add(key), this.history.push(...left.map((l) => JSON.stringify(l)));
   }
 
   /** What `state.json` kept of the plugin's own values for the party (`keep`), as read at load or kept since. */
@@ -357,7 +352,7 @@ export class PartyFiles {
 
   /** Whether anything still waits to be written. */
   get due(): boolean {
-    return this.dirty.size + this.history.size + this.storage.length > 0;
+    return this.dirty.size + this.history.length + this.storage.length > 0;
   }
 
   /** The newest value still queued for `name` (written by this call, or held by a failed write): what the folder will hold. */
@@ -374,7 +369,7 @@ export class PartyFiles {
   /**
    * Writes everything due: storage values (a write held back while the save before it for the same name fails), the
    * history lines, then the live files changed (an unreadable one's old text first copied to `history/unreadable/`,
-   * once): what left is in its history before the live file that no longer holds it is written, which waits while that
+   * once): what left is in the history before the frontier that no longer holds it is written, which waits while that
    * append fails.
    * What fails stays due for the next flush; each failure is returned, never thrown. With `only`, that live file alone.
    * Flushes run one at a time (`flushing`), each live file's due keys taken in the same step its value is built.
@@ -386,7 +381,7 @@ export class PartyFiles {
 
   private async flushNow(fs: Fs, held: Held, only?: string): Promise<FileProblem[]> {
     const problems: FileProblem[] = [];
-    const blocked = new Set<string>(), unsaved = new Set<string>();
+    const blocked = new Set<string>();
     for (const op of only === undefined ? [...this.storage] : []) {
       const file = op.kind === 'save' ? `history/${STORAGE_DIR}/${op.name}` : `${STORAGE_DIR}/${op.name}`;
       if (blocked.has(op.name)) continue;
@@ -398,43 +393,33 @@ export class PartyFiles {
         blocked.add(op.name);
       }
     }
-    for (const [file, lines] of only === undefined ? [...this.history] : []) {
+    const lines = only === undefined ? [...this.history] : [];
+    if (lines.length > 0) {
       try {
-        const { text: old, cut } = await readLines(fs, `${this.root}/${file}`).catch((error: unknown) => {
+        const { text: old, cut } = await readLines(fs, `${this.root}/${HISTORY_FILE}`).catch((error: unknown) => {
           if (absent(error)) return { text: '', cut: false };
           throw error;
         });
         const added = `${lines.join('\n')}\n`;
         // A write cut short may have left these lines in the copy already.
-        if (!(cut && old.endsWith(added))) await writeWhole(fs, `${this.root}/${file}`, `${old}${old === '' || old.endsWith('\n') ? '' : '\n'}${added}`);
-        this.history.delete(file);
+        if (!(cut && old.endsWith(added))) await writeWhole(fs, `${this.root}/${HISTORY_FILE}`, `${old}${old === '' || old.endsWith('\n') ? '' : '\n'}${added}`);
+        this.history.splice(0, lines.length);
       } catch (error) {
-        problems.push({ file, error: message(error) });
-        unsaved.add(file);
+        problems.push({ file: HISTORY_FILE, error: message(error) });
       }
     }
-    for (const file of new Set([...[...this.dirty].map(fileOf), ...this.oldFiles.keys()].filter((f) => only === undefined || f === only))) {
-      const keys = [...this.dirty].filter((key) => fileOf(key) === file);
-      if (keys.some((key) => hasHistory(key) && unsaved.has(historyFile(key)))) continue; // its file waits for the history: what left is never only in memory and gone from disk
+    for (const file of new Set([...this.dirty].map(fileOf).filter((f) => only === undefined || f === only))) {
+      if (file === FRONTIER_FILE && this.history.length > 0) continue; // it waits for the history: what left is never only in memory and gone from disk
       try {
         for (const unread of [...(this.unreadFiles.get(file) ?? [])]) { await this.keepUnreadable(fs, unread); this.unreadFiles.get(file)!.delete(unread); } // copied once, whatever the write below does
-        if (keys.length > 0) {
-          for (const key of keys) this.dirty.delete(key); // taken with the value below: a change made while it is written stays due
-          const value = file === 'storage.json' ? held.storage
-            : file === FRONTIER_FILE ? Object.fromEntries([...LISTS.map((name) => [name, this.badValues.get(name) ?? held.lists[name]]), ...TEXTS.map((name) => [name, this.badValues.get(name) ?? held[name] ?? null]), ...(this.badValues.has('places') || held.places !== undefined ? [['places', this.badValues.get('places') ?? held.places]] : [])])
-            : { floor: held.floor ?? null, settled: held.settling !== true, rounds: held.rounds ?? 0, modelSwitch: held.modelSwitch ?? {}, kept: this.kept };
-          await writeWhole(fs, `${this.root}/${file}`, `${JSON.stringify(value, null, 2)}\n`).catch((error: unknown) => { for (const key of keys) this.dirty.add(key); throw error; });
-          for (const key of keys) this.unreadable.delete(key);
-        }
-        const rename = fs.rename, moving = rename === undefined ? [] : [...(this.oldFiles.get(file) ?? [])]; // with no rename they stay where they are, older than the new file, which then wins every load
-        for (const old of moving) { // one that failed stays listed, moved at the next flush; a copy moved there earlier keeps a free name, the newest the plain one
-          const [from, to] = [`${this.root}/${old}`, `${this.root}/${LEGACY_DIR}/${old}`];
-          if ((await fs.exists(from)) && (await fs.exists(to))) await rename!(to, await freeName(fs, `${this.root}/${LEGACY_DIR}`, old));
-          await rename!(from, to).catch((error: unknown) => { if (!absent(error)) throw Object.assign(new Error(`moving ${old}: ${message(error)}`), { file: old }); });
-          this.oldFiles.set(file, this.oldFiles.get(file)!.filter((o) => o !== old));
-        }
-        if (moving.length > 0) this.oldFiles.delete(file);
-        if (moving.some((old) => old.startsWith('data/'))) await tryRemove(fs, `${this.root}/data`); // the old layout's folder once empty; one still holding a file stays
+        const keys = [...this.dirty].filter((key) => fileOf(key) === file);
+        for (const key of keys) this.dirty.delete(key); // taken with the value below: a change made while it is written stays due
+        const { next_id, next_thread, orders, places, closed, threads, next, was } = held;
+        const value = file === 'storage.json' ? held.storage
+          : file === FRONTIER_FILE ? { next_id, next_thread, orders, places, closed, threads, next, was }
+          : { floor: held.floor ?? null, settled: held.settling !== true, rounds: held.rounds, modelSwitch: held.modelSwitch ?? {}, kept: this.kept };
+        await writeWhole(fs, `${this.root}/${file}`, `${JSON.stringify(value, null, 2)}\n`).catch((error: unknown) => { for (const key of keys) this.dirty.add(key); throw error; });
+        for (const key of keys) this.unreadable.delete(key);
       } catch (error) {
         problems.push({ file: (error as { file?: string }).file ?? file, error: message(error) });
       }
@@ -443,29 +428,19 @@ export class PartyFiles {
   }
 }
 
-/**
- * A party's files and its held frontier from them; with no frontier file yet, the previous build's remembered orders (`kept`,
- * read only then; orders.ts `keptOrders`) become its first numbered orders, due to be written. A folder in the old layout is
- * moved to the new one here, at its first load: the new files written whole, the old ones moved to `LEGACY_DIR` only after (`flush`), so a
- * failure between leaves the old ones to be read again at the next load. `migrated`: the old files found newer than the new
- * file holding their keys, whose values won; `unsaved`: what the move could not write or move yet, due again at the next flush.
- */
-export async function loadParty(fs: Fs, root: string, kept: () => Promise<readonly string[]>): Promise<{ files: PartyFiles; held: Held; problems: FileProblem[]; migrated: string[]; unsaved: FileProblem[] }> {
+/** A party's files, and its held frontier from them. */
+export async function loadParty(fs: Fs, root: string): Promise<{ files: PartyFiles; held: Held; problems: FileProblem[] }> {
   const files = new PartyFiles(root);
-  const { held, problems, migrated } = await files.load(fs);
-  const orders = files.ordersAbsent ? await kept() : [];
-  if (orders.length > 0) (held.lists.orders = listApply('orders', held.lists.orders, { add: [...orders] }, held.rounds).list), files.changed('orders');
-  const unsaved = files.migrating ? await files.flush(fs, held) : [];
-  return { files, held, problems, migrated, unsaved };
+  return { files, ...(await files.load(fs)) };
 }
 
 /** The result's line for a party with no files (HOME unknown, or its folder could not be named): nothing it sends reaches the disk. */
 export const NO_FOLDER = 'Not saved to disk: this run has no folder for your frontier; it is held in memory only, and a restart begins it again.';
 
-/** The result's line for a file not written: the list, text or storage entry it keeps, and the error with the whole path of a list's, text's or history file taken out (the model is not shown where they live); a storage file's path keeps its place in the party's folder. */
+/** The result's line for a file not written: what it keeps, and the error with the whole path of a frontier, state or history file taken out (the model is not shown where they live); a storage file's path keeps its place in the party's folder. */
 export function notSaved(problem: FileProblem, root: string): string {
-  const name = problem.file.replace(/^(data|history)\//, '').replace(/\.jsonl?$/, '');
-  const what = problem.file.startsWith('history/storage/') ? `the earlier value of ${name.replace(/^storage\//, '')}` : problem.file.startsWith('history/') ? `what left ${name}` : problem.file === FRONTIER_FILE ? 'your frontier' : problem.file === STATE_FILE ? "the plugin's state for you" : name;
+  const name = problem.file.replace(/^history\//, '').replace(/\.jsonl?$/, '');
+  const what = problem.file.startsWith('history/storage/') ? `the earlier value of ${name.replace(/^storage\//, '')}` : problem.file === HISTORY_FILE ? 'what left your frontier' : problem.file === FRONTIER_FILE ? 'your frontier' : problem.file === STATE_FILE ? "the plugin's state for you" : name;
   const inFolder = problem.error.split(root);
   const error = problem.file.startsWith(`${STORAGE_DIR}/`) ? inFolder.join('…') : inFolder.map((part, i) => (i === 0 ? part : part.replace(/^[^\s'"`:,;)]*/, ''))).join('…');
   return `Not saved to disk yet: ${what} (${error}); it is held and saved again at your next call.`;

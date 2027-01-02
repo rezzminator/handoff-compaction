@@ -5,7 +5,7 @@
 # Usage: run.sh --rung <file in rungs/> --version <vN> --effort <medium|high> --run <n>
 #   env: LAB (required: the lab folder holding rungs/ and each version's frontier-rewrite-text.ts; runs/ is written there),
 #        BENCH_LIMIT (HANDOFF_COMPACTION_FRONTIER_MAX_TOKENS, default by rung), BENCH_PRICES (result.mjs's price table)
-# Files: scene.mjs (seed, notes) · signal.mjs (wake and call from the transcript) · result.mjs (result.json) · packet.mjs · batch.sh
+# Files: scene.mjs (seed, notes) · signal.mjs (wake and call from the transcript) · result.mjs (result.json) · parts.mjs · packet.mjs · batch.sh
 # The chat starts through the chat-experiment driver; prices, otlp and meter are the bench's (../otlp.mjs, ../meter.mjs, ../prices.json).
 # Seeding: after the driver started the chat and before prompt A, scene.mjs seed writes the rung to
 #   $HOME/.local/state/handoff-compaction/ws/{session}/frontier.json (the main party's folder; the session id is the driver's).
@@ -93,7 +93,7 @@ say() {
 }
 
 # Prompt A changes nothing in the seeded frontier: a bare "Compact now." made the chat replace the rung's objective and next with "no active work", so the rewrite never saw them.
-say A "Compact now: one handoff_compaction call that sends keep_skills as an empty list and nothing else. The frontier the plugin already holds for this session is the work in hand: change no part of it, send no objective, no next and no list." 900; rc=$?
+say A "Compact now: one handoff_compaction call that sends keep_skills as an empty list and nothing else. The frontier the plugin already holds for this session is the work in hand: change no part of it and send no changes." 900; rc=$?
 [ "$rc" -eq 0 ] || failed="failed: prompt A ended $rc"
 if [ -z "$failed" ]; then
   tr=$(transcript)

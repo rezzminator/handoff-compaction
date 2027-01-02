@@ -2,10 +2,8 @@ import type { AgentRow, Landing } from './wake';
 import { ignoredBy, type RatioBase } from './window';
 import type { PlanSeen } from './plan';
 import type { LoadFile } from './frontier';
-import type { Item } from '../core/frontier';
-import { emptyHeld, holdsTask, roundPassed, type Held, type StorageEntry } from './lists';
-import { renderFrontier } from './goals';
-import { waitsShown, WAITS_GONE, WAITS_UNKNOWN } from './goals-text';
+import { foldFinished, type Item } from '../core/frontier';
+import { emptyHeld, holdsTask, leftOf, renderFrontier, roundPassed, waitsOf, type Held, type StorageEntry } from './lists';
 import type { PartyFiles } from './disk';
 import type { ModelSwitch } from './model-switch';
 import { storageDir } from './storage';
@@ -465,9 +463,12 @@ export class Parties {
       landing,
       ...(at !== undefined ? { frontierAt: at, promptsShownAt: undefined } : {}),
     });
-    const state = this.get(key), passed = state.held === undefined ? undefined : roundPassed(state.held);
+    const state = this.get(key), before = state.held ?? emptyHeld(), passed = roundPassed(before), left = leftOf(before, passed, true);
     state.installs += 1;
-    if (passed !== state.held) (state.held = passed), state.files?.changed('rounds');
+    if (passed === before) return earlier;
+    if (left.length > 0 || before.was !== undefined) state.files?.changed('frontier', left);
+    state.files?.changed('rounds');
+    state.held = passed;
     return earlier;
   }
 
@@ -486,15 +487,13 @@ export class Parties {
   }
 }
 
-/** The state a step's `waits` names as the wake prints it: the user, or the status of the agent whose id or name it is in `agents`, gone when none is, unknown when the list could not be read. */
-export const waitsOf = (agents: readonly AgentRow[] | { error: string } | undefined) => (item: Item): string => {
-  if (item.waits === undefined) return '';
-  const w = item.waits.trim().toLowerCase(), agent = agents === undefined || 'error' in agents ? undefined : agents.find((a) => a.id.toLowerCase() === w || a.name?.toLowerCase() === w);
-  return waitsShown(item.waits, agents === undefined ? undefined : 'error' in agents ? WAITS_UNKNOWN : agent?.status ?? WAITS_GONE); // undefined: a wake that lists no agents (the error path) shows the waits alone
-};
+/** The party is shown its frontier under the numbers it has now: a call's numbers are no longer read as those from before threads (core/frontier.ts `Frontier.was`). */
+export function numbersShown({ held, files }: PartyState): void {
+  if (held?.was !== undefined) (delete held.was, files?.changed('frontier'));
+}
 
-/** What a wake shows of a party's held frontier: its live orders, its storage listing (with no files, none), whether it holds the task (lists.ts `holdsTask`) and its goals and lists rendered, each step's waits read against `agents`. */
+/** What a wake shows of a party's held frontier: its live orders, its storage listing (with no files, none), whether it holds the task (`holdsTask`) and the frontier rendered, each finished thread folded as the install then keeps it (lists.ts `roundPassed`) and each step's waits read against `agents`. */
 export function heldShown(party: { held?: Held; files?: PartyFiles }, agents?: readonly AgentRow[] | { error: string }): { orders: Item[]; rounds: number; storage?: { dir: string; entries: StorageEntry[] }; holdsTask: boolean; frontier: string } {
-  const held = party.held ?? emptyHeld(), frontier = renderFrontier(held, waitsOf(agents));
-  return { orders: held.lists.orders.items, rounds: held.rounds ?? 0, ...(party.files !== undefined ? { storage: { dir: storageDir(party.files), entries: held.storage } } : {}), holdsTask: holdsTask(held), frontier };
+  const held = foldFinished(party.held ?? emptyHeld()), frontier = renderFrontier(held, waitsOf(agents));
+  return { orders: held.orders, rounds: held.rounds, ...(party.files !== undefined ? { storage: { dir: storageDir(party.files), entries: held.storage } } : {}), holdsTask: holdsTask(held), frontier };
 }

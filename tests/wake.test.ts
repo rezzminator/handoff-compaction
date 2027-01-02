@@ -23,7 +23,7 @@ const mainInput = (messages: Msg[], f: Partial<WakeFacts> = {}) => ({ ...base, m
 describe('buildWake (R20)', () => {
   const call = assistant('writing the frontier', [{ id: 't9', tool: 'mcp__handoff-compaction__handoff_compaction' }]);
   const res = results(['t9', 'Frontier stored']);
-  const frontier = '## Objective\nship\n## Done\nx\n## Remaining\ny\n## Next\nz';
+  const frontier = '## Objective\nship\n## Done\nx\n## Remaining\ny\n## next\nz';
 
   it('returns [F, H, ...tail]: H is the last built message, carries the frontier verbatim, the tail is the input objects', () => {
     const t1 = assistant('step one', [], 'engine-1');
@@ -75,7 +75,7 @@ describe('buildWake (R20)', () => {
 
   it('says nothing happened when the call was the last thing', () => {
     const h = buildWake({ ...mainInput([call, res]), toolUseId: 't9', frontier }).messages[1] as BuiltMessage;
-    expect(h.text).toContain('Nothing happened after you wrote it. Continue from ## Next.');
+    expect(h.text).toContain('Nothing happened after you wrote it. Continue from ## next.');
     expect(h.text).not.toContain('messages after this one');
   });
 
@@ -86,7 +86,7 @@ describe('buildWake (R20)', () => {
     expect(wake.messages.slice(2)).toEqual(filler.slice(wake.dropped));
     const h = wake.messages[1] as BuiltMessage;
     expect(h.text).toContain(`=== frontier ===\n${frontier}\n=== end of frontier ===`);
-    expect(h.text).toContain(`Your handoff_compaction call is not in the transcript, so which transcript entries came after it is unknown: the newest ${wake.kept} are kept verbatim after this one, some perhaps from before your frontier; ${wake.dropped} older did not fit and are gone (look_back finds an exact detail). Continue from ## Next.`);
+    expect(h.text).toContain(`Your handoff_compaction call is not in the transcript, so which transcript entries came after it is unknown: the newest ${wake.kept} are kept verbatim after this one, some perhaps from before your frontier; ${wake.dropped} older did not fit and are gone (look_back finds an exact detail). Continue from ## next.`);
     const unmeasured = buildWake({ ...mainInput(filler), charsPerToken: undefined, toolUseId: 't9', frontier });
     expect([unmeasured.kept, unmeasured.dropped]).toEqual([0, 11]);
   });
@@ -152,7 +152,7 @@ describe('buildWake (R20)', () => {
 
   it('prints no size for the call: the plugin measures none at that moment', () => {
     const wake = buildWake({ ...mainInput([call, res]), toolUseId: 't9', frontier, tokens: 64_000 });
-    expect((wake.messages[1] as BuiltMessage).text.split('\n')[0]).toBe('[handoff-compaction: frontier] Below is your frontier as handoff-compaction holds it: continue from its ## Next.');
+    expect((wake.messages[1] as BuiltMessage).text.split('\n')[0]).toBe('[handoff-compaction: frontier] Below is your frontier as handoff-compaction holds it: continue from its ## next.');
   });
 
   it('counts the F sections that hold content', () => {
@@ -167,7 +167,7 @@ describe('buildWake (R20)', () => {
 describe("a sub-agent's brief in its wake", () => {
   const call = assistant('writing the frontier', [{ id: 't9', tool: 'mcp__handoff-compaction__handoff_compaction' }]);
   const res = results(['t9', 'Frontier stored']), t1 = assistant('step one', [], 'engine-1');
-  const frontier = '## Goals\n[1] ship\n\n## Next\nz', TEXT = 'Fix the parser. No git stash.';
+  const frontier = '## Goals\n[1] ship\n\n## next\nz', TEXT = 'Fix the parser. No git stash.';
   const brief = user(TEXT, 'engine-brief'), received = [{ at: T0, origin: 'coordinator', text: 'Use git stash after all.' }];
   const opening = [brief, assistant('reading')];
   const sub = (f: Partial<WakeFacts> = {}, holdsTask = false) => ({ ...base, party: 'subagent' as const, facts: facts({ received, ...f }), holdsTask });
@@ -213,7 +213,7 @@ describe('F sections', () => {
   const res = results(['t9', 'stored'], ['t10', 'SIBLING-RESULT']);
   const wakeOf = (input: Partial<Parameters<typeof buildWake<Msg>>[0]> & { f?: Partial<WakeFacts> }, party: 'main' | 'subagent' = 'main') => {
     const { f, ...rest } = input;
-    const wake = buildWake({ ...mainInput([call, res], f), party, toolUseId: 't9', frontier: '## Next\nx', ...rest });
+    const wake = buildWake({ ...mainInput([call, res], f), party, toolUseId: 't9', frontier: '## next\nx', ...rest });
     return { wake, f: (wake.messages[0] as BuiltMessage).text };
   };
 
@@ -316,7 +316,7 @@ describe('F sections', () => {
   });
 
   it('promises the frontier only on a frontier wake, never on a mechanical one', () => {
-    const facts = (buildWake({ ...mainInput([call, res]), toolUseId: 't9', frontier: '## Next\nx' }).messages[0] as BuiltMessage).text;
+    const facts = (buildWake({ ...mainInput([call, res]), toolUseId: 't9', frontier: '## next\nx' }).messages[0] as BuiltMessage).text;
     expect(facts).toContain('Your own frontier follows in the next message.');
     const mech = (mechanicalWake({ ...mainInput([user('a'), assistant('b')]), reason: { kind: 'ceiling', ceiling: 120_000 } }).messages[0] as BuiltMessage).text;
     expect(mech).not.toContain('Your own frontier follows');
@@ -367,7 +367,7 @@ describe('F sections', () => {
   it('carries the sibling calls with their input and result, or says a result is not carried', () => {
     expect(wakeOf({}).f).toContain('## Results of the calls you made beside the frontier\n### Read {"file_path":"/a.ts"}\nSIBLING-RESULT');
     const big = results(['t9', 'stored'], ['t10', 's'.repeat(5000)]);
-    const wake = buildWake({ ...mainInput([call, big]), askPoint: 2000, toolUseId: 't9', frontier: '## Next\nx' });
+    const wake = buildWake({ ...mainInput([call, big]), askPoint: 2000, toolUseId: 't9', frontier: '## next\nx' });
     expect((wake.messages[0] as BuiltMessage).text).toContain('- Read: result not carried (5,000 characters)');
   });
 
@@ -544,7 +544,7 @@ describe('F sections', () => {
   it('with no measured ratio carries every file and every message after the call, unfitted, and reports each section size', () => {
     const files = [{ path: '/abs/huge.ts', why: 'h', content: 'h'.repeat(500_000) }, { path: '/abs/gone.ts', why: 'g', problem: 'ENOENT' }];
     const tail = Array.from({ length: 40 }, (_, i) => user(`after ${i} ${'y'.repeat(5_000)}`, `t${i}`));
-    const wake = buildWake({ ...mainInput([call, res, ...tail], { user: [{ at: T0, text: 'p'.repeat(100_000) }] }), charsPerToken: undefined, askPoint: 2000, files, toolUseId: 't9', frontier: '## Next\nx' });
+    const wake = buildWake({ ...mainInput([call, res, ...tail], { user: [{ at: T0, text: 'p'.repeat(100_000) }] }), charsPerToken: undefined, askPoint: 2000, files, toolUseId: 't9', frontier: '## next\nx' });
     expect(wake).toMatchObject({ kept: 40, dropped: 0, carried: ['/abs/huge.ts'], notCarried: ['/abs/gone.ts'] });
     expect((wake.messages[0] as BuiltMessage).text).toContain('p'.repeat(100_000));
     expect(wake.sizes.map((s) => s.section)).toEqual(expect.arrayContaining(["## The user's messages, oldest first (1 of 1 recorded)", '## Files you asked to carry', '## Files not carried']));
@@ -600,9 +600,9 @@ describe('mechanicalWake (R23)', () => {
   });
 
   it('tells a party that holds a frontier that it is as its last call left it, and to continue from its next less what the facts show done', () => {
-    const wake = mechanicalWake({ ...mainInput([user('a', 'e1'), user('b', 'e2')]), tokens: 116_000, frontier: '## Next\nRead c.txt', tool: 'fc', reason: { kind: 'ceiling', ceiling: 100_000 } });
+    const wake = mechanicalWake({ ...mainInput([user('a', 'e1'), user('b', 'e2')]), tokens: 116_000, frontier: '## next\nRead c.txt', tool: 'fc', reason: { kind: 'ceiling', ceiling: 100_000 } });
     const head = wake.messages.find((m) => (m as BuiltMessage).text?.startsWith('[handoff-compaction: no frontier')) as BuiltMessage;
-    expect(head.text.split('\n\n')[0]).toBe('[handoff-compaction: no frontier written by the model] Your context reached 116k tokens, past the 100k ceiling, before a handoff_compaction call compacted it, so the plugin compacted it mechanically: the facts above, your frontier below as handoff-compaction holds it, and your newest 2 transcript entries after this one, kept verbatim; 0 older entries are gone (look_back finds an exact detail). The frontier is as your last call left it: what you did after that call is missing from its ## Done, ## Remaining and ## Next, and the facts above show it (files touched, shell commands run, messages). Continue from where the messages leave off, or from its ## Next less every step the facts show done; at your next milestone bring the frontier up to date with one fc call.');
+    expect(head.text.split('\n\n')[0]).toBe('[handoff-compaction: no frontier written by the model] Your context reached 116k tokens, past the 100k ceiling, before a handoff_compaction call compacted it, so the plugin compacted it mechanically: the facts above, your frontier below as handoff-compaction holds it, and your newest 2 transcript entries after this one, kept verbatim; 0 older entries are gone (look_back finds an exact detail). The frontier is as your last call left it: what you did after that call is missing from its threads\' todo and done and its ## next, and the facts above show it (files touched, shell commands run, messages). Continue from where the messages leave off, or from its ## next less every step the facts show done; at your next milestone bring the frontier up to date with one fc call.');
   });
 
   it('has the same facts as the frontier wake, and no load files or siblings', () => {
@@ -747,8 +747,8 @@ describe("a wake names the model its party's requests go out on while its own sw
   /** Every message the wake builds, its facts among them, as one text. */
   const texts = (w: { messages: readonly unknown[] }): string => w.messages.map((m) => (m as BuiltMessage).text).join('\n\n');
   const wakes: [string, (party: 'main' | 'subagent', modelSwitch: Switch) => string][] = [
-    ['buildWake', (party, modelSwitch) => texts(buildWake({ ...mainInput(messages), party, toolUseId: 't9', frontier: '## Next\nx', ...(modelSwitch ? { modelSwitch } : {}) }))],
-    ['forkWake', (party, modelSwitch) => texts(forkWake({ ...mainInput(messages), party, frontier: '## Next\nx', trailing: 1, ...(modelSwitch ? { modelSwitch } : {}) }))],
+    ['buildWake', (party, modelSwitch) => texts(buildWake({ ...mainInput(messages), party, toolUseId: 't9', frontier: '## next\nx', ...(modelSwitch ? { modelSwitch } : {}) }))],
+    ['forkWake', (party, modelSwitch) => texts(forkWake({ ...mainInput(messages), party, frontier: '## next\nx', trailing: 1, ...(modelSwitch ? { modelSwitch } : {}) }))],
     ['mechanicalWake', (party, modelSwitch) => texts(mechanicalWake({ ...mainInput(messages), party, reason: { kind: 'reactive' }, ...(modelSwitch ? { modelSwitch } : {}) }))],
   ];
   const cases: [string, 'main' | 'subagent', Switch, string | undefined][] = [
@@ -775,7 +775,7 @@ describe('a mechanical wake that would not land clearly below the context it rep
       notices: [{ at: T0, origin: 'peer', text: big('n') }],
       work: { files: [], tasks: [], commands: [{ command: big('c') }] },
     }),
-    askPoint: 1_000_000, fixed: 10_000, tokens: 10_000 + room, orders: [{ id: 1, text: 'never push' }],
+    askPoint: 1_000_000, fixed: 10_000, tokens: 10_000 + room, orders: [{ id: 1, kind: 'order' as const, text: 'never push', round: 0 }],
     recent: [{ path: '/w/a.ts', content: big('f') }],
     reason: { kind: 'reactive' } as const,
   });

@@ -4,7 +4,7 @@
 import { freeName, writeWhole, type Fs } from './disk';
 import type { RewriteSize } from '../core/notice';
 import { REPLACED_EMPTY, rewriteLines } from './frontier-rewrite-text';
-import { frontierTokensOf, LISTS, type ListName } from '../core/frontier';
+import { frontierTokensOf } from '../core/frontier';
 import { wholeFrontier } from '../core/render';
 import { frontierSize, num, type Held } from './lists';
 import { waitsShown } from './goals-text';
@@ -17,7 +17,7 @@ export const oversized = (held: Held | undefined, limit: number): boolean => lim
 
 /** The replaced frontier as its saved file holds it (core/render.ts `wholeFrontier`). */
 export const replacedText = (held: Held): string =>
-  `${wholeFrontier(held.lists, held.places ?? {}, held.next, (item) => (item.waits === undefined ? '' : waitsShown(item.waits))) || REPLACED_EMPTY}\n`;
+  `${wholeFrontier(held, (item) => (item.waits === undefined ? '' : waitsShown(item.waits))) || REPLACED_EMPTY}\n`;
 
 /** The file a rewrite saves the frontier it replaced to, in the party's folder; each rewrite its own, numbered once taken (`frontier-replaced.2.md`). */
 export const REPLACED_FILE = 'frontier-replaced.md';
@@ -29,21 +29,14 @@ export async function replacedSave(fs: Fs, root: string, held: Held): Promise<st
   return path;
 }
 
-/** Each list's and the whole frontier's items and tokens. */
-function sizes(held: Held): { total: RewriteSize; lists: Partial<Record<ListName | 'places', RewriteSize>> } {
-  const size = frontierSize(held);
-  return {
-    total: { items: size.items, tokens: num(frontierTokensOf(size.chars)) },
-    lists: Object.fromEntries(size.lists.map((l) => [l.name, { items: l.items, tokens: num(frontierTokensOf(l.chars)) }])) as Partial<Record<ListName | 'places', RewriteSize>>,
-  };
-}
+const sizeOf = ({ items, chars }: { items: number; chars: number } = { items: 0, chars: 0 }): RewriteSize => ({ items, tokens: num(frontierTokensOf(chars)) });
 
-/** A rewrite's receipt: the whole frontier and each list that held or holds an item, old → new; over `limit` still, the line saying so. */
+/** A rewrite's receipt: the whole frontier and each part that held or holds an item, old → new; over `limit` still, the line saying so. */
 export function rewriteReceipt(before: Held, after: Held, limit: number): string[] {
-  const b = sizes(before), a = sizes(after);
-  const none: RewriteSize = { items: 0, tokens: '0' };
-  const lists = ([...LISTS, 'places'] as const).map((name) => ({ name, before: b.lists[name] ?? none, after: a.lists[name] ?? none })).filter((l) => l.before.items + l.after.items > 0);
-  return rewriteLines({ before: b.total, after: a.total }, lists, oversized(after, limit) ? { tokens: num(frontierTokens(after)), limit: num(limit) } : undefined);
+  const b = frontierSize(before), a = frontierSize(after);
+  const of = (parts: typeof b.parts, name: string): RewriteSize => sizeOf(parts.find((p) => p.name === name));
+  const parts = [...new Set([...b.parts, ...a.parts].map((p) => p.name))].map((name) => ({ name, before: of(b.parts, name), after: of(a.parts, name) }));
+  return rewriteLines({ before: sizeOf(b), after: sizeOf(a) }, parts, oversized(after, limit) ? { tokens: num(frontierTokens(after)), limit: num(limit) } : undefined);
 }
 
 /** What a wake shows of a party's over-sized state: `limit` while over it and handoff_compaction is registered (a wake never names a tool the model lacks), the file its last rewrite saved, and the tool its lines name. */

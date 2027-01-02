@@ -37,7 +37,7 @@ describe("the turn.step hook gives main's requests the asked model", () => {
   const step = (f: Fake, sent: string[], given: string, answered: string, agentId?: string, tokens = 20_000) =>
     f.dispatch('turn.step', { turnId: 't1', index: 0, model: given, messageCount: 4, ...(agentId ? { agentId } : {}) }, async (x: { model: string }) => (sent.push(x.model), { turnId: 't1', index: 0, answer: '', toolUses: [], stopReason: 'tool_use', usage: { input_tokens: tokens, cache_read_input_tokens: 0, cache_creation_input_tokens: 0, model: answered } }));
   /** Main's handoff_compaction call asking for opus: the lines of its result about the model. */
-  const askOpus = async (f: Fake): Promise<string[]> => String((await f.dispatch('tool.call', { tool: FORWARD, tool_use_id: 'tu-m', objective: 'Ship it.', next: 'Run the gate.', model: 'opus' }, async () => ({ result: 'not ours' }))).result).split('\n').filter((line) => line.startsWith('model opus:'));
+  const askOpus = async (f: Fake): Promise<string[]> => String((await f.dispatch('tool.call', { tool: FORWARD, tool_use_id: 'tu-m', changes: '## T1 Gate\ngoals:\n+ Ship it.\nnext: Run the gate.', model: 'opus' }, async () => ({ result: 'not ours' }))).result).split('\n').filter((line) => line.startsWith('model opus:'));
 
   /** A /compact typed in main: Claude Code's own summary, answered by `answer`. */
   const typedCompact = (f: Fake, answer: unknown) => f.dispatch('session.compact', { trigger: 'manual', messages: transcript() }, async () => answer);
@@ -89,7 +89,7 @@ describe("the turn.step hook gives main's requests the asked model", () => {
     const f = await begin({ files, complete: async () => ANSWERED });
     await askOpus(f); await typedCompact(f, { messages: transcript() });
     await step(f, sent, SONNET, OPUS);
-    const fable = String((await f.dispatch('tool.call', { tool: FORWARD, tool_use_id: 'tu-f', objective: 'Ship it.', next: 'Run the gate.', model: 'fable' }, async () => ({ result: 'not ours' }))).result).split('\n').filter((line) => line.startsWith('model fable:'));
+    const fable = String((await f.dispatch('tool.call', { tool: FORWARD, tool_use_id: 'tu-f', changes: '## T1 Gate\ngoals:\n+ Ship it.\nnext: Run the gate.', model: 'fable' }, async () => ({ result: 'not ours' }))).result).split('\n').filter((line) => line.startsWith('model fable:'));
     expect(fable).toEqual(['model fable: you continue on it from the first request after this compaction.']);
     await typedCompact(f, { messages: transcript() });
     await step(f, sent, SONNET, SONNET);
@@ -183,7 +183,7 @@ describe("the turn.step hook gives main's requests the asked model", () => {
     let installing = false; // state.json is written at every hook: the abort lands at the install's own write of it
     const f = await begin({ complete: async () => ANSWERED, env: { HANDOFF_COMPACTION_DEBUG: '1' }, writeError: (path) => void (installing && !stop.signal.aborted && (written.push(path), path.includes('/state.json') && stop.abort())) });
     await step(f, sent, SONNET, SONNET, undefined, 64_000);
-    await f.dispatch('tool.call', { tool: FORWARD, tool_use_id: 'tu-m', objective: 'Ship it.', next: 'Run the gate.', remaining: { add: ['Tag it.'] }, model: 'opus' }, async () => ({ result: 'not ours' })); // a list item, so the install writes state.json (its rounds), where the abort lands
+    await f.dispatch('tool.call', { tool: FORWARD, tool_use_id: 'tu-m', changes: '## T1 Gate\ngoals:\n+ Ship it.\ntodo:\n+ Tag it.\nnext: Run the gate.', model: 'opus' }, async () => ({ result: 'not ours' })); // a list item, so the install writes state.json (its rounds), where the abort lands
     installing = true;
     await f.dispatch('session.compact', { trigger: 'auto', messages: transcript('tu-m') }, async () => ({ skip: 'native ran' }), stop.signal);
     await step(f, sent, SONNET, SONNET);
@@ -327,13 +327,13 @@ describe("the turn.step hook gives main's requests the asked model", () => {
 
   /** Main's call with `args` and `id`: its result's door line, cut to whether it compacts, then its model and cache_1h lines. */
   const callLines = async (f: Fake, id: string, args: Record<string, unknown>): Promise<string[]> => String((await f.dispatch('tool.call', { tool: FORWARD, tool_use_id: id, ...args }, async () => ({ result: 'not ours' }))).result).split('\n').filter((line) => /^(Frontier (stored|updated)|Nothing compacts|cache_1h |model )/.test(line)).map((line) => line.replace(/^(Frontier (?:stored|updated)).*$/, '$1'));
-  const FULL = { objective: 'Ship it.', orders: { add: ['No push.'] }, done: { add: ['Parser fixed.'] }, next: 'Run the gate.' };
+  const FULL = { changes: '## orders\n+ No push.\n## T1 Gate\ngoals:\n+ Ship it.\ndone:\n+ Parser fixed.\nnext: Run the gate.' };
 
   it("compacts at the call after one held for its missing objective that asked for the model, below every notice point, and begins the switch at main's next request", async () => {
     const sent: string[] = [];
     const f = await begin({ complete: async () => ANSWERED, env: { HANDOFF_COMPACTION_DEBUG: '1' } });
     await step(f, sent, SONNET, SONNET); // 20k, below main's first notice point at 30k
-    expect(await callLines(f, 'tu-1', { next: 'Run the gate.', model: 'opus' })).toEqual(['Frontier stored', 'model opus: you continue on it from the first request after this compaction.']);
+    expect(await callLines(f, 'tu-1', { changes: 'next: Run the gate.', model: 'opus' })).toEqual(['Frontier stored', 'model opus: you continue on it from the first request after this compaction.']);
     expect(await callLines(f, 'tu-2', FULL)).toEqual(['Frontier stored', 'model opus: you continue on it from the first request after this compaction.']);
     await f.dispatch('session.compact', { trigger: 'auto', messages: transcript('tu-2') }, async () => ({ skip: 'native ran' }));
     await step(f, sent, SONNET, OPUS);
@@ -345,7 +345,7 @@ describe("the turn.step hook gives main's requests the asked model", () => {
   it("compacts at the call after one held for its missing objective that asked for a cache length, and sets it at that compaction", async () => {
     const f = await begin();
     await step(f, [], SONNET, SONNET);
-    expect(await callLines(f, 'tu-1', { next: 'Run the gate.', cache_1h: true })).toEqual(['Frontier stored', "cache_1h true: main's prompt cache lasts 1 hour from this compaction on."]);
+    expect(await callLines(f, 'tu-1', { changes: 'next: Run the gate.', cache_1h: true })).toEqual(['Frontier stored', "cache_1h true: main's prompt cache lasts 1 hour from this compaction on."]);
     expect(await callLines(f, 'tu-2', FULL)).toEqual(['Frontier stored', "cache_1h true: main's prompt cache lasts 1 hour from this compaction on."]);
     await f.dispatch('session.compact', { trigger: 'auto', messages: transcript('tu-2') }, async () => ({ skip: 'native ran' }));
     expect(f.vars.CLAUDE_CODE_PROMPT_CACHE_TTL).toBe('1h');
@@ -354,7 +354,7 @@ describe("the turn.step hook gives main's requests the asked model", () => {
   /** Main's handoff_compaction call sending cache_1h true at 64k, then the compaction it feeds: its result's cache_1h lines, the variable before and after the compaction. */
   const cacheOneHour = async (f: Fake): Promise<{ result: string[]; before: string | undefined; after: string | undefined }> => {
     await step(f, [], SONNET, SONNET, undefined, 64_000);
-    const result = String((await f.dispatch('tool.call', { tool: FORWARD, tool_use_id: 'tu-m', objective: 'Ship it.', next: 'Run the gate.', cache_1h: true }, async () => ({ result: 'not ours' }))).result).split('\n').filter((line) => line.startsWith('cache_1h'));
+    const result = String((await f.dispatch('tool.call', { tool: FORWARD, tool_use_id: 'tu-m', changes: '## T1 Gate\ngoals:\n+ Ship it.\nnext: Run the gate.', cache_1h: true }, async () => ({ result: 'not ours' }))).result).split('\n').filter((line) => line.startsWith('cache_1h'));
     await step(f, [], SONNET, SONNET, undefined, 66_000);
     const before = f.vars.CLAUDE_CODE_PROMPT_CACHE_TTL;
     await f.dispatch('session.compact', { trigger: 'auto', messages: transcript('tu-m') }, async () => ({ skip: 'native ran' }));
@@ -370,7 +370,7 @@ describe("the turn.step hook gives main's requests the asked model", () => {
   it('compacts below its notice point for a call that changes the cache length or the model, and not for one asking the length already set', async () => {
     const f = await begin({ complete: async () => ANSWERED });
     /** Main's call with `args`: its result's door line, cut to whether it compacts, then its model and cache_1h lines. */
-    const call = async (id: string, args: Record<string, unknown>): Promise<string[]> => String((await f.dispatch('tool.call', { tool: FORWARD, tool_use_id: id, objective: 'Ship it.', next: 'Run the gate.', ...args }, async () => ({ result: 'not ours' }))).result).split('\n').filter((line) => /^(Frontier (stored|updated)|cache_1h |model )/.test(line)).map((line) => line.replace(/^(Frontier (?:stored|updated)).*$/, '$1'));
+    const call = async (id: string, args: Record<string, unknown>): Promise<string[]> => String((await f.dispatch('tool.call', { tool: FORWARD, tool_use_id: id, changes: '## T1 Gate\ngoals:\n+ Ship it.\nnext: Run the gate.', ...args }, async () => ({ result: 'not ours' }))).result).split('\n').filter((line) => /^(Frontier (stored|updated)|cache_1h |model )/.test(line)).map((line) => line.replace(/^(Frontier (?:stored|updated)).*$/, '$1'));
     await step(f, [], SONNET, SONNET); // 20k, below main's first notice point at 30k
     expect(await call('tu-1', {})).toEqual(['Frontier updated']);
     expect(await call('tu-2', { cache_1h: true })).toEqual(['Frontier stored', "cache_1h true: main's prompt cache lasts 1 hour from this compaction on."]);
@@ -398,7 +398,7 @@ describe("the turn.step hook gives main's requests the asked model", () => {
   });
 
   /** Agent `agentId`'s handoff_compaction call with `args`: its result's door line, cut to whether it compacts, then its model and cache_1h lines. */
-  const agentLines = async (f: Fake, agentId: string, id: string, args: Record<string, unknown>): Promise<string[]> => String((await f.dispatch('tool.call', { tool: FORWARD, tool_use_id: id, agentId, objective: 'Ship it.', next: 'Run the gate.', ...args }, async () => ({ result: 'not ours' }))).result).split('\n').filter((line) => /^(Frontier (stored|updated)|Nothing compacts|Nothing stored|cache_1h|model )/.test(line)).map((line) => line.replace(/^(Frontier (?:stored|updated)).*$/, '$1'));
+  const agentLines = async (f: Fake, agentId: string, id: string, args: Record<string, unknown>): Promise<string[]> => String((await f.dispatch('tool.call', { tool: FORWARD, tool_use_id: id, agentId, changes: '## T1 Gate\ngoals:\n+ Ship it.\nnext: Run the gate.', ...args }, async () => ({ result: 'not ours' }))).result).split('\n').filter((line) => /^(Frontier (stored|updated)|Nothing compacts|Nothing stored|cache_1h|model )/.test(line)).map((line) => line.replace(/^(Frontier (?:stored|updated)).*$/, '$1'));
   /** Agent `agentId`'s compaction asked by Claude Code, the call `id` its stored frontier. */
   const agentCompact = (f: Fake, agentId: string, id: string) => f.dispatch('session.compact', { trigger: 'auto', agentId, messages: transcript(id) }, async () => ({ skip: 'native ran' }));
   const A2 = 'b2c3d4e5f6';

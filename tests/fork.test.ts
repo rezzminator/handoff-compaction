@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { heldBlock } from '../plugins/handoff-compaction/core/notice.ts';
+import { letteredFrontier } from '../plugins/handoff-compaction/core/patch.ts';
 import { FORWARD_INPUT_SCHEMA } from '../plugins/handoff-compaction/src/frontier-schema.ts';
 import { forkEndLine, forkFields, forkIdle, forkPrompt, forkReply, forkRow, forkStartLine, forkTrailing, forkTranscript, completeFits, completePrompt, COMPLETE_MAX_TOKENS } from '../plugins/handoff-compaction/src/fork.ts';
 import { emptyHeld, type Held } from '../plugins/handoff-compaction/src/lists.ts';
+import { held as heldBy } from './fakes/held.ts';
 import { assistant, results, user, type Msg } from './fakes/messages.ts';
 import { forkWake, type WakeFacts } from '../plugins/handoff-compaction/src/wake.ts';
 import type { BuiltMessage } from '../plugins/handoff-compaction/src/kept.ts';
@@ -25,12 +27,12 @@ describe('forkIdle: whether main\'s turn has ended', () => {
 });
 
 describe('forkReply: the reply read as a call', () => {
-  const args = { next: 'run the tests', done: { add: ['built {x}'] } };
+  const args = { storage: { add: ['built {x}'] }, changes: 'next: run the tests' };
   it.each([
     ['a bare object', JSON.stringify(args), { ok: true, args, notes: [] }],
     ['a fenced object', '```json\n' + JSON.stringify(args) + '\n```', { ok: true, args, notes: ['fenced'] }],
     ['prose around it', 'Here it is:\n' + JSON.stringify(args) + '\nDone.', { ok: true, args, notes: ['prose-around'] }],
-    ['broken JSON, repaired', '{"next": "run the tests", "done": {"add": ["built {x}"]}', { ok: true, args, notes: ['repaired'] }],
+    ['broken JSON, repaired', '{"storage": {"add": ["built {x}"]}, "changes": "next: run the tests"', { ok: true, args, notes: ['repaired'] }],
     ['no object', 'I cannot do that.', { ok: false, error: 'the reply holds no JSON object' }],
     ['no reading parses', '{next: run}', { ok: false, error: "the reply's JSON does not parse, repaired or not" }],
   ])('%s', (_name, text, want) => {
@@ -63,10 +65,10 @@ describe('forkFields', () => {
 const HOW = `## How to write it
 
 - Send changes only, as the lines \`changes\` takes. What you leave out stays as it is.
-- Clean as you go: remove each \`remaining\` step that is finished, replaced or listed twice, each \`blocked\` question the user answered, each \`findings\` item the rest of the work no longer needs. A finished step becomes one \`done\` item saying how it was verified.
+- Clean as you go: tick each step that is finished with what came out of it and how it was verified; remove each step that is replaced or listed twice, each question the user answered, each \`known\` item the rest of its thread no longer needs.
 - \`next\` every time: the first action after the wake, exact enough to take with nothing else in view. When a step was in progress, name it and what it waits for: a running agent or command by its name or id, a file half edited.
 - Keep what cannot be found again: a ruling or number the user gave, a decision of your own with its reason, an error text, a command that worked, an id or path the next steps need. For what a file or a command holds, name the path or the command instead of copying it.
-- The user's words stay the user's words: a ruling goes to \`decisions\`, a rule that binds the rest of the work to \`orders\`, quoted as given. Add no order the user did not give.
+- The user's words stay the user's words: a ruling goes to its thread's \`rulings\`, a rule that binds all work to \`orders\`, quoted as given. Add no order the user did not give.
 - Write only what the conversation shows: a result not seen is not recorded as done.
 
 The reply is one JSON object, the call's arguments, and nothing else.`;
@@ -74,21 +76,17 @@ The reply is one JSON object, the call's arguments, and nothing else.`;
 const REPLY = 'Reply with one JSON object and nothing else: the arguments of one `t` call, as that tool takes them. No tool runs here; the plugin stores your reply as that call.';
 
 describe('forkPrompt (golden)', () => {
-  const held: Held = emptyHeld();
-  held.lists.goals = { next_id: 2, items: [{ id: 1, text: 'Ship the parser.' }] };
-  held.lists.orders.items = [{ id: 1, text: 'Never push.' }];
-  held.lists.done.items = [{ id: 1, text: 'Old step.' }, { id: 2, text: 'The parser is merged now. All of its tests pass.', round: 1 }];
-  held.lists.remaining.items = [{ id: 3, text: 'Write the docs.', waits: 'docs-writer' }];
+  const held: Held = heldBy('## orders\n+ Never push.\n## T1 Parser\n+ goal Ship the parser.\n+ todo Write the docs. (waits on docs-writer)\ndone:\n+ Old step.\n+ The parser is merged now. All of its tests pass.');
   const schema = { properties: { next: { description: 'The next step.' } } };
 
-  it('shows a main that holds no frontier its empty lists, and asks it to go through none', () => {
-    const { text } = forkPrompt({ held: { ...emptyHeld(), places: { gate: 'b.ts:2' } }, storage: [], tool: 't', schema });
-    expect(text.slice(text.indexOf('## The frontier as stored now'))).toBe('## The frontier as stored now\n\nnext: \n## goals: none\n## orders: none\n## decisions: none\n## done: none\n## remaining: none\n## blocked: none\n## findings: none\n## places\ngate: b.ts:2');
+  it('shows a main that holds no frontier none', () => {
+    const { text } = forkPrompt({ held: emptyHeld(), storage: [], tool: 't', schema });
+    expect(text.slice(text.indexOf('## The frontier as stored now'))).toBe('## The frontier as stored now\n\nnext: ');
   });
 
   it('a typed /compact: the turn-end stand, storage listed, the fields from the schema, and last the frontier, each sentence with its letter', () => {
     const { text, sizes } = forkPrompt({ held, storage: [{ name: 'plan.md', description: 'the plan' }], tool: 'handoff_compaction', schema });
-    const frontier = heldBlock('next: \n## goals\n[1] Ship the parser.\n## orders\n[1] Never push.\n## decisions: none\n## done\n[1] Old step.\n[2a] The parser is merged now. [2b] All of its tests pass.\n## remaining\n[3] Write the docs. (waits on docs-writer)\n## blocked: none\n## findings: none\n## places');
+    const frontier = heldBlock(letteredFrontier(held), false);
     expect(text).toBe(`[handoff-compaction: write the frontier]
 
 This conversation is about to be compacted. Everything above this message is dropped except its last assistant message; the work continues from the frontier alone, beside the user's own messages and standing orders, which the plugin carries verbatim. The turn has ended: that last message was sent to the user as it stands, and the next thing to arrive is the user's next message. Bring the frontier below up to this moment, so the work continues with nothing lost.
@@ -150,8 +148,8 @@ describe('forkRow and its lines', () => {
 });
 
 describe('forkWake: the frontier a fork wrote', () => {
-  const frontier = '## Objective\nship\n## Next\nz';
-  const opening = '[handoff-compaction: frontier] Below is your frontier, brought up to date by handoff-compaction from the conversation at this compaction: continue from its ## Next.';
+  const frontier = '## Objective\nship\n## next\nz';
+  const opening = '[handoff-compaction: frontier] Below is your frontier, brought up to date by handoff-compaction from the conversation at this compaction: continue from its ## next.';
   const exp = '\nhandoff-compaction is experimental. If it gave you any trouble, append a short note of what happened to your reply.';
   const tail = (n: number) => Array.from({ length: n }, (_, i) => assistant(`${i}`.repeat(1000), [], `f${i}`));
   const useA = assistant('x'.repeat(4000), [{ id: 'r1', tool: 'Read' }]), answer = results(['r1', 'y'.repeat(4000)]);
@@ -161,7 +159,7 @@ describe('forkWake: the frontier a fork wrote', () => {
   it.each([
     { name: 'a turn end keeps only the final reply', messages: () => [user('a'), ...tail(3), assistant('done')], trailing: 1, askPoint: 67_000, kept: () => [assistant('done')], counts: [1, 4], line: 'The last transcript entry follows, kept verbatim: continue from where it leaves off. 4 older entries are not carried (look_back finds an exact detail).' },
     { name: 'keeps the last assistant message and what follows it', messages: () => [user('a'), ...tail(10), useA, answer], trailing: 2, askPoint: 67_000, kept: () => [useA, answer], counts: [2, 11], line: 'The last 2 transcript entries follow, kept verbatim: continue from where they leave off. 11 older entries are not carried (look_back finds an exact detail).' },
-    { name: 'a last message over the budget goes with its results, as after a call', messages: () => [user('a'), ...tail(10), useA, answer], trailing: 2, askPoint: 4000, kept: () => [], counts: [0, 13], line: '13 older entries are not carried (look_back finds an exact detail).\n\nContinue from ## Next.' },
+    { name: 'a last message over the budget goes with its results, as after a call', messages: () => [user('a'), ...tail(10), useA, answer], trailing: 2, askPoint: 4000, kept: () => [], counts: [0, 13], line: '13 older entries are not carried (look_back finds an exact detail).\n\nContinue from ## next.' },
   ])('$name', ({ messages, trailing, askPoint, kept, counts, line }) => {
     const wake = forkWake({ ...mainInput(messages()), askPoint, frontier, trailing });
     expect([wake.kept, wake.dropped]).toEqual(counts);
@@ -174,7 +172,7 @@ describe('forkWake: the frontier a fork wrote', () => {
     expect(forkWake({ ...mainInput(messages), charsPerToken: undefined, frontier, trailing: 2 }).messages.slice(2)).toEqual([useA, answer]);
     const none = forkWake({ ...mainInput(messages), charsPerToken: undefined, frontier, trailing: 0 });
     expect([none.kept, none.dropped]).toEqual([0, 6]);
-    expect((none.messages[1] as BuiltMessage).text).toBe(head('6 older entries are not carried (look_back finds an exact detail).\n\nContinue from ## Next.'));
+    expect((none.messages[1] as BuiltMessage).text).toBe(head('6 older entries are not carried (look_back finds an exact detail).\n\nContinue from ## next.'));
   });
 
   it('names a missing objective or next and asks for it in the next call', () => {

@@ -8,26 +8,27 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { meter, pricesFor } from '../meter.mjs';
 import { readJson, readRun } from '../transcript.mjs';
+import { partsOf } from './parts.mjs';
 import { signal } from './signal.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const [scratch, out, ...rest] = process.argv.slice(2);
 const arg = (name) => { const i = rest.indexOf(`--${name}`); return i < 0 ? undefined : rest[i + 1]; };
-const LISTS = ['orders', 'decisions', 'done', 'remaining', 'blocked', 'findings'];
 const CHARS_PER_TOKEN = 2; // core/frontier.ts frontierTokensOf
 
-/** Characters of a frontier as lists.ts `frontierSize` counts them: every item text, the objective and next. */
-function size(lists, objective, next) {
-  const per = Object.fromEntries(LISTS.map((n) => [n, { items: (lists[n] ?? []).length, tokens: Math.ceil((lists[n] ?? []).reduce((s, t) => s + t.length, 0) / CHARS_PER_TOKEN) }]));
-  const chars = LISTS.reduce((s, n) => s + (lists[n] ?? []).reduce((a, t) => a + t.length, 0), 0) + (objective ?? '').length + (next ?? '').length;
-  return { total: { items: LISTS.reduce((s, n) => s + per[n].items, 0), tokens: Math.ceil(chars / CHARS_PER_TOKEN) }, ...per, objective: Math.ceil((objective ?? '').length / CHARS_PER_TOKEN), next: Math.ceil((next ?? '').length / CHARS_PER_TOKEN) };
+/** The size of a frontier, whole and by part, as core/frontier.ts `frontierSize` counts it: every item and next. */
+function size(frontier) {
+  const tokensOf = (chars) => Math.ceil(chars / CHARS_PER_TOKEN);
+  const parts = partsOf(frontier).map(({ name, items }) => ({ name, items: items.length, chars: items.reduce((sum, [, text]) => sum + text.length, 0) }));
+  const next = (frontier.next ?? '').length;
+  return {
+    total: { items: parts.reduce((sum, p) => sum + p.items, 0), tokens: tokensOf(parts.reduce((sum, p) => sum + p.chars, next)) },
+    ...Object.fromEntries(parts.map((p) => [p.name, { items: p.items, tokens: tokensOf(p.chars) }])), next: tokensOf(next),
+  };
 }
-/** The texts of a list as the plugin's frontier.json holds it, or as a call sent it (an array of texts or entries, or a change's `add`). */
-const textsOf = (v) => (v === undefined ? [] : typeof v === 'string' ? [v] : (Array.isArray(v) ? v : v.add ?? v.items ?? []).map((e) => (typeof e === 'string' ? e : e.text)).filter((t) => typeof t === 'string'));
 
 mkdirSync(out, { recursive: true });
 const rung = readJson(`${process.env.LAB}/rungs/${arg('rung')}`);
-const old = Object.fromEntries(LISTS.map((n) => [n, textsOf(rung[n]?.items)]));
 const transcript = join(out, 'transcript.jsonl');
 cpSync(join(scratch, 'transcript.jsonl'), transcript);
 for (const f of ['otel.jsonl', 'run.json', 'launch.sh', 'settings.json', 'planted.json', 'say-A.out', 'say-B.out', 'say-C.out', 'drive.log', 'pane-fail.txt']) if (existsSync(join(scratch, f))) cpSync(join(scratch, f), join(out, f));
@@ -38,16 +39,7 @@ if (state && existsSync(state)) cpSync(state, join(out, 'state'), { recursive: t
 const sig = signal(transcript);
 const call = sig.call, failed = arg('failed');
 const input = call?.input ?? {};
-let newLists, newObjective, newNext, newSource;
-if (String(call?.input?.rewrite) === 'true' && !String(call.result ?? '').includes('rewrite ignored')) {
-  newLists = Object.fromEntries(LISTS.map((n) => [n, textsOf(input[n])]));
-  [newObjective, newNext, newSource] = [input.objective, input.next, 'the call input'];
-} else if (call !== null && existsSync(join(out, 'state/frontier.json'))) {
-  const held = readJson(join(out, 'state/frontier.json'));
-  newLists = Object.fromEntries(LISTS.map((n) => [n, textsOf(held[n]?.items)]));
-  [newObjective, newNext, newSource] = [held.objective, held.next, 'state/frontier.json after the call'];
-}
-const oldObjective = rung.objective, oldNext = rung.next;
+const stored = join(out, 'state/frontier.json');
 const replaced = existsSync(join(out, 'state')) ? readdirSync(join(out, 'state')).filter((f) => /^frontier-replaced(\.\d+)?\.md$/.test(f)).sort().at(-1) : undefined;
 
 const table = readJson(process.env.BENCH_PRICES || join(here, '../prices.json'));
@@ -64,8 +56,8 @@ const result = {
   rung: rungName, version: arg('version'), model: m.model, effort: arg('effort'), run: Number(arg('run')),
   tool_called: failed ?? call?.tool ?? 'none', wake_line: sig.wake, call_landed: call?.landed ?? false, call_result: call?.result ?? null,
   input,
-  old_tokens: size(old, oldObjective, oldNext),
-  new_tokens: newLists === undefined ? null : size(newLists, newObjective, newNext), new_source: newSource ?? null,
+  old_tokens: size(rung),
+  new_tokens: call !== null && existsSync(stored) ? size(readJson(stored)) : null,
   storage_changes: Array.isArray(input.storage) ? input.storage : input.storage === undefined ? [] : [input.storage],
   replaced_file: replaced === undefined ? null : join(out, 'state', replaced),
   planted: existsSync(join(scratch, 'planted.json')) ? readJson(join(scratch, 'planted.json')) : null,

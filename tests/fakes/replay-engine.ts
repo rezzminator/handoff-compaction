@@ -103,7 +103,37 @@ export const ANSWERS: Record<(typeof PATHS)[number], { from: 'recorded'; subject
 export function loadFixture(path: string): Row[] {
   const raw = readFileSync(path);
   const text = path.endsWith('.gz') ? gunzipSync(raw).toString('utf8') : raw.toString('utf8');
-  return text.split('\n').filter((line) => line.trim() !== '').map((line) => JSON.parse(line) as Row);
+  return inLines(text.split('\n').filter((line) => line.trim() !== '').map((line) => JSON.parse(line) as Row));
+}
+
+/** The lists of a recorded call and the thread's list each is read into, in the order their lines are written. */
+const LISTS = { remaining: 'todo', blocked: 'todo', done: 'done', decisions: 'rulings', findings: 'known' } as const;
+/**
+ * The recorded handoff_compaction calls in the form the tool takes today. The recording's build took the frontier as
+ * fields (`objective`, a list's `{add, remove}`, `next`); each becomes the lines of `changes` saying the same, in one
+ * thread a party, whose goal is the objective.
+ */
+function inLines(rows: Row[]): Row[] {
+  const parties = new Map<string, { last: number; goal?: number; numbers: Record<string, { id: number; text: string }[]> }>(); // numbers: what a list's old numbers, each less one, are today
+  return rows.map((row) => {
+    const input = row.input as Record<string, any> | undefined;
+    if (row.phase !== 'start' || row.hook !== 'tool.call' || input?.tool !== FORWARD) return row;
+    const { objective, next, ...rest } = input, key = String(input.agentId ?? 'main'), lines = ['## T1 Replay'];
+    const held = parties.get(key) ?? { last: 0, numbers: {} };
+    parties.set(key, held);
+    if (objective !== undefined) lines.push('goals:', held.goal === undefined ? `+ ${objective}` : `[${held.goal}] ${objective}`), held.goal ??= ++held.last;
+    for (const [list, into] of Object.entries(LISTS)) {
+      if (rest[list] === undefined) continue;
+      const { add = [], remove = [] } = rest[list] as { add?: string[]; remove?: number[] }, numbers = (held.numbers[list] ??= []);
+      lines.push(`${into}:`, ...remove.map((n) => `- ${numbers[n - 1]!.id}`), ...add.map((text) => {
+        if (!numbers.some((n) => n.text === text)) numbers.push({ id: ++held.last, text }); // a text said again is skipped, and takes no number
+        return `+ ${text}`;
+      }));
+      delete rest[list];
+    }
+    if (next !== undefined) lines.push(`next: ${next}`);
+    return { ...row, input: { ...rest, changes: lines.join('\n') } };
+  });
 }
 
 /** The recorded view: one entry per invocation, in start order, with its calls, next and end; nesting from the next windows. */
@@ -164,8 +194,7 @@ async function drive(recorded: Invocation[], root: string): Promise<Replay> {
   const signal = new AbortController().signal;
   const world = recorded.flatMap((inv) => inv.calls).sort((a, b) => a.seq! - b.seq!);
   const held = new Map<string, { value: unknown; version: number }>();
-  const files = new Map<string, string>(), mtimes = new Map<string, number>();
-  let written = 0; // each write a step of the files' own clock: `fs.stat`'s mtimeMs
+  const files = new Map<string, string>();
   const home = world.find((c) => c.path === 'env.get' && c.args[0] === 'HOME' && typeof c.result === 'string')?.result as string | undefined;
   const logDir = pluginLogDir(world.find((c) => c.path === 'env.get' && c.args[0] === 'PLUGIN_LOG_DIR' && typeof c.result === 'string')?.result as string | undefined, home, 'handoff-compaction');
   /** The seq of the next timeline event: every call recorded before it happened by now. */
@@ -226,12 +255,12 @@ async function drive(recorded: Invocation[], root: string): Promise<Replay> {
               return new Error(line);
             });
           } else if (path === 'session.root') result = world.find((c) => c.path === 'session.root' && !c.error)?.result ?? REPLAY_ROOT;
-          else if (path === 'fs.write') result = void (files.set(args[0] as string, args[1] as string), mtimes.set(args[0] as string, (written += 1)));
+          else if (path === 'fs.write') result = void files.set(args[0] as string, args[1] as string);
           else if (path === 'fs.rename' || path === 'fs.remove') {
             const from = args[0] as string, text = files.get(from);
             if (text === undefined) throw Object.assign(new Error(`ENOENT: no such file, ${from}`), { code: 'ENOENT' });
-            if (path === 'fs.rename') files.set(args[1] as string, text), mtimes.set(args[1] as string, mtimes.get(from) ?? 0);
-            files.delete(from), mtimes.delete(from);
+            if (path === 'fs.rename') files.set(args[1] as string, text);
+            files.delete(from);
           }
           else if (path === 'config.list') result = [];
           else if (path === 'fs.exists') result = files.has(args[0] as string);
@@ -275,7 +304,7 @@ async function drive(recorded: Invocation[], root: string): Promise<Replay> {
       if (own || (path === 'env.get' && OPTIONS_SINCE_RECORDING.includes(String(args[0])) && !world.some((c) => c.path === 'env.get' && norm(c.args[0]) === norm(args[0])))) {
         const text = path === 'fs.read' || path === 'fs.stat' ? files.get(args[0] as string) : undefined;
         const error = (path === 'fs.read' || path === 'fs.stat') && text === undefined ? { message: `ENOENT: no such file, ${String(args[0])}`, code: 'ENOENT' } : undefined;
-        const result = path === 'fs.stat' && text !== undefined ? { kind: 'file', size: text.length, mtimeMs: mtimes.get(args[0] as string) ?? 0, isLink: false } : text;
+        const result = path === 'fs.stat' && text !== undefined ? { kind: 'file', size: text.length, mtimeMs: 0, isLink: false } : text;
         out.calls.push({ path, args, ...(error ? { error } : { result }) });
         return error ? Promise.reject(failure(error)) : Promise.resolve(result);
       }
@@ -383,7 +412,7 @@ async function drive(recorded: Invocation[], root: string): Promise<Replay> {
 
 export const A1 = 'a1b2c3d4e5';
 export const FORWARD = 'mcp__handoff-compaction__handoff_compaction';
-export const SECTIONS = { objective: 'Replay the synthetic fixture.', next: 'Check I3 and I5.', done: { add: ['Recorded it.'] }, remaining: { add: ['Replay it.'] } };
+export const SECTIONS = { changes: '## T1 Replay\ngoals:\n+ Replay the synthetic fixture.\ntodo:\n+ Replay it.\ndone:\n+ Recorded it.\nnext: Check I3 and I5.' };
 export const SKILL_TEXT = 'Base directory for this skill: /HOME/project/.claude/skills/replay-rules\n\n# Replay rules\nThe marker for this skill is replay-rules-marker-7f3a.';
 export const BRIEF = 'Brief for agent one: read the filler and compact.';
 /** The handle the synthetic session's `$.session.authorize()` answers: the recorder writes none of it to a row. */

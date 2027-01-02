@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { fakeEngine, usage } from './fakes/engine.ts';
+import { held as heldBy } from './fakes/held.ts';
 import { rows } from './fakes/session.ts';
 import { callCompacts, compactsFrom, contextSizeLine, holds, k, noticeFor, nudgeLevel, nudgeStart, nudgeText, resultPrompts, withPrompts } from '../plugins/handoff-compaction/src/nudge.ts';
 import { Parties } from '../plugins/handoff-compaction/src/parties.ts';
@@ -10,9 +11,8 @@ import { resolveOptions } from '../plugins/handoff-compaction/src/options.ts';
 import { partyMarks } from '../plugins/handoff-compaction/src/window.ts';
 
 describe('holds', () => {
-  it('counts a live item or a next, never places alone', () => {
-    const places = { ...emptyHeld(), places: { gate: 'b.ts:2' } };
-    expect([holds(undefined), holds(emptyHeld()), holds(places), holds({ ...places, next: 'Run it.' })]).toEqual([false, false, false, true]);
+  it('counts any item, a place too, and a next', () => {
+    expect([undefined, emptyHeld(), heldBy('## places\ngate: b.ts:2'), heldBy('next: Run it.')].map(holds)).toEqual([false, false, true, true]);
   });
 });
 
@@ -52,8 +52,8 @@ describe('nudgeStart', () => {
 
 const TOOL = 'mcp__handoff-compaction__handoff_compaction';
 const DEV_TOOL = 'mcp__handoff-compaction-dev__handoff_compaction';
-const ARGS = `with goals, next and what the rest of the work needs added to orders, decisions, done, remaining and findings`;
-const SUB_ARGS = `with goals, next and what the rest of the work needs added to orders, decisions, done, remaining and findings, the rules of your brief that still bind in orders, in its words`;
+const ARGS = `with next, a thread for each piece of work with its goals, and what the rest of the work needs added to its todo, done, rulings and known, to orders and to places`;
+const SUB_ARGS = `with next, a thread for each piece of work with its goals, and what the rest of the work needs added to its todo, done, rulings and known, to orders and to places, the rules of your brief that still bind in orders, in its words`;
 const CHANGED = `with only what changed since your last frontier`;
 const END = `Only if ${TOOL} is missing from your tools, carry on without it.`;
 const lastText = (size: string, how: string, limit?: string): string => `context ${size}${limit === undefined ? '' : `, the plugin's limit ${limit}`}. Last notice: call ${TOOL} now, before your next reply or tool call; a reply you have ready goes in it as reply. Without it the plugin compacts this context itself${limit === undefined ? '' : ` at ${limit}`}, with no frontier from you: you wake on its recorded facts alone, and every finding, edit and open question you have not stored is gone. Send it ${how}.`;
@@ -187,11 +187,11 @@ describe('noticeFor', () => {
     if (held) Object.assign(parties.get(key), { held: Object.assign(emptyHeld(), { next: 'carry on' }) });
     if (rewrite) parties.get(key).oversized = true;
     const sent = noticeFor(parties, key, 160_000, MARKS, ['haiku'], DEV_TOOL).sent;
-    expect([sent?.row.event, sent?.prompts === true, sent?.held]).toEqual(['nudge', prompts, shown ? heldBlock(letteredFrontier({ lists: emptyHeld().lists, places: {}, next: 'carry on' })) : undefined]);
+    expect([sent?.row.event, sent?.prompts === true, sent?.held]).toEqual(['nudge', prompts, shown ? heldBlock(letteredFrontier(heldBy('next: carry on')), false) : undefined]);
   });
 
   it('asks for handoff_compaction with rewrite true and the whole frontier while the party is over-sized, in every nudge; a party under its limit is asked for its changes', () => {
-    const parties = new Parties(), whole = `with "rewrite": true and your whole frontier rewritten from scratch: goals, next and every list, each item with \`+\`, nothing that is still needed left out`;
+    const parties = new Parties(), whole = `with "rewrite": true and your whole frontier rewritten from scratch: orders, places, every thread with its lists, and next, each item with \`+\`, nothing that is still needed left out`;
     parties.get('agent:a1').oversized = true, parties.get('main').oversized = true;
     expect(noticeFor(parties, 'agent:a1', 160_000, SUB, ['haiku'], DEV_TOOL).sent?.text).toBe(notice('subagent', 1, '160k', '400k').replaceAll(TOOL, DEV_TOOL).replace(SUB_ARGS, whole));
     expect(noticeFor(parties, 'main', 120_000, MARKS, ['haiku'], DEV_TOOL).sent?.text).toBe(nudgeText({ tokens: 120_000, tool: DEV_TOOL, rewrite: true, ceiling: 600_000, most: 400_000 }));
@@ -218,10 +218,8 @@ describe('noticeFor', () => {
   });
 
   it('asks a party holding a frontier for its changes, in every notice of a cycle', () => {
-    const parties = new Parties(), held = emptyHeld();
-    held.lists.goals.items.push({ id: 1, text: 'Fix the parser' });
-    held.lists.orders.items.push({ id: 1, text: 'no new dependencies' });
-    parties.get('main').held = held;
+    const parties = new Parties();
+    parties.get('main').held = heldBy('## T1 Parser\n+ goal Fix the parser\n## orders\n+ no new dependencies');
     expect(noticeFor(parties, 'main', 160_000, MARKS, ['haiku'])?.sent?.text).toBe(notice('main', 1, '160k', '400k').replace(ARGS, CHANGED));
     expect(noticeFor(parties, 'main', 210_000, MARKS, ['haiku'])?.sent?.text).toBe(notice('main', 2, '210k', '400k').replace(ARGS, CHANGED));
   });
@@ -291,7 +289,7 @@ describe('k', () => {
 });
 
 /** The first four notices as tested live, word for word. */
-const OPEN = 'what is unfinished goes in remaining, and you go on from it right after';
+const OPEN = 'what is unfinished goes in its thread\'s todo, and you go on from it right after';
 const FINISH_MAIN = 'If your very next message is the final reply, pass it in the call as reply.';
 const FINISH_SUB = 'Only if your very next message is the final report, send that instead.';
 const notice = (party: 'main' | 'subagent', n: number, size: string, most: string): string => {

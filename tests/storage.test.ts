@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { PartyFiles } from '../plugins/handoff-compaction/src/disk.ts';
+import { emptyHeld } from '../plugins/handoff-compaction/src/lists.ts';
 import { storageApply, storageHeld, storageName, storageSection } from '../plugins/handoff-compaction/src/storage.ts';
 import { memFs } from './fakes/fs.ts';
 
@@ -43,7 +44,7 @@ describe('storageApply', () => {
       ['storage.add[1].name "Gate Recipe" is stored as gate-recipe.md: a name is lower-case letters, digits and dashes, ending .md.'],
       { added: 2, removed: 0 },
     ]);
-    await files.flush(fs, { lists: {} as never, storage: out.entries });
+    await files.flush(fs, { ...emptyHeld(), storage: out.entries });
     expect([fs.files[`${S}/survey.md`], JSON.parse(fs.files[`${R}/storage.json`]!)]).toEqual(['abc', out.entries]);
     expect(storageSection(S, out.entries)).toBe(`## Storage — files in ${S}/\nsurvey.md — 24 legacy call sites\ngate-recipe.md — the fence command`);
     expect(storageSection(S, [])).toBeUndefined();
@@ -54,7 +55,7 @@ describe('storageApply', () => {
     const files = new PartyFiles(R);
     const listed = [{ name: 'survey.md', description: 'd' }];
     const out = await storageApply(fs, files, listed, { add: [{ name: 'survey.md', value: 'new' }] });
-    await files.flush(fs, { lists: {} as never, storage: out.entries });
+    await files.flush(fs, { ...emptyHeld(), storage: out.entries });
     expect([fs.files[`${R}/history/storage/survey.md`], fs.files[`${S}/survey.md`], out.entries]).toEqual(['old', 'new', listed]);
     const described = await storageApply(fs, files, listed, { add: [{ name: 'survey.md', description: 'e' }] });
     expect([described.entries, described.lines, files.storage]).toEqual([[{ name: 'survey.md', description: 'e' }], ['Described survey.md'], []]);
@@ -64,7 +65,7 @@ describe('storageApply', () => {
     const fs = memFs();
     const files = new PartyFiles(R);
     const out = await storageApply(fs, files, [], { add: [{ name: 'plan', description: 'p', value: 'one' }, { name: 'plan', value: 'two' }], remove: ['plan'] });
-    await files.flush(fs, { lists: {} as never, storage: out.entries });
+    await files.flush(fs, { ...emptyHeld(), storage: out.entries });
     expect([out.entries, out.lines]).toEqual([[], ['Stored plan.md (3 characters)', 'Stored plan.md (3 characters)', 'Storage no longer lists plan.md']]);
     expect([fs.files[`${R}/history/storage/plan.md`], fs.files[`${R}/history/storage/plan.2.md`], fs.files[`${S}/plan.md`]]).toEqual(['one', 'two', 'two']);
   });
@@ -73,7 +74,7 @@ describe('storageApply', () => {
     const fs = memFs({ [`${S}/notes.md`]: 'written by hand' });
     const files = new PartyFiles(R);
     const out = await storageApply(fs, files, [], { add: [{ name: 'notes', description: 'd', value: 'new' }] });
-    await files.flush(fs, { lists: {} as never, storage: out.entries });
+    await files.flush(fs, { ...emptyHeld(), storage: out.entries });
     expect([out.lines, fs.files[`${R}/history/storage/notes.md`], fs.files[`${S}/notes.md`]]).toEqual([['Stored notes.md (3 characters)'], 'written by hand', 'new']);
   });
 
@@ -81,7 +82,7 @@ describe('storageApply', () => {
     const fs = memFs({ [`${S}/survey.md`]: 'v2', [`${R}/history/storage/survey.md`]: 'v1' });
     const files = new PartyFiles(R);
     const out = await storageApply(fs, files, [{ name: 'survey.md', description: 'd' }], { remove: ['survey', 'ghost.md'] });
-    await files.flush(fs, { lists: {} as never, storage: out.entries });
+    await files.flush(fs, { ...emptyHeld(), storage: out.entries });
     expect([out.entries, out.lines, out.notes]).toEqual([[], ['Storage no longer lists survey.md'], ['storage.remove[1]: ghost.md is not listed: skipped.']]);
     expect([fs.files[`${R}/history/storage/survey.2.md`], fs.files[`${S}/survey.md`]]).toEqual(['v2', 'v2']);
   });
@@ -90,7 +91,7 @@ describe('storageApply', () => {
     const fs = memFs({ [`${S}/notes.md`]: 'written by hand', [`${S}/Gate_Recipe.md`]: 'fence run', [`${S}/../secret.md`]: 'outside' });
     const files = new PartyFiles(R);
     const out = await storageApply(fs, files, [], { add: [{ name: 'notes', description: 'n' }, { name: 'Gate_Recipe', description: 'g' }, { name: 'none', description: 'x' }, { name: '../secret', description: 's' }] });
-    await files.flush(fs, { lists: {} as never, storage: out.entries });
+    await files.flush(fs, { ...emptyHeld(), storage: out.entries });
     expect([out.entries, out.lines, out.notes]).toEqual([
       [{ name: 'notes.md', description: 'n' }, { name: 'gate-recipe.md', description: 'g' }],
       ['Stored notes.md (15 characters, as it is in the folder)', 'Stored gate-recipe.md (9 characters, copied from Gate_Recipe.md in the folder)'],

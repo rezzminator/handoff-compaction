@@ -1,7 +1,7 @@
 // How a person sees a call and a compaction: the rows drawn in omp. No word of this file reaches a model.
-import { plain, TITLE_MAX_CHARS } from "../core/items";
-import { CARD_WIDTH, labelOf, rowsOf } from "../core/rows";
-import { frontierTokens, itemCount, KEEP, type Frontier, type Item, type List, type Stored } from "./apply";
+import { TITLE_MAX_CHARS } from "../core/items";
+import { CARD_WIDTH, DID, labelOf, rowsOf, seen, type Mark, type Seen, type SeenList, type SeenThread } from "../core/rows";
+import { frontierTokens, itemCount, KEEP, type Frontier, type Item, type Stored } from "./apply";
 import type { Ctx } from "./index";
 import type { Sizes } from "./sizes";
 import { k, messageOf, num, oneLine } from "./text";
@@ -37,26 +37,14 @@ export type Kit = {
 };
 export const loadKit = async (): Promise<Kit> => Object.assign({}, ...(await Promise.all(["pi-tui", "pi-tui/text/width", "pi-tui/term/paint"].map((name) => import(`@oh-my-pi/${name}`)))));
 
-type Mark = "+" | "~" | "−" | "✓";
-const MARKS: Record<Mark, { color: string; did: string }> = {
-	"+": { color: "success", did: "added" },
-	"~": { color: "warning", did: "edited" },
-	"−": { color: "error", did: "removed" },
-	"✓": { color: "accent", did: "closed" },
-};
-const markOf = { add: "+", edit: "~", remove: "−", close: "✓" } as const;
-/** The lists as a person reads them. */
-const SHOWN_LISTS = ["goals", "remaining", "blocked", "orders", "decisions", "findings", "done"] as const satisfies readonly List[];
+const COLORS: Record<Mark, string> = { "+": "success", "~": "warning", "→": "accent", "✓": "accent", "−": "error" };
 
-/** An item as a call left it; `old`: as it was before an edit. */
-type Seen = Item & { mark?: Mark; old?: Item };
-type SeenPlace = { key: string; place: string; mark?: Mark; old?: string };
 /** A frontier with what was done to it. */
 export type Sight = Pick<Stored, "frontier" | "changes" | "rewrote">;
 /** `key`: what a click on the line opens or closes. */
 type Line = { text: string; key?: string; act?: () => void };
-/** Whether a line is open. `changed`: what it holds was changed by the call shown. */
-type IsOpen = (key: string, kind: "list" | "item", changed: boolean) => boolean;
+/** Whether a line is open. `changed`: what it holds was changed by the call shown, or the thread goes on. */
+type IsOpen = (key: string, kind: "thread" | "list" | "item", changed: boolean) => boolean;
 type Range = [from: number, to: number];
 
 /** A frontier call as its row shows it: the `details` of its result. */
@@ -86,7 +74,7 @@ const clean = (text: string) => text.replace(/\t/g, "  ").replace(/(?!\n)\p{Cc}(
 const count = (n: number, one: string) => `${num(n)} ${one}${n === 1 ? "" : "s"}`;
 
 /** What an item is called, and its text after that: its title, the label its text opens with, or its first words. */
-function nameOf(item: Item): { name: string; rest: string } {
+function nameOf(item: Pick<Item, "text" | "title">): { name: string; rest: string } {
 	// A model often starts an order with "User:", which would name every one of them the same.
 	const text = oneLine(clean(item.text)).replace(/^(the )?user:\s+(?=\S)/i, "");
 	if (item.title) return { name: clean(item.title), rest: text };
@@ -96,31 +84,6 @@ function nameOf(item: Item): { name: string; rest: string } {
 	const cut = text.lastIndexOf(" ", TITLE_MAX_CHARS - 4);
 	const at = cut > 0 ? cut : TITLE_MAX_CHARS - 4;
 	return { name: `${text.slice(0, at)}…`, rest: `…${text.slice(at)}` };
-}
-
-/** A list's items after the call, then those it took out. */
-function seenIn(list: List, { frontier, changes, rewrote }: Sight): Seen[] {
-	const marks = new Map<number, { mark: Mark; old?: Item }>();
-	const gone: Seen[] = [];
-	for (const c of changes) {
-		if (list === "done" && c.op === "close" && c.new) marks.set(c.new.id, { mark: "+" });
-		if (c.list !== list) continue;
-		if (c.op === "add" || c.op === "edit") marks.set(c.id, { mark: markOf[c.op], old: c.old });
-		else if (c.old) gone.push({ ...c.old, title: nameOf(c.old).name, text: c.op === "close" && c.new ? c.new.text : c.old.text, mark: markOf[c.op] });
-	}
-	const live = frontier.lists[list];
-	// A rewrite numbers every item anew: one with the same text is no change to a person.
-	const texts = new Set(rewrote ? live.map((item) => plain(item.text)) : []);
-	const same = new Set(gone.map((item) => plain(item.text)).filter((text) => texts.has(text)));
-	return [...live.map((item) => (same.has(plain(item.text)) ? item : { ...item, ...marks.get(item.id) })), ...gone.filter((item) => !same.has(plain(item.text)))];
-}
-function seenPlaces({ frontier, changes }: Sight): SeenPlace[] {
-	const own = new Map(changes.flatMap((c) => (c.list === "places" ? [[c.key, c] as const] : [])));
-	const live = Object.entries(frontier.places).map(([key, place]): SeenPlace => {
-		const c = own.get(key);
-		return !c ? { key, place } : { key, place, mark: markOf[c.op], old: c.old };
-	});
-	return [...live, ...[...own.values()].flatMap((c) => (c.op === "remove" ? [{ key: c.key, place: c.old ?? "", mark: "−" as const }] : []))];
 }
 
 /** The words an edit took out and those it put in, as ranges of the two texts. */
@@ -170,7 +133,9 @@ export class Rows {
 	readonly lines: Line[] = [];
 	readonly kit: Kit;
 	readonly theme: Theme;
-	readonly width: number;
+	/** The cells a line may take; less inside a thread, by `inset`. */
+	width: number;
+	inset = 0;
 	readonly isOpen: IsOpen;
 	/** A screen of its own: room between the lists, and a key for what `open all` does. */
 	readonly spaced: boolean;
@@ -187,7 +152,7 @@ export class Rows {
 		return text && this.theme.style(tokens, text);
 	}
 	push(text: string, on: Omit<Line, "text"> = {}): void {
-		this.lines.push({ text: this.kit.truncate(text, this.width), ...on });
+		this.lines.push({ text: " ".repeat(this.inset) + this.kit.truncate(text, this.width), ...on });
 	}
 	fold(open: boolean): string {
 		return this.style("muted", `${this.theme.symbols.symbol(open ? "nav.collapse" : "nav.expand")} `);
@@ -219,20 +184,52 @@ export class Rows {
 			const word = mark && first ? `${mark} ${name}` : name;
 			const size = this.kit.visibleWidth(between + word);
 			if (i > 0 && used + size + (i < all.length - 1 ? 10 : 0) > room) return `${text}${this.style("dim", ` · ${all.length - i} more`)}`;
-			text += this.style("dim", between) + this.style(mark ? MARKS[mark].color : "dim", word);
+			text += this.style("dim", between) + this.style(mark ? COLORS[mark] : "dim", word);
 			used += size;
 		}
 		return text;
 	}
-	/** A line that opens a list. Open, the list itself shows the names nothing was done to. */
-	listHead(name: string, held: number, items: { mark?: Mark; name: string }[]): boolean {
+	/** What was done to `items`, by name, or with nothing done all their names. */
+	did(items: readonly Seen[], room: number, all: boolean): string {
+		const namesOf = (mark?: Mark) => items.filter((item) => item.mark === mark).map((item) => nameOf(item).name);
 		const changed = items.some((item) => item.mark);
-		const open = this.isOpen(name, "list", changed);
-		const namesOf = (mark?: Mark) => items.filter((item) => item.mark === mark).map((item) => item.name);
-		const groups = changed ? (Object.keys(MARKS) as Mark[]).map((mark): [Mark, string[]] => [mark, namesOf(mark)]) : open ? [] : [[undefined, namesOf()] as [undefined, string[]]];
-		if (this.spaced) this.push("");
-		this.push(`${this.fold(open)}${this.style("muted", name.padEnd(LABEL))}${this.style(held ? "text" : "dim", String(held).padEnd(4))}${this.names(groups, this.width - LABEL - 6)}`, { key: name });
+		return this.names(changed ? (Object.keys(COLORS) as Mark[]).map((mark): [Mark, string[]] => [mark, namesOf(mark)]) : all ? [[undefined, namesOf()]] : [], room);
+	}
+	/** A line that opens a list. Open, the list itself shows the names nothing was done to. */
+	listHead({ key, name, held, items }: SeenList): boolean {
+		const open = this.isOpen(key, "list", items.some((item) => item.mark));
+		if (this.spaced && this.inset === 0) this.push("");
+		this.push(`${this.fold(open)}${this.style("muted", name.padEnd(LABEL))}${this.style(held ? "text" : "dim", String(held).padEnd(4))}${this.did(items, this.width - LABEL - 6, !open)}`, { key });
 		return open;
+	}
+	/** A list with what it holds; nothing where it holds and lost nothing. */
+	list(list: SeenList, column: number): void {
+		const { key, name, items } = list;
+		if (items.length === 0 || !this.listHead(list)) return;
+		const digits = Math.max(...items.map((item) => (item.shown ?? String(item.id)).length));
+		for (const item of items) {
+			const own = `${key}:${item.id}`;
+			if (name === "places" && !this.isOpen(own, "item", false)) this.place(item, own, digits, column);
+			else if (this.isOpen(own, "item", item.mark !== undefined)) this.card(item, own);
+			else this.index(item, own, digits, column);
+		}
+		if (items.length > 1 && !this.spaced) this.push(`  ${this.style("dim underline", `${this.isOpen(`${key}:all`, "item", false) ? "close" : "open"} all ${items.length}`)}`, { key: `${key}:all` });
+	}
+	/** A thread under its name: closed, what was done to it, or how much it holds. */
+	thread({ key, name, mark, going, lists }: SeenThread, column: number): void {
+		const open = this.isOpen(key, "thread", going);
+		const title = `${this.style("dim", key)} ${this.style(mark === "−" ? "dim" : "text strong", clean(name))}${mark ? ` ${this.style(COLORS[mark], mark)}` : ""}  `;
+		const items = lists.flatMap((l) => l.items);
+		const room = this.width - 2 - this.kit.visibleWidth(title);
+		const holds = lists.filter((l) => l.held > 0).map((l) => `${l.held} ${l.held === 1 && l.name !== "todo" && l.name !== "done" && l.name !== "known" ? l.name.slice(0, -1) : l.name}`);
+		if (this.spaced) this.push("");
+		this.push(`${this.fold(open)}${title}${open ? "" : items.some((item) => item.mark) ? this.did(items, room, false) : this.style("dim", holds.join(" · "))}`, { key });
+		if (!open) return;
+		this.inset += 2;
+		this.width -= 2;
+		for (const l of lists) this.list(l, Math.max(8, column - 2));
+		this.inset -= 2;
+		this.width += 2;
 	}
 	/** A stretch of a text, its code coloured and `ranges` of it in `color`. */
 	styled(text: string, from: number, to: number, base: string, ranges: Range[], color: string): string {
@@ -266,20 +263,31 @@ export class Rows {
 	/** One item of an opened list on one line. */
 	index(item: Seen, key: string, digits: number, column: number): void {
 		const { name, rest } = nameOf(item);
-		const gone = item.mark === "−" || item.mark === "✓";
-		const bar = this.style(item.mark ? MARKS[item.mark].color : "dim", "┃");
+		const gone = item.mark === "−";
+		const bar = this.style(item.mark ? COLORS[item.mark] : "dim", item.done && !gone ? "✓" : "┃");
 		const waits = item.waits ? `${this.style("warning", `⧖ ${clean(item.waits)}`)}  ` : "";
-		this.push(`  ${bar} ${this.style("dim", String(item.id).padStart(digits))}  ${this.cell(name, column, gone)}  ${waits}${this.style("dim", rest.slice(0, 2 * this.width).replaceAll("`", ""))}`, { key });
+		this.push(`  ${bar} ${this.style("dim", (item.shown ?? String(item.id)).padStart(digits))}  ${this.cell(name, column, gone)}  ${waits}${this.style("dim", rest.slice(0, 2 * this.width).replaceAll("`", ""))}`, { key });
 	}
-	/** One item whole; under an edited one its old text. */
+	/** One place, its path as code. */
+	place(item: Seen, key: string, digits: number, column: number): void {
+		const { mark, old, text } = item;
+		const gone = mark === "−";
+		this.hang(
+			`  ${this.style(mark ? COLORS[mark] : "dim", "┃")} ${this.style("dim", String(item.id).padStart(digits))}  ${this.cell(nameOf(item).name, column, gone)}  `,
+			`${this.style(gone ? "dim" : "mdCode", oneLine(clean(text)))}${old === undefined ? "" : this.style("dim", `  before: ${oneLine(clean(old.text))}`)}`,
+			{ key },
+			mark ? undefined : 2,
+		);
+	}
+	/** One item whole; under a changed one its old text. */
 	card(item: Seen, key: string): void {
 		const { mark, old } = item;
-		const color = mark ? MARKS[mark].color : "border";
-		const gone = mark === "−" || mark === "✓";
+		const color = mark ? COLORS[mark] : "border";
+		const gone = mark === "−";
 		const box = Math.max(16, Math.min(this.width - 2, CARD_WIDTH));
 		const inner = box - 4;
 		const edge = (text: string) => this.style(color, text);
-		const head = this.kit.truncate(` ${this.style("dim", String(item.id))}  ${this.style("text strong", nameOf(item).name)}${mark ? `  ${edge(MARKS[mark].did)}` : ""} `, inner);
+		const head = this.kit.truncate(` ${this.style("dim", item.shown ?? String(item.id))}  ${this.style("text strong", nameOf(item).name)}${mark ? `  ${edge(DID[mark])}` : ""} `, inner);
 		this.push(`  ${edge("╭─")}${head}${edge(`${"─".repeat(Math.max(0, box - 3 - this.kit.visibleWidth(head)))}╮`)}`, { key });
 		const row = (text: string) => this.push(`  ${edge("│")} ${text}${" ".repeat(Math.max(0, inner - this.kit.visibleWidth(text)))} ${edge("│")}`);
 		const text = clean(item.text);
@@ -295,46 +303,28 @@ export class Rows {
 		this.push(`  ${edge(`╰${"─".repeat(box - 2)}╯`)}`);
 	}
 
-	/** A whole frontier: the next step, each list that holds or lost something, the places. */
+	/** A whole frontier: the next step, the orders, each thread, the closed ones, the places. */
 	frontier(sight: Sight): void {
 		const { next } = sight.frontier;
-		const step = sight.changes.findLast((c) => c.list === "next");
+		const step = sight.changes.findLast((c) => c.op === "next");
 		if (next !== undefined || step) {
-			const old = step?.op === "edit" ? oneLine(clean(step.old ?? "")) : undefined;
+			const old = step?.old !== undefined && step.new !== undefined ? oneLine(clean(step.old)) : undefined;
 			const now = oneLine(clean(next ?? step?.old ?? ""));
 			const open = this.isOpen("next", "item", old !== undefined);
 			const { lost, gained } = old === undefined || !open ? { lost: [], gained: [] } : wordsChanged(old, now);
-			const mark = step ? this.style(MARKS[markOf[step.op]].color, `${markOf[step.op]} `) : "";
+			const did = !step ? undefined : step.new === undefined ? "−" : step.old === undefined ? "+" : "~";
+			const mark = did ? this.style(COLORS[did], `${did} `) : "";
 			this.hang(`${this.fold(open)}${this.style("muted", "next".padEnd(LABEL))}${mark}`, this.styled(now, 0, now.length, next === undefined ? "dim" : "text", gained, "success"), { key: "next" }, open ? undefined : 2);
 			if (open && old !== undefined) this.say("before", this.styled(old, 0, old.length, "dim", lost, "error"));
 		}
-		const lists = SHOWN_LISTS.map((list) => ({ list, items: seenIn(list, sight).map((item) => ({ ...item, name: nameOf(item).name })) }));
-		const places = seenPlaces(sight).map((p) => ({ ...p, name: clean(p.key) }));
-		const widest = Math.max(0, ...[...lists.flatMap(({ items }) => items), ...places].map(({ name }) => this.kit.visibleWidth(name)));
+		const { orders, threads, closed, places } = seen(sight);
+		const items = [orders, ...threads.flatMap((t) => t.lists), closed, places].flatMap((l) => l.items);
+		const widest = Math.max(0, ...items.map((item) => this.kit.visibleWidth(nameOf(item).name)));
 		const column = Math.min(TITLE_MAX_CHARS, Math.floor(this.width / 2.5), widest);
-		for (const { list, items } of lists) {
-			if (items.length === 0 || !this.listHead(list, sight.frontier.lists[list].length, items)) continue;
-			const digits = Math.max(...items.map((item) => String(item.id).length));
-			for (const item of items) {
-				const key = `${list}:${item.id}`;
-				if (this.isOpen(key, "item", item.mark !== undefined)) this.card(item, key);
-				else this.index(item, key, digits, column);
-			}
-			if (items.length > 1 && !this.spaced) this.push(`  ${this.style("dim underline", `${this.isOpen(`${list}:all`, "item", false) ? "close" : "open"} all ${items.length}`)}`, { key: `${list}:all` });
-		}
-		if (places.length > 0 && this.listHead("places", places.filter((p) => p.mark !== "−").length, places))
-			for (const { name, place, mark, old } of places) {
-				const gone = mark === "−";
-				this.hang(
-					`  ${this.style(mark ? MARKS[mark].color : "dim", "┃")} ${this.cell(name, column, gone)}  `,
-					`${this.style(gone ? "dim" : "mdCode", oneLine(clean(place)))}${old === undefined ? "" : this.style("dim", `  before: ${oneLine(clean(old))}`)}`,
-				);
-			}
-		const empty = [...lists.filter(({ items }) => items.length === 0).map(({ list }) => list), ...(places.length === 0 ? ["places"] : [])];
-		if (empty.length > 0) {
-			if (this.spaced) this.push("");
-			this.say("empty", this.style("dim", empty.join(" · ")));
-		}
+		this.list(orders, column);
+		for (const thread of threads) this.thread(thread, column);
+		this.list(closed, column);
+		this.list(places, column);
 	}
 	/** A name in a column. */
 	cell(name: string, column: number, gone: boolean): string {
@@ -354,13 +344,17 @@ export class Rows {
 	rule(): void {
 		this.push(`  ${this.style("borderMuted", "─".repeat(Math.min(this.width - 2, 64)))}`);
 	}
-	/** What a call changed, by list and in all. */
+	/** What a call changed, by part and in all. */
 	tally(sight: Sight): string[] {
-		const parts: [string, (Mark | undefined)[]][] = [...SHOWN_LISTS.map((list): [string, (Mark | undefined)[]] => [list, seenIn(list, sight).map((item) => item.mark)]), ["places", seenPlaces(sight).map((p) => p.mark)]];
+		const { orders, threads, closed, places } = seen(sight);
+		const parts: [string, (Mark | undefined)[]][] = [
+			...threads.map((t): [string, (Mark | undefined)[]] => [t.key, t.lists.flatMap((l) => l.items.map((item) => item.mark))]),
+			...[orders, closed, places].map((l): [string, (Mark | undefined)[]] => [l.name, l.items.map((item) => item.mark)]),
+		];
 		const counts = (marks: (Mark | undefined)[]) =>
-			(Object.keys(MARKS) as Mark[]).flatMap((mark) => {
+			(Object.keys(COLORS) as Mark[]).flatMap((mark) => {
 				const n = marks.filter((m) => m === mark).length;
-				return n > 0 ? [this.style(MARKS[mark].color, `${mark}${n}`)] : [];
+				return n > 0 ? [this.style(COLORS[mark], `${mark}${n}`)] : [];
 			});
 		const changed = parts.filter(([, marks]) => marks.some(Boolean));
 		if (changed.length === 0) return [this.style("dim", sight.changes.length > 0 ? "a new next step" : "no change")];
@@ -391,8 +385,8 @@ export class Rows {
 	}
 	/** A call as it is written. */
 	writing(sight: Sight, stopped: boolean): void {
-		const last = sight.changes.findLast((c) => c.list !== "next" && c.list !== "places" && c.new);
-		const name = last && "id" in last && last.new ? this.style("dim", `  ${nameOf(last.new).name}`) : "";
+		const last = sight.changes.findLast((c) => c.op !== "next" && "new" in c && c.new.kind !== "place");
+		const name = last && "new" in last && typeof last.new === "object" ? this.style("dim", `  ${nameOf(last.new).name}`) : "";
 		const [lists = "", all = ""] = sight.changes.length > 0 ? this.tally(sight) : [];
 		this.head("Handoff", [lists + name, lists, all], stopped ? this.style("warning", "stopped") : this.style("dim", "writing…"));
 		this.frontier(sight);
@@ -582,7 +576,7 @@ export async function fullScreen(kit: Kit, ctx: Ctx, calls: { at: string; stored
 		opened = true;
 		turnIn(flipped, "", key);
 	};
-	const isOpen: IsOpen = (key, kind) => openIn(flipped, "", key, kind === "list");
+	const isOpen: IsOpen = (key, kind, changed) => openIn(flipped, "", key, kind === "list" || (kind === "thread" && changed));
 	const again = () => turned.set(turned.peek() + 1);
 	await ctx.ui.custom<void>(
 		(ui, theme, _keys, done) => {
@@ -604,9 +598,13 @@ export async function fullScreen(kit: Kit, ctx: Ctx, calls: { at: string; stored
 					if (lineAt() >= 0) turn(cursor);
 				},
 				a: () => {
-					const lists = SHOWN_LISTS.map((list) => `${list}:all`);
-					const open = lists.some((key) => !flipped.has(` ${key}`));
-					for (const key of lists) if (flipped.has(` ${key}`) !== open) turnIn(flipped, "", key);
+					const stored = calls[at]?.stored;
+					if (!stored) return;
+					const { orders, threads, closed, places } = seen(stored);
+					const all = [orders, ...threads.flatMap((t) => t.lists), closed, places].filter((l) => l.items.length > 0).map((l) => `${l.key}:all`);
+					const open = all.some((key) => !flipped.has(` ${key}`));
+					for (const key of all) if (flipped.has(` ${key}`) !== open) turnIn(flipped, "", key);
+					if (open) for (const t of threads) if (!isOpen(t.key, "thread", t.going)) turnIn(flipped, "", t.key);
 				},
 				escape: () => done(),
 			};

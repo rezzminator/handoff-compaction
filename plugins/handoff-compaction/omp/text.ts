@@ -1,11 +1,10 @@
 // What the omp adapter puts before a model: `TEXT`, and the small formatting it and the modules share. The sentences
 // Claude Code's adapter says too are core/'s (words.ts, tool.ts, notice.ts); the rest is omp's own.
 import { FRONTIER_MOST_TOKENS } from "../core/frontier";
-import { waitsOn } from "../core/items";
 import { PROMPT_CHARS } from "../core/limits";
 import { attentionLines, FIRST_ARGS, HELD_ARGS, noticeText, oversizedLine, promptLine, PROMPTS_CLOSING, promptsHeading, replacedSavedLine, REWRITE_ARGS, REWRITTEN, rewriteRow, sizeLine } from "../core/notice";
 import { WHAT_TO_SEND, WHEN_TO_CALL } from "../core/tool";
-import { addedLastNote, addedLine, alsoRemovedNote, CARRIED_HEADING, closedLine, editedLine, FILES_HEADING, nextKeptLine, NOT_CARRIED_HEADING, notLiveNote, ORDERS_HEADING, placedLine, placeNotHeldNote, removedLine, sameNote, SKILLS_HEADING, skippedLine, UNCHANGED_NOTE } from "../core/words";
+import { CARRIED_HEADING, FILES_HEADING, nextKeptLine, NOT_CARRIED_HEADING, ORDERS_HEADING, SKILLS_HEADING, UNCHANGED_NOTE } from "../core/words";
 
 export const NAME = "handoff_compaction";
 /** What is read of a carried file, in bytes. */
@@ -24,7 +23,7 @@ export const block = (head: string, rows: readonly string[]): string[] => (rows.
 export const TEXT = {
 	/** The same for every model, size and agent: the omp cache extension (omp/cache.ts) lets main and sub-agents share it. */
 	tool: [
-		"handoff_compaction replaces omp's own compaction here. Your frontier, the numbered lists you write with this tool, is all you keep once a compaction drops what you have read: you wake to it and the recorded facts, and go on from its `next`, within its `orders`. Which agents and jobs still run stands in the wake alone.",
+		"handoff_compaction replaces omp's own compaction here. Your frontier, the threads and numbered lists you write with this tool, is all you keep once a compaction drops what you have read: you wake to it and the recorded facts, and go on from its `next`, within its `orders`. Which agents and jobs still run stands in the wake alone.",
 		`${WHEN_TO_CALL} With \`now\` or \`rewrite\` it always compacts. A call that compacts is the last thing you write: no text and no other call in that message. It is installed at once, and you go on from the wake.`,
 		`${WHAT_TO_SEND} A long text a later step needs goes into a \`local://\` file, named in \`places\`.`,
 		"A sub-agent's task message is gone once its frontier holds a goal and a next: it puts the rules in orders, in their words, and edits them when its parent changes them.",
@@ -49,21 +48,8 @@ export const TEXT = {
 	notCompacted: (cause: string) => `Frontier stored, but nothing compacted: ${cause}. Go on with your work.`,
 	running: "Frontier stored. Another compaction was already under way: its wake may not show what this call changed.",
 	moved: "the user went to another chat or branch",
-	added: addedLine,
-	removed: removedLine,
-	edited: editedLine,
-	closed: closedLine,
-	placed: placedLine,
-	next_: { add: "next set", edit: "next replaced", remove: "next removed" },
 	nextKept: nextKeptLine,
-	already: skippedLine,
 	unread: (at: string, wanted: string) => `${at} is not ${wanted}: skipped.`,
-	notLive: notLiveNote,
-	alsoGone: alsoRemovedNote,
-	same: sameNote,
-	addedLast: addedLastNote,
-	goalsRemove: "goals.remove: a goal leaves only by close, with its result: nothing removed.",
-	placeGone: placeNotHeldNote,
 	noField: (key: string) => `${key} is no field: not stored.`,
 	switches: (id: string) => `model: you continue on ${id} from your next compaction on.`,
 	alreadyOn: (id: string) => `model: you are already on ${id}: no switch.`,
@@ -76,15 +62,14 @@ export const TEXT = {
 	notSaved: (cause: string) => `The frontier you replaced could not be saved: ${cause}.`,
 	over: (tokens: number) => oversizedLine(num(tokens), num(FRONTIER_MOST_TOKENS)),
 
-	head: (id: string, orders: boolean, next: boolean) => `[handoff-compaction] Your context was compacted. Below is what this chat's record holds, then your frontier: ${next ? "continue from its ## Next" : "go on from it"}${orders ? ", within the standing orders" : ""}. For an exact older detail, grep \`history://${id}?detail=result:full\`.`,
-	uninvited: (id: string, tokens: number, held: boolean, next: boolean, sub: boolean) => `[handoff-compaction] Your context reached ${k(tokens)} with no handoff_compaction call, so it was compacted without you. Below is what this chat's record holds${held ? `, then your frontier as your last call left it: what you did since is missing from its ${next ? "## Done, ## Remaining and ## Next" : "## Done and ## Remaining"}, and the files and commands show it` : `; you wrote no frontier, so take the goal from ${sub ? "your task message" : "the user's messages"}`}. Your newest messages follow word for word: continue from where they leave off, and bring the frontier up to date with one call after this step. For an exact older detail, grep \`history://${id}?detail=result:full\`.`,
+	head: (id: string, orders: boolean, next: boolean) => `[handoff-compaction] Your context was compacted. Below is what this chat's record holds, then your frontier: ${next ? "continue from its ## next" : "go on from it"}${orders ? ", within the standing orders" : ""}. For an exact older detail, grep \`history://${id}?detail=result:full\`.`,
+	uninvited: (id: string, tokens: number, held: boolean, next: boolean, sub: boolean) => `[handoff-compaction] Your context reached ${k(tokens)} with no handoff_compaction call, so it was compacted without you. Below is what this chat's record holds${held ? `, then your frontier as your last call left it: what you did since is missing from its ${next ? "threads' todo and done and its ## next" : "threads' todo and done"}, and the files and commands show it` : `; you wrote no frontier, so take the goal from ${sub ? "your task message" : "the user's messages"}`}. Your newest messages follow word for word: continue from where they leave off, and bring the frontier up to date with one call after this step. For an exact older detail, grep \`history://${id}?detail=result:full\`.`,
 	switched: (id: string, sub: boolean) => `You continue on ${id} since this compaction, as ${sub ? "your task message" : "the user"} asked: that request is done.`,
 	oversized: attentionLines(k(FRONTIER_MOST_TOKENS), [
-		"What stays in front of you stays whole: every goal, every order, every remaining step and every question on hold keep each condition, name, number and path they carry. Orders are copied, never rewritten; only one the user lifted is left out. Finished work and findings are where the size goes: move what you do not need now into a `local://` file named in `places`. The goal is a frontier clearly under the limit, not the smallest one.",
+		"What stays in front of you stays whole: every goal, every order, every step of a todo, what waits on the user too, keep each condition, name, number and path they carry. Orders are copied, never rewritten; only one the user lifted is left out. Done and known items are where the size goes: move what you do not need now into a `local://` file named in `places`. The goal is a frontier clearly under the limit, not the smallest one.",
 	]),
 	shown: "[handoff-compaction] Old tool output was cut from this chat, your earlier frontier calls with it. This is your frontier with every change they made:",
 	unchanged: UNCHANGED_NOTE,
-	waits: (on: string) => waitsOn(on),
 
 	ordersHead: ORDERS_HEADING,
 	task: "## Your task message",

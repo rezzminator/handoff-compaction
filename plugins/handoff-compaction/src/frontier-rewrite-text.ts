@@ -2,14 +2,13 @@
 // of the files a party has and the saved-file lines. The words omp says too are
 // core/notice.ts's. Wording only, no logic.
 
-import type { ListName } from '../core/frontier';
 import { attentionLines, REWRITTEN, rewriteRow, type RewriteSize } from '../core/notice';
 
 /** The wake's block directly before the frontier while it is over the limit; `limit` is the limit as `25k`. */
 export const attentionBlock = (limit: string): string =>
   attentionLines(limit, [
     'Your storage files stay as they are. Move most of what you do not need now into a storage file named in the frontier, and sort and tidy your storage files too.',
-    'What stays in front of you stays whole: every goal, every order, every remaining step and every question on hold keep each condition, name, number and path they carry. The goals and the next step change only where the work since this wake changed them, never because the latest messages were about something else. Orders are copied, never rewritten: each order you hold goes in word for word, and only one the user lifted is left out. The goal is a frontier clearly under the limit, not the smallest one: finished work and findings are where the size goes, and only they move out.',
+    'What stays in front of you stays whole: every goal, every order, every step of a todo, what waits on the user too, keep each condition, name, number and path they carry. The goals and the next step change only where the work since this wake changed them, never because the latest messages were about something else. Orders are copied, never rewritten: each order you hold goes in word for word, and only one the user lifted is left out. The goal is a frontier clearly under the limit, not the smallest one: done and known items are where the size goes, and only they move out.',
     'The call saves the frontier it replaces whole, every item under the number it has now; its result and your next wake name that file. It is the safety net, not the filing: what you will need again goes into the frontier or a storage file.',
   ]);
 
@@ -20,13 +19,13 @@ export const ATTENTION_HEAD = 'Your next compaction call is handoff_compaction w
 export const MECHANICAL_REWRITE = 'rewrite the frontier with one handoff_compaction call with "rewrite": true, as the ATTENTION block below says.';
 
 /** The wake's one line after the frontier, naming the file the last rewrite saved the frontier it replaced to. */
-export const replacedWakeLine = (path: string): string => `The frontier your rewrite call replaced is saved whole, every list numbered as it was, in ${path}; the frontier each earlier rewrite replaced is beside it, as frontier-replaced*.md.`;
+export const replacedWakeLine = (path: string): string => `The frontier your rewrite call replaced is saved whole, every item under its number, in ${path}; the frontier each earlier rewrite replaced is beside it, as frontier-replaced*.md.`;
 
-/** A rewrite call's receipt: the whole frontier, then each list, old → new; `still` holds the sizes as `31,250` when the new frontier is still over the limit. */
-export function rewriteLines(total: { before: RewriteSize; after: RewriteSize }, lists: readonly { name: ListName | 'places'; before: RewriteSize; after: RewriteSize }[], still?: { tokens: string; limit: string }): string[] {
+/** A rewrite call's receipt: the whole frontier, then each part, old → new; `still` holds the sizes as `31,250` when the new frontier is still over the limit. */
+export function rewriteLines(total: { before: RewriteSize; after: RewriteSize }, parts: readonly { name: string; before: RewriteSize; after: RewriteSize }[], still?: { tokens: string; limit: string }): string[] {
   return [
     rewriteRow(REWRITTEN, total.before, total.after),
-    ...lists.map((l) => rewriteRow(l.name, l.before, l.after)),
+    ...parts.map((p) => rewriteRow(p.name, p.before, p.after)),
     ...(still === undefined ? [] : [`Still over-sized: ${still.tokens} tokens, over the ${still.limit} limit. It is stored as sent; your next compaction call is handoff_compaction with "rewrite": true again.`]),
   ];
 }

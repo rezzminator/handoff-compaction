@@ -84,7 +84,7 @@ describe('a hook waiting on a restore another hook began returns once its dispat
     ['session.append', 'session.append', { door: 'delivery', origin: { kind: 'task-notification' }, uuid: 'u-1', agentId: A, message: { type: 'attachment', name: 'queued_command', role: 'user', content: [{ type: 'text', text: 'child done' }] } },
       (signal, f) => f.dispatch('session.append', { door: 'delivery', origin: { kind: 'task-notification' }, uuid: 'u-1', agentId: A, message: { type: 'attachment', name: 'queued_command', role: 'user', content: [{ type: 'text', text: 'child done' }] } }, async (e) => e, signal), undefined],
     ['tool.call handoff_compaction', 'answerForward', `handoff_compaction failed, nothing stored: agent:${A}'s handoff_compaction call: ${aborted}`,
-      (signal, f) => f.dispatch('tool.call', { tool: FORWARD, tool_use_id: 'tu-fc', agentId: A, objective: 'o', next: 'n' }, async () => ({ result: 'not ours' }), signal), (out: { result: string }) => out.result.split('\n')[0]],
+      (signal, f) => f.dispatch('tool.call', { tool: FORWARD, tool_use_id: 'tu-fc', agentId: A, changes: '## T1 O\ngoals:\n+ o\nnext: n' }, async () => ({ result: 'not ours' }), signal), (out: { result: string }) => out.result.split('\n')[0]],
   ];
 
   it.each(rows)('%s', async (_hook, where, expected, run, pick) => {
@@ -122,7 +122,7 @@ describe('look_back returns once its dispatch is aborted', () => {
 // The abort ends the hook's wait, never the call itself unseen: one caught before its apply began stops there, one caught
 // applying goes on, and the answer says which (decide.ts `forwardAborted`).
 describe("an aborted handoff_compaction call's answer holds", () => {
-  const call = { tool: 'mcp__handoff-compaction__handoff_compaction', tool_use_id: 'tu-fc', objective: 'Ship it.', next: 'Run the gate.' };
+  const call = { tool: 'mcp__handoff-compaction__handoff_compaction', tool_use_id: 'tu-fc', changes: '## T1 Gate\ngoals:\n+ Ship it.\nnext: Run the gate.' };
   const NONE = { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 };
   const ANSWERED = { isAnswered: true, text: 'OK', usage: { ...NONE, input_tokens: 18, output_tokens: 4 } };
   const outcome = (f: Fake) => decisions(f).filter((r) => r.event === 'stored' || r.event === 'hook-aborted').map((r) => (r.event === 'stored' ? { event: r.event, party: r.party } : { event: r.event, where: r.where, applying: r.applying }));
@@ -286,7 +286,7 @@ describe('a call an abort or a failure ended is made again', () => {
     const before = plain({ files });
     await started(before);
     const call = (f: Fake, args: Record<string, unknown>, signal?: AbortSignal) => f.dispatch('tool.call', { tool: FORWARD, tool_use_id: 'tu-h', ...args }, async () => ({ result: 'not ours' }), signal);
-    await call(before, { goals: { add: ['Ship U5.'] }, next: 'Wire it.', remaining: { add: ['The adapter.'] } });
+    await call(before, { changes: '## T1 U5\ngoals:\n+ Ship U5.\ntodo:\n+ The adapter.\nnext: Wire it.' });
     const after = plain({ files, home: before.home });
     let held = false;
     const controller = new AbortController();
@@ -295,7 +295,7 @@ describe('a call an abort or a failure ended is made again', () => {
     await until(() => held);
     controller.abort();
     await aborted;
-    await call(after, { next: 'Run it.', remaining: { add: ['The docs.'] } });
+    await call(after, { changes: '## T1\ntodo:\n+ The docs.\nnext: Run it.' });
     const frontiers = Object.entries(files).filter(([path]) => path.endsWith('/session-1/frontier.json'));
     expect(frontiers.map(([, file]) => ['Ship U5.', 'The adapter.', 'The docs.'].map((text) => file.content.includes(text))), JSON.stringify(Object.keys(files))).toEqual([[true, true, true]]);
   });
@@ -328,7 +328,7 @@ describe('a call an abort or a failure ended is made again', () => {
     await until(() => reads === 1);
     controller.abort();
     await start;
-    await f.dispatch('tool.call', { tool: FORWARD, tool_use_id: 'tu-h', objective: 'o', next: 'n' }, async () => ({ result: 'not ours' }));
+    await f.dispatch('tool.call', { tool: FORWARD, tool_use_id: 'tu-h', changes: '## T1 O\ngoals:\n+ o\nnext: n' }, async () => ({ result: 'not ours' }));
     await until(() => decisions(f).some((r) => r.event === 'stored'));
     expect([reads, decisions(f).filter((r) => r.event === 'facts-read-failed'), f.texts()]).toEqual([2, [], []]);
   });
@@ -435,7 +435,7 @@ describe('nothing begins once the dispatch is aborted', () => {
   it('session.compact: a /compact whose fork an abort ended drops no stored frontier', async () => {
     const f = plain({ env: { HANDOFF_COMPACTION_MAIN_FORK: '1' }, fork: () => new Promise(() => {}) });
     await started(f);
-    await f.dispatch('tool.call', { tool: FORWARD, tool_use_id: 'tu-h', objective: 'o', next: 'n' }, async () => ({ result: 'not ours' }));
+    await f.dispatch('tool.call', { tool: FORWARD, tool_use_id: 'tu-h', changes: '## T1 O\ngoals:\n+ o\nnext: n' }, async () => ({ result: 'not ours' }));
     const controller = new AbortController();
     const asked = f.dispatch('session.compact', { trigger: 'manual', messages: [{ role: 'user', text: 'go', toolUses: [], handle: 'h0' }, { role: 'assistant', text: 'done', toolUses: [], handle: 'h1' }] }, async () => ({ skip: 'native ran' }), controller.signal);
     await until(() => f.forkCalls.length === 1);
@@ -449,7 +449,7 @@ describe('nothing begins once the dispatch is aborted', () => {
     let answer: ((result: unknown) => void) | undefined;
     const f = plain({ env: { HANDOFF_COMPACTION_MAIN_FORK: '1' }, complete: () => new Promise((resolve) => (answer = resolve)) });
     await started(f);
-    const call = f.dispatch('tool.call', { tool: FORWARD, tool_use_id: 'tu-h', objective: 'o', next: 'n', model: 'opus' }, async () => ({ result: 'not ours' }));
+    const call = f.dispatch('tool.call', { tool: FORWARD, tool_use_id: 'tu-h', changes: '## T1 O\ngoals:\n+ o\nnext: n', model: 'opus' }, async () => ({ result: 'not ours' }));
     await until(() => answer !== undefined);
     await afterAbort((signal) => f.dispatch('session.compact', { trigger: 'manual', messages: [{ role: 'user', text: 'go', toolUses: [], handle: 'h0' }, { role: 'assistant', text: 'done', toolUses: [], handle: 'h1' }] }, async () => ({ skip: 'native ran' }), signal));
     answer!({ isAnswered: true, text: 'OK', usage: { input_tokens: 18, output_tokens: 4, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } });

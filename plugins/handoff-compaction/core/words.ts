@@ -7,35 +7,35 @@ export const LEFT_SHOWN_CHARS = 80;
 /** An item that left, as a result line shows it: on one line, cut at LEFT_SHOWN_CHARS with `…`. */
 export const leftShown = (text: string): string => (text.length <= LEFT_SHOWN_CHARS ? text : `${text.slice(0, LEFT_SHOWN_CHARS).trimEnd()}…`).replace(/\s+/g, ' ');
 
-export const addedLine = (list: string, ids: readonly number[]): string => `Added to ${list}: ${ids.map((id) => `[${id}]`).join(', ')}`;
-export const removedLine = (list: string, id: number, text: string): string => `Removed from ${list}: [${id}] ${text}`;
-export const editedLine = (list: string, id: number, was?: string): string => `Edited in ${list}: [${id}]${was === undefined ? '' : `, was: ${was}`}`;
-export const skippedLine = (list: string, id: number): string => `Skipped in ${list}: already [${id}]`;
-export const closedLine = (id: number, text: string, result: string): string =>
-  `Closed goal [${id}]: ${text} — ${result}. Remove or edit every item only it needed, and each order given only for it.`;
-/** The done item a closed goal leaves. */
-export const closedItem = (id: number, text: string, result: string): string => `Goal ${id} closed: ${text} — ${result}`;
-export const NO_RESULT = '(no result given)';
-export const placedLine = (set: number, removed: number): string => `Places: ${[...(set > 0 ? [`${set} set`] : []), ...(removed > 0 ? [`${removed} removed`] : [])].join(', ')}`;
+/** `at`: where in the frontier, `orders`, `T1 todo`. */
+export const addedLine = (at: string, ids: readonly number[]): string => `Added to ${at}: ${ids.map((id) => `[${id}]`).join(', ')}`;
+export const removedLine = (at: string, id: number, text: string): string => `Removed from ${at}: [${id}] ${text}`;
+export const removedManyLine = (at: string, ids: readonly number[]): string => `Removed from ${at}: ${ids.map((id) => `[${id}]`).join(', ')}`;
+export const editedLine = (at: string, id: number, was?: string): string => `Edited in ${at}: [${id}]${was === undefined ? '' : `, was: ${was}`}`;
+export const tickedLine = (at: string, ids: readonly number[]): string => `Ticked off in ${at}: ${ids.map((id) => `[${id}]`).join(', ')}`;
+export const movedLine = (at: string, ids: readonly number[]): string => `Moved to ${at}: ${ids.map((id) => `[${id}]`).join(', ')}`;
+export const openedLine = (at: string, name: string): string => `Opened ${at} ${name}`;
+export const closedLine = (at: string, name: string, text: string): string => `Closed ${at} ${name}: ${text.replace(/\.$/, '')}. Remove or edit each order given only for it.`;
+export const droppedLine = (at: string, name: string): string => `Removed from closed: ${at} ${name}`;
+export const NEXT_LINES = { add: 'next set', edit: 'next replaced', remove: 'next removed' } as const;
 export const nextKeptLine = (next: string): string => `next kept: ${next}`;
 
-/** Notes on a change that had nothing to act on; `at` is its place in the call. */
-export const notLiveNote = (at: string, id: number | string): string => `${at}: [${id}] is not a live item: skipped.`;
-export const alsoRemovedNote = (at: string, id: number): string => `${at}: [${id}] is also removed: removed.`;
-export const sameNote = (at: string, id: number): string => `${at}: [${id}] already reads so: unchanged.`;
-export const addedLastNote = (at: string, id: number): string => `${at}.before: [${id}] is not a live step: added last.`;
+export const NO_RESULT = '(no result given)';
+/** What a finished thread leaves, folded by code: each goal with what came of it, then the rulings that hold beyond it. */
+export const foldedText = (goals: readonly string[], rulings: readonly string[]): string => [goals.join('; '), ...(rulings.length === 0 ? [] : [`Rulings: ${rulings.join('; ')}`])].join('. ').replace(/\s*\n\s*/g, ' ');
+
+/** Notes on a change that had nothing to act on, or could not be read. */
+export const notLiveNote = (ref: number | string): string => `[${ref}] is not a live item: skipped.`;
+export const alreadyNote = (id: number): string => `Skipped: already [${id}].`;
+export const notStepNote = (id: number): string => `[${id}] is not a live step: added last.`;
 /** On a rewrite that would only have lost what is held. */
 export const REWRITE_EMPTY_NOTE = 'rewrite held no item: your frontier stays, changed only as the lines here say.';
-export const placeNotHeldNote = (key: string): string => `places["${key}"] is not held: nothing removed.`;
-
-/** Notes on a line of a call's `changes` that could not be read. */
 export const underNoListNote = (line: string): string => `"${leftShown(line)}" is not under a list: skipped.`;
-export const notPlaceLineNote = (line: string): string => `places "${leftShown(line)}" is not "key: place": skipped.`;
-export const notChangeNote = (list: string, line: string): string => `${list} "${leftShown(line)}" is not a change: skipped.`;
+export const notChangeNote = (at: string, line: string): string => `${at} "${leftShown(line)}" is not a change: skipped.`;
+export const noKindNote = (line: string): string => `"${leftShown(line)}" is not under a list of its thread: added to known.`;
 
 /** The orders' wake heading. */
 export const ORDERS_HEADING = '## Standing orders — each binds until the user lifts it or the goal it was given for is closed';
-export const GOALS_HEADING = '## Goals';
 /** The wake's sections of recorded facts and carried texts. */
 export const FILES_HEADING = '## Files touched, newest first (R read, E edited, W written)';
 export const CARRIED_HEADING = '## Files you asked to carry';

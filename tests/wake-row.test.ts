@@ -3,7 +3,7 @@ import { fakeEngine } from './fakes/engine.ts';
 import { frontierBlock, wakeHead, wakeRow, type RowNode, type RowProps, type WakeCard } from '../plugins/handoff-compaction/src/wake-row.ts';
 
 const FACTS = '[handoff-compaction: facts] Your context was compacted by handoff-compaction 2.2.5.\n\n## Files you touched\n/work/a.ts';
-const FRONTIER = '[handoff-compaction: frontier] Below is the frontier you wrote with handoff_compaction: continue from its ## Next.\n\n=== frontier ===\n## Next\nship\n=== end of frontier ===';
+const FRONTIER = '[handoff-compaction: frontier] Below is the frontier you wrote with handoff_compaction: continue from its ## next.\n\n=== frontier ===\n## next\nship\n=== end of frontier ===';
 const MECHANICAL = '[handoff-compaction: no frontier written by the model] Your context reached 120k tokens, past the 100k ceiling, and you had not called handoff_compaction';
 
 const line = (text: string): RowNode => ({ type: 'Box', props: { marginTop: 1 }, children: [{ type: 'Text', props: { dimColor: true }, children: [text] }] });

@@ -5,7 +5,7 @@
 // wake and the call's row alike.
 
 import { andList } from './nudge';
-import { kind } from '../core/frontier';
+import { kind } from '../core/values';
 import { SKILL_MAX_CHARS } from '../core/limits';
 
 /** The frontmatter key that pins a skill or command whole in every wake: `handoff-compaction-keep: true`. */

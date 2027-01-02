@@ -11,17 +11,17 @@ const call = async (f: Fake, changes: string, agentId?: string, id = 'tu-h', mor
 const notice = async (f: Fake, agentId?: string): Promise<string> =>
   (await f.dispatch('tool.call', { tool: 'Read', tool_use_id: 'tu-r', ...(agentId ? { agentId } : {}), file_path: '/x' }, async () => ({ result: 'file' }))).context?.at(-1) ?? '';
 
-const FIRST = ['next: Wire the hook.', '## goals', '+ Ship U5.', '## remaining', '+ Coverage: Write the tests of the hook. Run them twice on node 22.', '+ Ask about the size. (waits on user)', '## places', 'hook: src/hook.ts:4'].join('\n');
-const LETTERED = ['next: Wire the hook.', '## goals', '[1] Ship U5.', '## orders: none', '## decisions: none', '## done: none', '## remaining', '[1a] Coverage: Write the tests of the hook. [1b] Run them twice on node 22.', '[2] Ask about the size. (waits on user)', '## blocked: none', '## findings: none', '## places', 'hook: src/hook.ts:4'].join('\n');
+const FIRST = ['next: Wire the hook.', '## T1 Hook', 'goals:', '+ Ship U5.', 'todo:', '+ Coverage: Write the tests of the hook. Run them twice on node 22.', '+ Ask about the size. (waits on user)', '## places', 'hook: src/hook.ts:4'].join('\n');
+const LETTERED = ['next: Wire the hook.', '## places', '[4] hook: src/hook.ts:4', '## T1 Hook', 'goals:', '[1] Ship U5.', 'todo:', '[2a] Coverage: Write the tests of the hook. [2b] Run them twice on node 22.', '[3] Ask about the size. (waits on user)'].join('\n');
 
 describe('a call that sends its changes as lines', () => {
   it('stores each line, a later call changes the items by number, and the wake shows the frontier they left', async () => {
     const f = await begin();
     await step(f, 51_000);
-    expect(await call(f, FIRST, undefined, 'tu-1')).toEqual(expect.arrayContaining(['Added to goals: [1]', 'Added to remaining: [1], [2]', 'next set']));
-    const second = await call(f, '## remaining\n- 2\n[1b] Run them once on node 24.\n## done\n+ Hook wired.');
-    expect(second).toEqual(expect.arrayContaining(['Added to done: [1]']));
-    expect(second.some((line) => line.startsWith('Edited in remaining: [1]')) && second.some((line) => line.startsWith('Removed from remaining: [2]'))).toBe(true);
+    expect(await call(f, FIRST, undefined, 'tu-1')).toEqual(expect.arrayContaining(['Opened T1 Hook', 'Added to T1 goals: [1]', 'Added to T1 todo: [2], [3]', 'Added to places: [4]', 'next set']));
+    const second = await call(f, '## T1 Hook\ntodo:\n- 3\n[2b] Run them once on node 24.\ndone:\n+ Hook wired.');
+    expect(second).toEqual(expect.arrayContaining(['Added to T1 done: [5]']));
+    expect(second.some((line) => line.startsWith('Edited in T1 todo: [2]')) && second.some((line) => line.startsWith('Removed from T1 todo: [3]'))).toBe(true);
     const wake = await f.dispatch('session.compact', { trigger: 'auto', messages: transcript() }, async () => ({ skip: 'native ran' }));
     const shown = wake.messages.map((m: { text: string }) => m.text).join('\n');
     for (const text of ['Ship U5.', 'Write the tests of the hook. Run them once on node 24.', 'Hook wired.', 'src/hook.ts:4', 'Wire the hook.']) expect(shown).toContain(text);
@@ -35,7 +35,7 @@ describe('a call that sends its changes as lines', () => {
     await call(f, FIRST, A1);
     await step(f, 51_000, A1);
     const text = await notice(f, A1);
-    expect(text.endsWith(`\n\n${heldBlock(LETTERED)}`)).toBe(true);
+    expect(text.endsWith(`\n\n${heldBlock(LETTERED, false)}`)).toBe(true);
     expect(text).not.toContain("The user's messages since");
   });
 
